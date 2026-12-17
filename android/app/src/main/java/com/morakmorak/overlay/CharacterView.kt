@@ -24,6 +24,8 @@ class CharacterView(context: Context) : View(context) {
     var pixel: Int = 6
     var walkFrame: Int = 0
     var facingLeft: Boolean = false
+    /** 상단 가장자리용: 이름표를 위, 말풍선을 캐릭터 아래에 그린다. */
+    var flipVertical: Boolean = false
     var statusColor: Int = Color.rgb(0x3f, 0xb9, 0x50)
 
     private val paint = Paint().apply { isAntiAlias = false }
@@ -56,14 +58,20 @@ class CharacterView(context: Context) : View(context) {
         val spriteW = mapW * pixel
         val spriteH = rows.size * pixel
         val originX = (width - spriteW) / 2f
-        val originY = bubbleAreaH().toFloat()
+        val originY = if (flipVertical) plateH().toFloat() else bubbleAreaH().toFloat()
 
-        drawBubble(canvas)
-        drawSprite(canvas, rows, originX, originY, spriteW, spriteH)
+        if (flipVertical) {
+            if (showNameplate) drawNameplate(canvas, 0f)
+            drawSprite(canvas, rows, originX, originY, spriteW, spriteH)
+            drawBubble(canvas, originY + spriteH, tailUp = true)
+        } else {
+            drawBubble(canvas, 0f, tailUp = false)
+            drawSprite(canvas, rows, originX, originY, spriteW, spriteH)
+            if (showNameplate) drawNameplate(canvas, originY + spriteH)
+        }
         if (pose == Pose.SLEEP) {
             canvas.drawText("Z z", originX + spriteW - 10f, originY + 30f, zzzPaint)
         }
-        if (showNameplate) drawNameplate(canvas, originY + spriteH)
     }
 
     private fun drawSprite(
@@ -119,7 +127,7 @@ class CharacterView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun drawBubble(canvas: Canvas) {
+    private fun drawBubble(canvas: Canvas, areaTop: Float, tailUp: Boolean) {
         val text = bubble ?: return
         val maxW = width - 16f
         val lines = wrap(text, bubbleText, maxW - 36f)
@@ -128,15 +136,21 @@ class CharacterView(context: Context) : View(context) {
         val textW = lines.maxOf { bubbleText.measureText(it) }
         val boxW = minOf(maxW, textW + 40f)
         val left = (width - boxW) / 2f
-        val top = bubbleAreaH() - boxH - 8f
+        val top = if (tailUp) areaTop + 16f else areaTop + bubbleAreaH() - boxH - 8f
         val rect = RectF(left, top, left + boxW, top + boxH)
         canvas.drawRoundRect(rect, 24f, 24f, bubblePaint)
         // 꼬리
         val cx = width / 2f
         val path = android.graphics.Path().apply {
-            moveTo(cx - 12f, top + boxH - 2f)
-            lineTo(cx + 12f, top + boxH - 2f)
-            lineTo(cx, top + boxH + 14f)
+            if (tailUp) {
+                moveTo(cx - 12f, top + 2f)
+                lineTo(cx + 12f, top + 2f)
+                lineTo(cx, top - 14f)
+            } else {
+                moveTo(cx - 12f, top + boxH - 2f)
+                lineTo(cx + 12f, top + boxH - 2f)
+                lineTo(cx, top + boxH + 14f)
+            }
             close()
         }
         canvas.drawPath(path, bubblePaint)

@@ -82,7 +82,13 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, v -> Prefs.setQuiet(this@MainActivity, v) }
         })
         root.addView(TextView(this).apply {
-            text = "친구(서연·지호·민준)는 데모예요. 실제 친구와 실시간 채팅은 서버가 필요해 아직 안 돼요."
+            text = "사용법: 내 캐릭터를 누르면 채팅 입력이 나오고, ⚙ 아이콘을 누르면 설정이 열려요. " +
+                "입력창(⠿ 손잡이)과 ⚙ 아이콘은 드래그로 옮길 수 있어요.\n\n" +
+                "레이어 한계: 안드로이드 오버레이는 항상 다른 앱보다 위에 떠요. " +
+                "특정 앱 창 아래로 넣는 건 OS가 막아서 안 되고, 대신 설정에서 캐릭터끼리 " +
+                "앞뒤 순서를 바꾸거나 특정 앱에서는 캐릭터를 숨길 수 있어요 " +
+                "(사용 정보 접근 권한이 필요해요).\n\n" +
+                "친구(서연·지호·민준)는 데모예요. 실제 친구와 실시간 채팅은 서버가 필요해 아직 안 돼요."
             textSize = 13f
             setPadding(0, dp(20), 0, 0)
             gravity = Gravity.START
