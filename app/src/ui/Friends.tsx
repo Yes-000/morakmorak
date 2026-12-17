@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   CUSHION_COLORS,
-  DEMO_FRIENDS,
   INVITE_MESSAGE_PRESETS,
   canOpenCard,
   encodePayload,
@@ -12,6 +11,13 @@ import {
 } from '../domain/model';
 import { Character } from './Character';
 import { buildLink, copyText } from './links';
+import {
+  DEMO_POOL,
+  LOCAL_GROUPS,
+  PRESENCE_LABEL,
+  type Prefs,
+  type Presence,
+} from './prefs';
 
 const SHARE_MODES: { mode: ShareMode; label: string; desc: string }[] = [
   {
@@ -34,6 +40,8 @@ const SHARE_MODES: { mode: ShareMode; label: string; desc: string }[] = [
 export function Friends(props: {
   state: AppState;
   today: string;
+  prefs: Prefs;
+  onPrefs: (patch: Partial<Prefs>) => void;
   onSetProfile: (name: string, cushionColor: string) => void;
   onSetShareMode: (mode: ShareMode) => void;
   onOpenCard: (cardId: string) => void;
@@ -56,6 +64,137 @@ export function Friends(props: {
     <section className="screen">
       <p className="core-line">친구는 증폭기예요. 혼자서도 하루는 완성돼요</p>
       <h1>친구</h1>
+
+      <h2>내 상태</h2>
+      <div className="card">
+        <div className="segmented" role="radiogroup" aria-label="내 상태">
+          {(Object.keys(PRESENCE_LABEL) as Presence[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="radio"
+              aria-checked={props.prefs.presence === p}
+              className={props.prefs.presence === p ? 'segment picked' : 'segment'}
+              onClick={() => props.onPrefs({ presence: p })}
+            >
+              <span className={`presence-dot presence-${p}`} aria-hidden="true" />{' '}
+              {PRESENCE_LABEL[p]}
+            </button>
+          ))}
+        </div>
+        <p className="hint">
+          {props.prefs.statusEmoji} {props.prefs.statusMessage || '옆자리를 지키는 중'}
+          {props.prefs.musicShare && props.prefs.musicTitle.trim()
+            ? ` · ♪ ${props.prefs.musicTitle.trim()}`
+            : ''}
+          {' '}— 무대 내 캐릭터에 바로 반영돼요. 상태 메시지와 음악은 설정에서 바꿔요.
+        </p>
+      </div>
+
+      <h2>그룹</h2>
+      <div className="group-list">
+        {LOCAL_GROUPS.map((group) => {
+          const active = props.prefs.activeGroupId === group.id;
+          return (
+            <div key={group.id} className={`group-card${active ? ' active' : ''}`}>
+              <div className="group-head">
+                <div>
+                  <span className="friend-name">{group.name}</span>
+                  {active && <em className="demo-badge group-active-badge">무대에 표시 중</em>}
+                  <p className="hint block">{group.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  className={active ? 'sub-btn group-switch picked' : 'sub-btn group-switch'}
+                  disabled={active}
+                  onClick={() => {
+                    props.onPrefs({ activeGroupId: group.id });
+                    props.showToast(`'${group.name}' 그룹으로 바꿨어요. 오늘 탭 무대를 확인해보세요.`);
+                  }}
+                >
+                  {active ? '사용 중' : '전환'}
+                </button>
+              </div>
+              <div className="group-members">
+                {group.memberNames.map((name) => {
+                  const f = DEMO_POOL.find((d) => d.name === name);
+                  if (!f) return null;
+                  return (
+                    <span key={name} className="group-member">
+                      <Character
+                        bare
+                        label={f.name}
+                        size={40}
+                        bodyColor={f.color}
+                        variant={f.variant}
+                        swirl={false}
+                        pose={f.presence === 'offline' ? 'sleep' : f.presence === 'away' ? 'doze' : 'idle'}
+                      />
+                      {f.name}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="hint">
+        그룹은 이 기기의 데모 그룹이에요. 실제 친구 초대·그룹 만들기는 서버가 필요해 아직 안 돼요.
+      </p>
+
+      <h2>친구 목록</h2>
+      <ul className="friend-list">
+        {DEMO_POOL.map((f) => (
+          <li key={f.name} className="friend-row rich">
+            <span className="friend-avatar">
+              <Character
+                bare
+                label={f.name}
+                size={58}
+                bodyColor={f.color}
+                variant={f.variant}
+                swirl={state.settings.swirl}
+                pose={f.presence === 'offline' ? 'sleep' : f.presence === 'away' ? 'doze' : 'idle'}
+              />
+              <span className={`presence-dot presence-${f.presence} avatar-dot`} aria-hidden="true" />
+            </span>
+            <div className="friend-meta">
+              <span className="friend-name">
+                {f.statusEmoji} {f.name} <span className="demo-badge">데모</span>
+                <span className="hint"> {PRESENCE_LABEL[f.presence]}</span>
+              </span>
+              <span className="friend-status">{f.statusMessage}</span>
+              <span className="hint">
+                {f.activity}
+                {f.music ? ` · ♪ ${f.music}` : ''}
+              </span>
+            </div>
+          </li>
+        ))}
+        {state.friends.map((f) => (
+          <li key={f.id} className="friend-row rich">
+            <span className="friend-avatar">
+              <Character
+                bare
+                label={f.name}
+                size={58}
+                bodyColor={f.cushionColor}
+                swirl={state.settings.swirl}
+              />
+            </span>
+            <div className="friend-meta">
+              <span className="friend-name">{f.name}</span>
+              {f.addedAt && <span className="hint">{f.addedAt}에 등록했어요</span>}
+              {f.message && <span className="hint">“{f.message}”</span>}
+              <span className="hint">실시간 상태는 서버가 없어 표시되지 않아요</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="hint">
+        데모 친구의 상태·활동·음악은 예시예요. 실제 사람이 아니고 실시간 데이터도 아니에요.
+      </p>
 
       <h2>내 초대 링크 만들기</h2>
       <div className="card">
@@ -119,39 +258,6 @@ export function Friends(props: {
           친구가 보는 것: 이름, 방석, 이 메시지. 보지 못하는 것: 개수와 기록. 링크는 72시간 뒤
           만료되고, 친구가 등록했는지는 나에게 알려지지 않아요.
         </p>
-      </div>
-
-      <h2>친구 목록</h2>
-      {state.friends.length === 0 ? (
-        <p className="hint">아직 등록된 친구가 없어요. 초대 링크를 보내면 친구가 등록할 수 있어요.</p>
-      ) : (
-        <ul className="friend-list">
-          {state.friends.map((f) => (
-            <li key={f.id} className="friend-row">
-              <Character label={f.name} size={72} bodyColor={f.cushionColor} swirl={state.settings.swirl} nameplate={false} />
-              <div className="friend-meta">
-                <span className="friend-name">{f.name}</span>
-                {f.addedAt && <span className="hint">{f.addedAt}에 등록했어요</span>}
-                {f.message && <span className="hint">“{f.message}”</span>}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="card demo-card">
-        <span className="cell-label">데모 친구 — 실제 사람이 아니에요</span>
-        <ul className="record-list">
-          {DEMO_FRIENDS.map((f) => (
-            <li key={f.name} className="record-row">
-              <span>
-                <span className="color-dot" style={{ background: f.cushionColor }} aria-hidden="true" />
-                {f.name} <span className="demo-badge">데모</span>
-              </span>
-              <span className="hint">{f.modeText}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="hint">데모 친구의 표시에는 실시간 데이터가 없어요. 화면을 보여주기 위한 예시예요.</p>
       </div>
 
       <h2>개수 공유</h2>

@@ -16,6 +16,7 @@ import {
   ForegroundWindow,
   HideController,
   Rect,
+  StageEdge,
   WindowAnchor,
   anchorFromBounds,
   defaultAnchor,
@@ -34,6 +35,8 @@ let tray: Tray | null = null;
 let settings: ActivitySettings = { ...DEFAULT_SETTINGS };
 let panelOpen = false;
 let anchor: WindowAnchor | null = null;
+let stageEdge: StageEdge = 'bottom';
+let alwaysOnTopPref = true;
 const confirmer = new ActivityConfirmer();
 let lastConfirmed: ReturnType<ActivityConfirmer['observe']> = null;
 let pollTimer: NodeJS.Timeout | null = null;
@@ -73,7 +76,12 @@ function saveSettings(): void {
 
 function loadAnchor(): WindowAnchor {
   try {
-    const parsed = JSON.parse(fs.readFileSync(windowStatePath(), 'utf-8')) as WindowAnchor;
+    const parsed = JSON.parse(fs.readFileSync(windowStatePath(), 'utf-8')) as WindowAnchor & {
+      edge?: StageEdge;
+      alwaysOnTop?: boolean;
+    };
+    if (parsed.edge === 'top' || parsed.edge === 'bottom') stageEdge = parsed.edge;
+    if (typeof parsed.alwaysOnTop === 'boolean') alwaysOnTopPref = parsed.alwaysOnTop;
     if (typeof parsed.right === 'number' && typeof parsed.bottom === 'number') return parsed;
   } catch {
     /* 저장된 위치 없음 */
@@ -93,6 +101,7 @@ function currentStageBounds(): Rect {
     workAreas(),
     screen.getPrimaryDisplay().workArea,
     panelOpen,
+    stageEdge,
   ).bounds;
 }
 
@@ -102,7 +111,10 @@ function saveAnchorSoon(): void {
     if (!anchor) return;
     try {
       fs.mkdirSync(path.dirname(windowStatePath()), { recursive: true });
-      fs.writeFileSync(windowStatePath(), JSON.stringify(anchor));
+      fs.writeFileSync(
+        windowStatePath(),
+        JSON.stringify({ ...anchor, edge: stageEdge, alwaysOnTop: alwaysOnTopPref }),
+      );
     } catch {
       // 저장 실패해도 앱은 계속 동작한다
     }
@@ -278,7 +290,7 @@ function createWindow(): void {
     ...initialBounds,
     transparent: true,
     frame: false,
-    alwaysOnTop: true,
+    alwaysOnTop: alwaysOnTopPref,
     skipTaskbar: true,
     resizable: false,
     hasShadow: false,
@@ -291,7 +303,7 @@ function createWindow(): void {
   });
   // 기본은 클릭 통과. 캐릭터/패널 위에서만 렌더러가 상호작용을 켠다.
   win.setIgnoreMouseEvents(true, { forward: true });
-  win.setAlwaysOnTop(true, 'screen-saver');
+  if (alwaysOnTopPref) win.setAlwaysOnTop(true, 'screen-saver');
   // 화면 공유 캡처에서 제외 시도 (Windows). 완벽히 안 보인다고 약속하지 않는다(§6.5).
   if (process.platform === 'win32') win.setContentProtection(true);
   positionWindow();
@@ -344,6 +356,28 @@ function refreshTrayMenu(): void {
         click: () => {
           hideController.toggleManual();
           applyVisibility();
+        },
+      },
+      {
+        label: '채팅 입력 (Ctrl+Alt+I)',
+        click: () => {
+          if (hideController.hidden) {
+            hideController.toggleManual();
+            applyVisibility();
+          }
+          win?.focus();
+          win?.webContents.send('morak:focus-chat');
+        },
+      },
+      {
+        label: '최근 기록 (Ctrl+Alt+H)',
+        click: () => {
+          if (hideController.hidden) {
+            hideController.toggleManual();
+            applyVisibility();
+          }
+          win?.focus();
+          win?.webContents.send('morak:toggle-history');
         },
       },
       { type: 'separator' },
@@ -429,19 +463,82 @@ app.whenReady().then(() => {
     positionWindow();
     refreshTrayMenu();
   });
+  ipcMain.on('morak:set-stage-edge', (_e, edge: StageEdge) => {
+    if (edge !== 'bottom' && edge !== 'top') return;
+    stageEdge = edge;
+    positionWindow();
+  });
+  ipcMain.on('morak:set-always-on-top', (_e, on: boolean) => {
+    alwaysOnTopPref = Boolean(on);
+    if (alwaysOnTopPref) win?.setAlwaysOnTop(true, 'screen-saver');
+    else win?.setAlwaysOnTop(false);
+    saveAnchorSoon();
+  });
+  ipcMain.on('morak:set-launch-at-login', (_e, on: boolean) => {
+    // Windows 로그인 항목. 다른 OS에서는 Electron이 지원하는 범위에서만 동작한다.
+    try {
+      app.setLoginItemSettings({ openAtLogin: Boolean(on) });
+    } catch {
+      /* 지원하지 않는 환경이면 무시 */
+    }
+  });
+  ipcMain.on('morak:hide-window', () => {
+    if (!hideController.hidden) {
+      hideController.toggleManual();
+      applyVisibility();
+    }
+  });
   ipcMain.on('morak:quit', () => app.quit());
 
   createWindow();
   createTray();
   startPolling();
 
-  // 가림 전역 단축키. 등록 실패(다른 앱과 충돌)해도 앱은 계속 동작하고 트레이로 숨길 수 있다.
-  const registered = globalShortcut.register(HIDE_SHORTCUT, () => {
-    hideController.toggleManual();
-    applyVisibility();
-  });
-  if (!registered) {
-    console.warn(`가림 단축키(${HIDE_SHORTCUT}) 등록 실패 — 트레이 메뉴로 숨겨주세요.`);
+  // 전역 단축키. 등록 실패(다른 앱과 충돌)해도 앱은 계속 동작한다.
+  const showWindow = () => {
+    if (hideController.hidden) {
+      hideController.toggleManual();
+      applyVisibility();
+    }
+  };
+  const shortcuts: [string, () => void][] = [
+    [
+      HIDE_SHORTCUT,
+      () => {
+        hideController.toggleManual();
+        applyVisibility();
+      },
+    ],
+    [
+      'CommandOrControl+Alt+I',
+      () => {
+        showWindow();
+        win?.focus();
+        win?.webContents.send('morak:focus-chat');
+      },
+    ],
+    [
+      'CommandOrControl+Alt+H',
+      () => {
+        showWindow();
+        win?.focus();
+        win?.webContents.send('morak:toggle-history');
+      },
+    ],
+    ...([1, 2, 3] as const).map(
+      (n): [string, () => void] => [
+        `CommandOrControl+Alt+${n}`,
+        () => {
+          showWindow();
+          win?.webContents.send('morak:switch-group', n - 1);
+        },
+      ],
+    ),
+  ];
+  for (const [accelerator, handler] of shortcuts) {
+    if (!globalShortcut.register(accelerator, handler)) {
+      console.warn(`단축키(${accelerator}) 등록 실패 — 다른 앱과 충돌했을 수 있어요.`);
+    }
   }
 
   // 모니터 구성 변경 시 같은 모니터(없으면 주 모니터)의 띠로 재배치

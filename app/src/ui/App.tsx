@@ -20,12 +20,20 @@ import {
 import { loadState, reduce, saveState, type Action } from '../application/store';
 import { Character } from './Character';
 import { Stage } from './Stage';
+import { Settings } from './Settings';
+import {
+  LOCAL_GROUPS,
+  groupMembers,
+  loadPrefs,
+  savePrefs,
+  type Prefs,
+} from './prefs';
 import { Friends } from './Friends';
 import { Onboarding } from './Onboarding';
 import { CardReceive, InviteReceive } from './Receive';
 import { copyText } from './links';
 
-type Screen = 'home' | 'craving' | 'evening' | 'friends' | 'records';
+type Screen = 'home' | 'craving' | 'evening' | 'friends' | 'records' | 'settings';
 
 type PendingLink =
   | { kind: 'invite'; payload: InvitePayload }
@@ -51,6 +59,7 @@ function parsePendingLink(): PendingLink {
 
 export default function App() {
   const [state, setState] = useState(loadState);
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [screen, setScreen] = useState<Screen>('home');
   const [toast, setToast] = useState<string | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink>(parsePendingLink);
@@ -61,6 +70,23 @@ export default function App() {
   const day = state.days[today] ?? emptyDay(today);
 
   useEffect(() => saveState(state), [state]);
+  useEffect(() => savePrefs(prefs), [prefs]);
+
+  // 다크 모드: 시스템/라이트/다크를 문서 테마로 반영한다.
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const dark = prefs.darkMode === 'dark' || (prefs.darkMode === 'system' && mq.matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [prefs.darkMode]);
+
+  function patchPrefs(patch: Partial<Prefs>) {
+    setPrefs((prev) => ({ ...prev, ...patch }));
+  }
 
   function dispatch(action: Action): boolean {
     const r = reduce(state, action, today);
@@ -101,7 +127,16 @@ export default function App() {
           </svg>
           모락모락
         </span>
-        <button className="text-btn" onClick={() => setScreen('records')}>
+        <button
+          className="header-settings"
+          onClick={() => setScreen('settings')}
+          aria-label="설정 열기"
+        >
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+            <path d="M4 7h9M17.5 7H20M4 17h3.5M12 17h8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+            <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
+            <circle cx="9.5" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
+          </svg>
           설정
         </button>
       </header>
@@ -155,6 +190,7 @@ export default function App() {
 
       {!pendingLink && !showOnboarding && screen === 'home' && (
         <Home
+          prefs={prefs}
           state={state}
           day={day}
           suggestInvite={shouldSuggestInvite(state, today)}
@@ -222,6 +258,8 @@ export default function App() {
         <Friends
           state={state}
           today={today}
+          prefs={prefs}
+          onPrefs={patchPrefs}
           onSetProfile={(name, cushionColor) => dispatch({ type: 'setProfile', name, cushionColor })}
           onSetShareMode={(mode) => dispatch({ type: 'setShareMode', mode })}
           onOpenCard={(cardId) => dispatch({ type: 'openCard', cardId })}
@@ -234,10 +272,7 @@ export default function App() {
           state={state}
           today={today}
           onUndoPlus={() => dispatch({ type: 'undoPlus' })}
-          onToggleSwirl={() => dispatch({ type: 'toggleSwirl' })}
-          onToggleActivityShare={() => dispatch({ type: 'toggleActivityShare' })}
-          onToggleHide={() => dispatch({ type: 'toggleHide' })}
-          onReviewOnboarding={() => setReviewingOnboarding(true)}
+          onOpenSettings={() => setScreen('settings')}
           onImport={(code) => {
             const merged = importCode(state, code);
             if (!merged) {
@@ -254,6 +289,23 @@ export default function App() {
             setScreen('home');
           }}
           showToast={showToast}
+        />
+      )}
+
+      {!pendingLink && !showOnboarding && screen === 'settings' && (
+        <Settings
+          prefs={prefs}
+          onPrefs={patchPrefs}
+          profileName={state.profile.name}
+          cushionColor={state.profile.cushionColor}
+          onSetProfile={(name, cushionColor) => dispatch({ type: 'setProfile', name, cushionColor })}
+          swirl={state.settings.swirl}
+          onToggleSwirl={() => dispatch({ type: 'toggleSwirl' })}
+          activityShare={state.settings.activityShare}
+          onToggleActivityShare={() => dispatch({ type: 'toggleActivityShare' })}
+          onToggleHide={() => dispatch({ type: 'toggleHide' })}
+          onReviewOnboarding={() => setReviewingOnboarding(true)}
+          stitches={state.totalStitches}
         />
       )}
 
@@ -296,6 +348,7 @@ export default function App() {
 // 첫 화면 = 무대. 상단은 오늘의 한 칸 한 줄 + 한 땀만 가볍게,
 // 화면 대부분은 캐릭터들이 아래 가장자리를 걸어 다니는 공간이다.
 function Home(props: {
+  prefs: Prefs;
   state: AppState;
   day: ReturnType<typeof emptyDay>;
   suggestInvite: boolean;
@@ -307,51 +360,73 @@ function Home(props: {
   onInviteAccept: () => void;
   onInviteDecline: () => void;
 }) {
-  const { state, day } = props;
+  const { state, day, prefs } = props;
   const [changing, setChanging] = useState(false);
+  const group = LOCAL_GROUPS.find((g) => g.id === prefs.activeGroupId) ?? LOCAL_GROUPS[0];
+
+  const cellBlock = (
+    <div className="home-top">
+      <div className="home-cell-line">
+        <span className="cell-label">오늘의 한 칸</span>
+        <span className="stitch-count" aria-label={`한 땀 ${state.totalStitches}개`}>
+          한 땀 {state.totalStitches}
+        </span>
+      </div>
+      <p className="cell-sentence home-cell-sentence" title={cellSentence(state.cell)}>
+        {state.cell.trigger} · {state.cell.action}
+      </p>
+      {state.entrustedLine && (
+        <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
+      )}
+      <button className="text-btn home-change" onClick={() => setChanging((v) => !v)}>
+        한 칸 바꾸기
+      </button>
+      {changing && (
+        <div className="chips">
+          {CELL_PRESETS.map((c) => (
+            <button
+              key={c.trigger}
+              className="chip"
+              onClick={() => {
+                props.onChangeCell(c);
+                setChanging(false);
+              }}
+            >
+              {c.trigger}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const stageBlock = (
+    <Stage
+      key={group.id}
+      prefs={prefs}
+      swirl={state.settings.swirl}
+      activityShare={state.settings.activityShare}
+      myLabel={state.profile.name.trim() || '나'}
+      myColor={state.profile.cushionColor}
+      stitches={state.totalStitches}
+      members={groupMembers(group.id)}
+      groupName={group.name}
+    />
+  );
+
   return (
     <section className="screen home-screen">
-      <div className="home-top">
-        <div className="home-cell-line">
-          <span className="cell-label">오늘의 한 칸</span>
-          <span className="stitch-count" aria-label={`한 땀 ${state.totalStitches}개`}>
-            한 땀 {state.totalStitches}
-          </span>
-        </div>
-        <p className="cell-sentence home-cell-sentence" title={cellSentence(state.cell)}>
-          {state.cell.trigger} · {state.cell.action}
-        </p>
-        {state.entrustedLine && (
-          <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
-        )}
-        <button className="text-btn home-change" onClick={() => setChanging((v) => !v)}>
-          한 칸 바꾸기
-        </button>
-        {changing && (
-          <div className="chips">
-            {CELL_PRESETS.map((c) => (
-              <button
-                key={c.trigger}
-                className="chip"
-                onClick={() => {
-                  props.onChangeCell(c);
-                  setChanging(false);
-                }}
-              >
-                {c.trigger}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <Stage
-        swirl={state.settings.swirl}
-        myLabel={state.profile.name.trim() || '나'}
-        myColor={state.profile.cushionColor}
-        stitches={state.totalStitches}
-      />
-      <p className="hint stage-hint">캐릭터를 눌러보세요 · 활동은 눌렀을 때만 보여요</p>
+      {prefs.stagePosition === 'top' ? (
+        <>
+          {stageBlock}
+          {cellBlock}
+        </>
+      ) : (
+        <>
+          {cellBlock}
+          {stageBlock}
+        </>
+      )}
 
       {props.suggestInvite && (
         <div className="card invite-suggest">
@@ -525,10 +600,7 @@ function Records(props: {
   state: AppState;
   today: string;
   onUndoPlus: () => void;
-  onToggleSwirl: () => void;
-  onToggleActivityShare: () => void;
-  onToggleHide: () => void;
-  onReviewOnboarding: () => void;
+  onOpenSettings: () => void;
   onImport: (code: string) => boolean;
   onReset: () => void;
   showToast: (msg: string) => void;
@@ -638,29 +710,8 @@ function Records(props: {
         </p>
       </div>
 
-      <h2>설정</h2>
-      <label className="setting-row">
-        <span>머리 위 김 한 줄</span>
-        <input type="checkbox" checked={state.settings.swirl} onChange={props.onToggleSwirl} />
-      </label>
-      <label className="setting-row">
-        <span>
-          활동 공유
-          <span className="hint block">
-            기본 꺼짐. 켜도 서버가 없어 지금은 친구에게 전달되지 않아요.
-          </span>
-        </span>
-        <input
-          type="checkbox"
-          checked={state.settings.activityShare}
-          onChange={props.onToggleActivityShare}
-        />
-      </label>
-      <button className="sub-btn wide" onClick={props.onReviewOnboarding}>
-        처음 안내 다시 보기
-      </button>
-      <button className="sub-btn wide" onClick={props.onToggleHide}>
-        가림 모드 켜기
+      <button className="sub-btn wide" onClick={props.onOpenSettings}>
+        설정 열기 (프로필·캐릭터·말풍선·무대·테마)
       </button>
       <button
         className="sub-btn wide danger"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HideController,
+  CHAT_BAR_HEIGHT,
   PANEL_WINDOW_HEIGHT,
   STAGE_STRIP_HEIGHT,
   boundsFromAnchor,
@@ -66,6 +67,18 @@ describe('전체 너비 하단 띠 무대', () => {
     expect(panel.width).toBe(stage.width);
     expect(panel.x).toBe(stage.x);
     expect(panel.y + panel.height).toBe(stage.y + stage.height);
+    expect(panel.height).toBe(PANEL_WINDOW_HEIGHT);
+  });
+
+  it('무대 띠에는 채팅 입력창 높이가 포함된다', () => {
+    expect(STAGE_STRIP_HEIGHT).toBe(168 + CHAT_BAR_HEIGHT);
+  });
+
+  it('위 가장자리 무대는 천장에 붙고 패널이 아래로 자란다', () => {
+    const stage = stripBounds(primary, false, 'top');
+    expect(stage).toEqual({ x: 0, y: 0, width: primary.width, height: STAGE_STRIP_HEIGHT });
+    const panel = stripBounds(primary, true, 'top');
+    expect(panel.y).toBe(0);
     expect(panel.height).toBe(PANEL_WINDOW_HEIGHT);
   });
 

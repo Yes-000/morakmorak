@@ -12,12 +12,25 @@ const bridge: MorakBridge = {
     ipcRenderer.invoke('morak:set-settings', patch),
   setInteractive: (interactive) => ipcRenderer.send('morak:set-interactive', interactive),
   setPanelOpen: (open) => ipcRenderer.send('morak:set-panel-open', open),
+  setStageEdge: (edge) => ipcRenderer.send('morak:set-stage-edge', edge),
+  setAlwaysOnTop: (on) => ipcRenderer.send('morak:set-always-on-top', on),
+  setLaunchAtLogin: (on) => ipcRenderer.send('morak:set-launch-at-login', on),
+  hideWindow: () => ipcRenderer.send('morak:hide-window'),
   quit: () => ipcRenderer.send('morak:quit'),
 };
 
 contextBridge.exposeInMainWorld('morak', bridge);
 
-// 트레이에서 패널 토글 요청이 오면 렌더러가 듣는 DOM 이벤트로 바꾼다
-ipcRenderer.on('morak:toggle-panel', () => {
-  window.dispatchEvent(new CustomEvent('morak:toggle-panel'));
+// 트레이·전역 단축키 요청을 렌더러가 듣는 DOM 이벤트로 바꾼다
+for (const channel of [
+  'morak:toggle-panel',
+  'morak:focus-chat',
+  'morak:toggle-history',
+] as const) {
+  ipcRenderer.on(channel, () => {
+    window.dispatchEvent(new CustomEvent(channel));
+  });
+}
+ipcRenderer.on('morak:switch-group', (_e, index: number) => {
+  window.dispatchEvent(new CustomEvent('morak:switch-group', { detail: index }));
 });

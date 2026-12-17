@@ -67,8 +67,10 @@ export function defaultAnchor(workArea: Rect): WindowAnchor {
 
 // ---------- 전체 너비 하단 띠 무대 ----------
 
-/** 무대 띠 높이. 캐릭터·이름표·말풍선이 들어가는 하단 띠다. */
-export const STAGE_STRIP_HEIGHT = 168;
+/** 무대 채팅 입력창 높이. 입력창은 무대 띠 안에 항상 보인다. */
+export const CHAT_BAR_HEIGHT = 52;
+/** 무대 띠 높이. 캐릭터·이름표·말풍선(168) + 채팅 입력창이 들어가는 띠다. */
+export const STAGE_STRIP_HEIGHT = 168 + CHAT_BAR_HEIGHT;
 /** 패널이 열렸을 때 창 높이. 너비는 무대와 같은 전체 너비이고, 패널은 오른쪽 위에 뜬다. */
 export const PANEL_WINDOW_HEIGHT = 780;
 
@@ -95,12 +97,15 @@ export function pickWorkArea(anchor: WindowAnchor, workAreas: Rect[], primary: R
  * 패널이 열리면 같은 너비·바닥선으로 위로만 자란다(투명 영역은 클릭 통과).
  * 작업 영역이 원하는 높이보다 낮으면 작업 영역 높이에 맞춘다.
  */
-export function stripBounds(workArea: Rect, panelOpen: boolean): Rect {
+export type StageEdge = 'bottom' | 'top';
+
+export function stripBounds(workArea: Rect, panelOpen: boolean, edge: StageEdge = 'bottom'): Rect {
   const wanted = panelOpen ? PANEL_WINDOW_HEIGHT : STAGE_STRIP_HEIGHT;
   const height = Math.min(wanted, workArea.height);
   return {
     x: workArea.x,
-    y: workArea.y + workArea.height - height,
+    // 아래 가장자리면 바닥선 고정으로 위로 자라고, 위 가장자리면 천장선 고정으로 아래로 자란다.
+    y: edge === 'top' ? workArea.y : workArea.y + workArea.height - height,
     width: workArea.width,
     height,
   };
@@ -112,9 +117,10 @@ export function stageWindowBounds(
   workAreas: Rect[],
   primary: Rect,
   panelOpen: boolean,
+  edge: StageEdge = 'bottom',
 ): { bounds: Rect; workArea: Rect } {
   const workArea = pickWorkArea(anchor, workAreas, primary);
-  return { bounds: stripBounds(workArea, panelOpen), workArea };
+  return { bounds: stripBounds(workArea, panelOpen, edge), workArea };
 }
 
 // ---------- 전체 화면 감지 ----------
