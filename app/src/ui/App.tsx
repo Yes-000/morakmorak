@@ -19,6 +19,7 @@ import {
 } from '../domain/model';
 import { loadState, reduce, saveState, type Action } from '../application/store';
 import { Character } from './Character';
+import { Stage } from './Stage';
 import { Friends } from './Friends';
 import { Onboarding } from './Onboarding';
 import { CardReceive, InviteReceive } from './Receive';
@@ -52,10 +53,8 @@ export default function App() {
   const [state, setState] = useState(loadState);
   const [screen, setScreen] = useState<Screen>('home');
   const [toast, setToast] = useState<string | null>(null);
-  const [bubble, setBubble] = useState<string | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink>(parsePendingLink);
   const [reviewingOnboarding, setReviewingOnboarding] = useState(false);
-  const bubbleTimer = useRef<number | undefined>(undefined);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const today = todayKey();
@@ -73,14 +72,6 @@ export default function App() {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 4000);
-  }
-
-  // 활동/상태 표시는 상시 노출 금지 — 탭/호버/포커스 시에만 말풍선으로, 2.4초 뒤 소멸.
-  function showBubble() {
-    if (state.settings.hide) return;
-    setBubble('옆자리를 지키는 중');
-    window.clearTimeout(bubbleTimer.current);
-    bubbleTimer.current = window.setTimeout(() => setBubble(null), 2400);
   }
 
   function clearPendingLink() {
@@ -166,9 +157,7 @@ export default function App() {
         <Home
           state={state}
           day={day}
-          bubble={bubble}
           suggestInvite={shouldSuggestInvite(state, today)}
-          onCharacterTap={showBubble}
           onCraving={() => {
             const granted = dispatch({ type: 'startCraving' });
             if (granted) showToast('한 땀이 수놓아졌어요.');
@@ -304,12 +293,12 @@ export default function App() {
   );
 }
 
+// 첫 화면 = 무대. 상단은 오늘의 한 칸 한 줄 + 한 땀만 가볍게,
+// 화면 대부분은 캐릭터들이 아래 가장자리를 걸어 다니는 공간이다.
 function Home(props: {
   state: AppState;
   day: ReturnType<typeof emptyDay>;
-  bubble: string | null;
   suggestInvite: boolean;
-  onCharacterTap: () => void;
   onCraving: () => void;
   onPlus: () => void;
   onPostponed: () => void;
@@ -321,31 +310,21 @@ function Home(props: {
   const { state, day } = props;
   const [changing, setChanging] = useState(false);
   return (
-    <section className="screen">
-      <p className="core-line">결정은 미루고, 옆자리는 지킨다.</p>
-      <h1>오늘 지킬 건 한 칸이면 돼요</h1>
-      {state.entrustedLine && (
-        <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
-      )}
-
-      <div className="stage">
-        <div onMouseEnter={props.onCharacterTap} onFocus={props.onCharacterTap}>
-          <Character
-            label="나"
-            bubble={props.bubble}
-            swirl={state.settings.swirl}
-            bodyColor={state.profile.cushionColor}
-            stitches={state.totalStitches}
-            onTap={props.onCharacterTap}
-          />
+    <section className="screen home-screen">
+      <div className="home-top">
+        <div className="home-cell-line">
+          <span className="cell-label">오늘의 한 칸</span>
+          <span className="stitch-count" aria-label={`한 땀 ${state.totalStitches}개`}>
+            한 땀 {state.totalStitches}
+          </span>
         </div>
-      </div>
-      <p className="hint">캐릭터를 눌러보세요</p>
-
-      <div className="cell-card">
-        <span className="cell-label">오늘의 한 칸</span>
-        <p className="cell-sentence">{cellSentence(state.cell)}</p>
-        <button className="text-btn" onClick={() => setChanging((v) => !v)}>
+        <p className="cell-sentence home-cell-sentence" title={cellSentence(state.cell)}>
+          {state.cell.trigger} · {state.cell.action}
+        </p>
+        {state.entrustedLine && (
+          <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
+        )}
+        <button className="text-btn home-change" onClick={() => setChanging((v) => !v)}>
           한 칸 바꾸기
         </button>
         {changing && (
@@ -366,24 +345,13 @@ function Home(props: {
         )}
       </div>
 
-      <button className="primary" onClick={props.onCraving}>
-        지금 흔들려
-      </button>
-      <div className="sub-row">
-        <button className="sub-btn" onClick={props.onPlus}>
-          +1 기록
-        </button>
-        <button className="sub-btn" onClick={props.onPostponed}>
-          미뤘어요
-        </button>
-        <button className="sub-btn" onClick={props.onUncounted}>
-          이건 세지 않을래
-        </button>
-      </div>
-      <p className="background-info">
-        {day.postponed > 0 && <>오늘 {day.postponed}번 미뤘어요 · </>}
-        {day.count === null ? '아직 기록 없음 (0개비와는 달라요)' : `오늘 ${day.count}개비`}
-      </p>
+      <Stage
+        swirl={state.settings.swirl}
+        myLabel={state.profile.name.trim() || '나'}
+        myColor={state.profile.cushionColor}
+        stitches={state.totalStitches}
+      />
+      <p className="hint stage-hint">캐릭터를 눌러보세요 · 활동은 눌렀을 때만 보여요</p>
 
       {props.suggestInvite && (
         <div className="card invite-suggest">
@@ -399,6 +367,27 @@ function Home(props: {
           </div>
         </div>
       )}
+
+      <div className="home-actions">
+        <button className="primary" onClick={props.onCraving}>
+          지금 흔들려
+        </button>
+        <div className="sub-row">
+          <button className="sub-btn" onClick={props.onPlus}>
+            +1 기록
+          </button>
+          <button className="sub-btn" onClick={props.onPostponed}>
+            미뤘어요
+          </button>
+          <button className="sub-btn" onClick={props.onUncounted}>
+            이건 세지 않을래
+          </button>
+        </div>
+        <p className="background-info">
+          {day.postponed > 0 && <>오늘 {day.postponed}번 미뤘어요 · </>}
+          {day.count === null ? '아직 기록 없음 (0개비와는 달라요)' : `오늘 ${day.count}개비`}
+        </p>
+      </div>
     </section>
   );
 }

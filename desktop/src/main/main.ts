@@ -15,17 +15,17 @@ import { ActivityConfirmer, activityLabel, classifyProcess } from './activity';
 import {
   ForegroundWindow,
   HideController,
+  Rect,
   WindowAnchor,
-  boundsFromAnchor,
-  clampAnchor,
+  anchorFromBounds,
   defaultAnchor,
   isFullscreenCover,
+  pickWorkArea,
+  stageWindowBounds,
 } from './windowLogic';
 import { ActivitySettings, DEFAULT_SETTINGS, MyActivity } from '../shared/types';
 
-const STAGE_HEIGHT = 252;
-const PANEL_HEIGHT = 780;
-const WIDTH = 620;
+// 무대는 화면 전체 너비 하단 띠다. 높이는 windowLogic의 STAGE_STRIP_HEIGHT/PANEL_WINDOW_HEIGHT.
 /** 가림 전역 단축키 (OS 공식 API만 사용, 키보드 후킹 없음 §6.5) */
 const HIDE_SHORTCUT = 'CommandOrControl+Alt+M';
 
@@ -79,6 +79,21 @@ function loadAnchor(): WindowAnchor {
     /* 저장된 위치 없음 */
   }
   return defaultAnchor(screen.getPrimaryDisplay().workArea);
+}
+
+function workAreas(): Rect[] {
+  return screen.getAllDisplays().map((d) => d.workArea);
+}
+
+/** 저장된 앵커가 가리키는 모니터의 전체 너비 하단 띠 경계. */
+function currentStageBounds(): Rect {
+  if (!anchor) anchor = loadAnchor();
+  return stageWindowBounds(
+    anchor,
+    workAreas(),
+    screen.getPrimaryDisplay().workArea,
+    panelOpen,
+  ).bounds;
 }
 
 function saveAnchorSoon(): void {
@@ -242,26 +257,25 @@ function applySettings(patch: Partial<ActivitySettings>): MyActivity {
   return currentActivity();
 }
 
-/** 저장된 앵커를 현재 모니터 구성의 보이는 영역으로 보정해 창을 배치한다. */
+/**
+ * 무대를 앵커가 가리키는 모니터의 전체 너비 하단 띠로 배치한다.
+ * 모니터가 사라졌으면 주 모니터로 돌아오고, 확정된 모니터를 앵커로 저장해
+ * 재실행·모니터 구성 변경 뒤에도 같은 화면에 뜬다.
+ */
 function positionWindow(): void {
   if (!win) return;
-  const height = panelOpen ? PANEL_HEIGHT : STAGE_HEIGHT;
-  if (!anchor) anchor = loadAnchor();
-  anchor = clampAnchor(
-    anchor,
-    WIDTH,
-    height,
-    screen.getAllDisplays().map((d) => d.workArea),
-  );
-  win.setBounds(boundsFromAnchor(anchor, WIDTH, height));
+  const bounds = currentStageBounds();
+  anchor = anchorFromBounds(bounds);
+  saveAnchorSoon();
+  win.setBounds(bounds);
 }
 
 function createWindow(): void {
   panelOpen = process.env.MORAK_PANEL === '1' || Boolean(process.env.MORAK_QUERY);
   anchor = loadAnchor();
+  const initialBounds = currentStageBounds();
   win = new BrowserWindow({
-    width: WIDTH,
-    height: panelOpen ? PANEL_HEIGHT : STAGE_HEIGHT,
+    ...initialBounds,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
@@ -282,13 +296,7 @@ function createWindow(): void {
   if (process.platform === 'win32') win.setContentProtection(true);
   positionWindow();
 
-  // 패널 헤더 드래그로 옮긴 위치를 저장한다(다중 모니터 위치 복원)
-  win.on('moved', () => {
-    if (!win) return;
-    const b = win.getBounds();
-    anchor = { right: b.x + b.width, bottom: b.y + b.height };
-    saveAnchorSoon();
-  });
+  // 무대는 전체 너비 띠라 드래그로 옮기지 않는다. 모니터 선택은 트레이 메뉴에서 한다.
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const query = process.env.MORAK_QUERY ?? (panelOpen ? 'panel=1' : '');
@@ -352,6 +360,40 @@ function refreshTrayMenu(): void {
         enabled: settings.sharing,
         click: (item) => applySettings({ allowAppName: item.checked }),
       },
+      ...(screen.getAllDisplays().length > 1
+        ? [
+            { type: 'separator' as const },
+            {
+              label: '무대 모니터',
+              submenu: screen.getAllDisplays().map((display, i) => {
+                const primary = display.id === screen.getPrimaryDisplay().id;
+                const chosen =
+                  anchor === null
+                    ? null
+                    : pickWorkArea(anchor, workAreas(), screen.getPrimaryDisplay().workArea);
+                const current =
+                  chosen !== null &&
+                  chosen.x === display.workArea.x &&
+                  chosen.y === display.workArea.y &&
+                  chosen.width === display.workArea.width &&
+                  chosen.height === display.workArea.height;
+                return {
+                  label: `모니터 ${i + 1}${primary ? ' (주)' : ''} · ${display.workArea.width}×${display.workArea.height}`,
+                  type: 'radio' as const,
+                  checked: current,
+                  click: () => {
+                    anchor = {
+                      right: display.workArea.x + display.workArea.width,
+                      bottom: display.workArea.y + display.workArea.height,
+                    };
+                    positionWindow();
+                    refreshTrayMenu();
+                  },
+                };
+              }),
+            },
+          ]
+        : []),
       { type: 'separator' },
       { label: '모락모락 종료', click: () => app.quit() },
     ]),
@@ -402,8 +444,11 @@ app.whenReady().then(() => {
     console.warn(`가림 단축키(${HIDE_SHORTCUT}) 등록 실패 — 트레이 메뉴로 숨겨주세요.`);
   }
 
-  // 모니터 구성 변경 시 보이는 영역으로 위치 보정
-  const reposition = () => positionWindow();
+  // 모니터 구성 변경 시 같은 모니터(없으면 주 모니터)의 띠로 재배치
+  const reposition = () => {
+    positionWindow();
+    refreshTrayMenu();
+  };
   screen.on('display-added', reposition);
   screen.on('display-removed', reposition);
   screen.on('display-metrics-changed', reposition);

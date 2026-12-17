@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   HideController,
+  PANEL_WINDOW_HEIGHT,
+  STAGE_STRIP_HEIGHT,
   boundsFromAnchor,
   clampAnchor,
   defaultAnchor,
   isFullscreenCover,
+  pickWorkArea,
+  stageWindowBounds,
+  stripBounds,
 } from './windowLogic';
 
 const primary = { x: 0, y: 0, width: 1920, height: 1040 };
@@ -35,6 +40,62 @@ describe('다중 모니터 위치 복원', () => {
 
   it('기본 위치는 작업 영역 오른쪽 아래다', () => {
     expect(defaultAnchor(primary)).toEqual({ right: 1908, bottom: 1032 });
+  });
+});
+
+describe('전체 너비 하단 띠 무대', () => {
+  it('무대는 작업 영역 전체 너비로 바닥에 붙는다', () => {
+    expect(stripBounds(primary, false)).toEqual({
+      x: 0,
+      y: primary.height - STAGE_STRIP_HEIGHT,
+      width: primary.width,
+      height: STAGE_STRIP_HEIGHT,
+    });
+    // 보조 모니터(왼쪽 오프셋)에서도 그 모니터 너비 전체를 쓴다
+    expect(stripBounds(secondary, false)).toEqual({
+      x: secondary.x,
+      y: secondary.height - STAGE_STRIP_HEIGHT,
+      width: secondary.width,
+      height: STAGE_STRIP_HEIGHT,
+    });
+  });
+
+  it('패널이 열리면 같은 너비·바닥선으로 위로만 자란다', () => {
+    const stage = stripBounds(primary, false);
+    const panel = stripBounds(primary, true);
+    expect(panel.width).toBe(stage.width);
+    expect(panel.x).toBe(stage.x);
+    expect(panel.y + panel.height).toBe(stage.y + stage.height);
+    expect(panel.height).toBe(PANEL_WINDOW_HEIGHT);
+  });
+
+  it('작업 영역이 낮으면 그 높이를 넘지 않는다', () => {
+    const short = { x: 0, y: 0, width: 1280, height: 120 };
+    expect(stripBounds(short, false)).toEqual({ x: 0, y: 0, width: 1280, height: 120 });
+    expect(stripBounds(short, true).height).toBe(120);
+  });
+
+  it('저장된 앵커가 보조 모니터에 있으면 무대도 그 모니터에 뜬다', () => {
+    // 구버전에서 보조 모니터 오른쪽 아래에 뒀던 위치
+    const anchor = { right: 3828, bottom: 1032 };
+    expect(pickWorkArea(anchor, [primary, secondary], primary)).toEqual(secondary);
+    const { bounds, workArea } = stageWindowBounds(anchor, [primary, secondary], primary, false);
+    expect(workArea).toEqual(secondary);
+    expect(bounds.x).toBe(secondary.x);
+    expect(bounds.width).toBe(secondary.width);
+  });
+
+  it('모니터가 사라져 앵커가 허공이면 주 모니터로 돌아온다', () => {
+    const anchor = { right: 3828, bottom: 1032 }; // 사라진 보조 모니터 자리
+    expect(pickWorkArea(anchor, [primary], primary)).toEqual(primary);
+    const { bounds } = stageWindowBounds(anchor, [primary], primary, false);
+    expect(bounds).toEqual(stripBounds(primary, false));
+  });
+
+  it('띠 오른쪽 아래 모서리를 앵커로 저장하면 같은 모니터로 복원된다', () => {
+    const bounds = stripBounds(secondary, false);
+    const anchor = { right: bounds.x + bounds.width, bottom: bounds.y + bounds.height };
+    expect(pickWorkArea(anchor, [primary, secondary], primary)).toEqual(secondary);
   });
 });
 

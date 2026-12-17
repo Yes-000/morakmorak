@@ -10,15 +10,19 @@ body {
 }
 
 .root {
+  position: relative;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
 }
 
 /* ---------- 패널 ---------- */
+/* 패널은 전체 너비 창 오른쪽 위에 뜬다. 나머지 투명 영역은 클릭이 통과한다. */
 .panel {
-  margin: 0 10px 6px;
+  position: absolute;
+  right: 16px;
+  bottom: 176px;
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100vh - 192px);
+  overflow-y: auto;
   background: #ffffff;
   border: 1px solid #ddd8cf;
   border-radius: 16px;
@@ -60,50 +64,42 @@ select, input {
 .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; cursor: pointer; }
 .check input { accent-color: #315c4d; width: 16px; height: 16px; }
 
-/* ---------- 무대 ---------- */
-.stage { position: relative; padding: 0 14px; }
-.hint {
-  margin: 0 auto 2px; width: fit-content; text-align: center; font-size: 11px; color: #6f675e;
-  background: rgba(255,255,255,.82); border-radius: 999px; padding: 2px 10px;
+/* ---------- 무대: 화면 전체 너비 하단 띠 ---------- */
+.stage {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 168px;
 }
-.characters {
-  display: flex; justify-content: space-evenly; align-items: flex-end;
-  padding: 0 18px;
+.floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  height: 2px;
+  background: #d8d0c2;
+  opacity: .8;
 }
-.floor { height: 2px; background: #d8d0c2; border-radius: 2px; margin: 0 6px 10px; opacity: .85; }
-
-.walker { will-change: transform; }
-.wander-0 { animation: wander-a 26s ease-in-out infinite; }
-.wander-1 { animation: wander-b 32s ease-in-out infinite; }
-.wander-2 { animation: wander-a 38s ease-in-out infinite reverse; }
-.wander-me { animation: wander-b 44s ease-in-out infinite reverse; }
-@keyframes wander-a {
-  0%, 100% { transform: translateX(-16px); }
-  50% { transform: translateX(16px); }
-}
-@keyframes wander-b {
-  0%, 100% { transform: translateX(12px); }
-  50% { transform: translateX(-14px); }
-}
-/* 자리 비움: 천천히 끄덕이며 졸기. 오프라인: 움직임 정지 */
-.presence-away .body-bob { transform-origin: 48px 84px; animation: doze 3.6s ease-in-out infinite; }
-@keyframes doze {
-  0%, 100% { transform: rotate(0deg) translateY(0); }
-  50% { transform: rotate(2.4deg) translateY(1.5px); }
-}
-.presence-offline { animation: none; }
-.presence-online .body-bob { animation: breathe 3.2s ease-in-out infinite; }
-@keyframes breathe {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
+/* 캐릭터 슬롯(104px). left 0에서 translateX로 띠 전체를 오간다. */
+.walker {
+  position: absolute;
+  left: 0;
+  bottom: 12px;
+  width: 104px;
+  will-change: transform;
 }
 
 .character {
+  position: relative;
   display: flex; flex-direction: column; align-items: center;
+  width: 104px;
   border: 0; background: none; padding: 0; cursor: pointer; font: inherit;
 }
 .character:focus-visible { outline: 2px solid #315c4d; outline-offset: 2px; border-radius: 12px; }
-.bubble-slot { height: 34px; display: flex; align-items: flex-end; }
+.bubble-slot { height: 32px; display: flex; align-items: flex-end; justify-content: center; width: 100%; }
+.bubble-align-left { justify-content: flex-start; }
+.bubble-align-right { justify-content: flex-end; }
 .bubble {
   pointer-events: none;
   background: #fff; border: 1px solid #ddd8cf; border-radius: 12px;
@@ -115,34 +111,76 @@ select, input {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
+.char-body { display: block; line-height: 0; }
 .swirl { transform-origin: 48px 16px; animation: sway 5s ease-in-out infinite; }
 @keyframes sway {
   0%, 100% { transform: rotate(-2deg); }
   50% { transform: rotate(2deg); }
 }
+.zzz {
+  position: absolute;
+  top: 26px;
+  right: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #6f675e;
+  animation: zzz-float 2.8s ease-in-out infinite;
+}
+@keyframes zzz-float {
+  0%, 100% { transform: translateY(0); opacity: .65; }
+  50% { transform: translateY(-4px); opacity: 1; }
+}
 .nameplate {
   display: inline-flex; align-items: center; gap: 5px;
   background: #fff; border: 1px solid #ddd8cf; border-radius: 999px;
-  padding: 3px 10px; font-size: 13px; font-weight: 600; margin-top: -6px;
+  padding: 3px 10px; font-size: 12px; font-weight: 600; margin-top: -6px;
+  white-space: nowrap;
 }
 .presence-label { font-size: 11px; font-weight: 400; color: #6f675e; }
 .demo-tag {
   font-size: 10px; font-weight: 600; color: #284c3f;
   background: #e4ebe2; border-radius: 999px; padding: 1px 6px;
 }
-.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot-online { background: #315c4d; }
 .dot-away { background: #c9a227; }
 .dot-offline { background: transparent; border: 1.5px solid #9a9186; }
 
+/* 자세: 걷기(통통+발 번갈아) / 쉬기(호흡) / 졸기(끄덕) / 잠자기(느린 호흡) */
+.mode-walk .body-bob { animation: walk-bob .42s ease-in-out infinite; }
+@keyframes walk-bob {
+  0%, 100% { transform: translateY(0) rotate(-1.2deg); }
+  50% { transform: translateY(-2.6px) rotate(1.2deg); }
+}
+.mode-walk .foot { transform-box: fill-box; transform-origin: center; }
+.mode-walk .foot-l { animation: foot-step .42s ease-in-out infinite; }
+.mode-walk .foot-r { animation: foot-step .42s ease-in-out -.21s infinite; }
+@keyframes foot-step {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.4px); }
+}
+.mode-pause .body-bob { animation: breathe 3.2s ease-in-out infinite; }
+@keyframes breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.6px); }
+}
+.mode-doze .body-bob { transform-origin: 48px 84px; animation: doze 3.6s ease-in-out infinite; }
+@keyframes doze {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  45% { transform: rotate(3deg) translateY(2px); }
+  60% { transform: rotate(0.6deg) translateY(0.4px); }
+}
+.mode-sleep .body-bob { transform-origin: 48px 84px; animation: sleep-breathe 4.6s ease-in-out infinite; }
+@keyframes sleep-breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.015, 0.975); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .walker, .body-bob, .swirl, .bubble { animation: none !important; }
+  .body-bob, .swirl, .bubble, .zzz, .foot { animation: none !important; }
 }
 
 /* ---------- 패널 탭·섹션 (친구·봉인/기록·데이터/설정/온보딩) ---------- */
-.panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.drag-region { -webkit-app-region: drag; }
-.drag-region button { -webkit-app-region: no-drag; }
 .tabs { display: flex; gap: 4px; margin: 4px 0 12px; border-bottom: 1px solid #ddd8cf; }
 .tab {
   border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600;
@@ -157,7 +195,6 @@ select, input {
   border: 0 !important; background: #315c4d !important; color: #fff; font-weight: 600;
 }
 .rehearsal { display: flex; justify-content: center; padding: 6px 0 2px; }
-.wander-none { animation: none; }
 .code-box {
   width: 100%; font: inherit; font-size: 12px; color: inherit; background: #f6f5f1;
   border: 1px solid #ddd8cf; border-radius: 10px; padding: 8px 10px;

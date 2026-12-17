@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Character, Presence } from './Character';
+import { Stage } from './Stage';
 import type { ActivitySettings, MyActivity } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import {
@@ -38,9 +39,18 @@ import {
 
 // 데모 친구 활동은 스크립트 시드다. 실제 앱/웹사이트를 감지하지 않는다(§5.8).
 const DEMO_FRIENDS = [
-  { id: 'seoyeon', name: '서연', color: '#C9D8B6', activity: 'Chrome 하는 중', reply: '옆에 앉아 있어요' },
-  { id: 'jiho', name: '지호', color: '#BFD3DD', activity: '문서 작업 중', reply: '마무리 잘해요' },
-  { id: 'minjun', name: '민준', color: '#EBC7A8', activity: '음악 듣는 중', reply: '노래 한 곡 같이 들을까요?' },
+  {
+    id: 'seoyeon', name: '서연', color: '#C9D8B6', activity: 'Chrome 하는 중', reply: '옆에 앉아 있어요',
+    chatter: ['옆자리 지킬게요', '물 한 모금 어때요?', '천천히 가도 돼요'],
+  },
+  {
+    id: 'jiho', name: '지호', color: '#BFD3DD', activity: '문서 작업 중', reply: '마무리 잘해요',
+    chatter: ['조금만 더 하면 돼요', '어깨 한번 펴볼까요?', '오늘도 옆에 있어요'],
+  },
+  {
+    id: 'minjun', name: '민준', color: '#EBC7A8', activity: '음악 듣는 중', reply: '노래 한 곡 같이 들을까요?',
+    chatter: ['노래 한 곡 같이 들을까요?', '리듬 타는 중이에요', '쉬엄쉬엄 가요'],
+  },
 ] as const;
 
 const FRIEND_COLORS = ['#C9D8B6', '#BFD3DD', '#EBC7A8', '#DCCBE8'];
@@ -63,6 +73,8 @@ interface StageFriend {
   color: string;
   activity: string | null;
   reply: string | null;
+  /** 가끔 뜨는 일상 말풍선. 데모 친구 전용(실제 친구 말을 지어내지 않는다) */
+  chatter: readonly string[];
   demo: boolean;
 }
 
@@ -172,12 +184,14 @@ async function copyText(text: string): Promise<boolean> {
 export function App() {
   const params = useMemo(() => new URLSearchParams(location.search), []);
   const isSeed = params.get('seed') === '1';
+  // ?demo=1: 스크린샷·개발 확인용으로 데모 친구 3명+나 무대를 강제한다(저장 안 함)
+  const isDemo = params.get('demo') === '1';
   const onboardingParam = params.get('onboarding');
   const forceOnboarding = onboardingParam !== null;
 
   const [data, setData] = useState<LocalData>(() => (isSeed ? seedData() : loadData()));
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(() => {
-    if (!shouldShowOnboarding(isSeed ? true : loadData().onboarded, forceOnboarding)) return null;
+    if (!shouldShowOnboarding(isSeed || isDemo ? true : loadData().onboarded, forceOnboarding)) return null;
     // ?onboarding=hover 처럼 단계를 지정하면 그 단계부터 (스크린샷/개발 확인용)
     return onboardingParam === 'hover' || onboardingParam === 'sharing'
       ? onboardingParam
@@ -196,6 +210,10 @@ export function App() {
   const [message, setMessage] = useState('');
   const [target, setTarget] = useState<string>('');
   const [friendBubble, setFriendBubble] = useState<{ id: string; text: string } | null>(null);
+  // 데모 친구가 가끔 건네는 일상 말풍선. 호버 활동 말풍선보다 우선순위가 낮다.
+  const [ambientBubble, setAmbientBubble] = useState<{ id: string; text: string } | null>(() =>
+    isDemo ? { id: 'seoyeon', text: '옆에 앉아 있어요' } : null,
+  );
   const [timerLeft, setTimerLeft] = useState<number | null>(null);
   const [stitchNote, setStitchNote] = useState<string | null>(null);
   const [activity, setActivity] = useState<MyActivity>({
@@ -229,18 +247,19 @@ export function App() {
   const pattern = seasonPattern(data.stitches);
 
   const stageFriends: StageFriend[] = useMemo(() => {
-    if (data.settings.friends.length > 0) {
+    if (!isDemo && data.settings.friends.length > 0) {
       return data.settings.friends.slice(0, 4).map((f, i) => ({
         id: f.id,
         name: f.name,
         color: f.cushionColor ?? FRIEND_COLORS[i % FRIEND_COLORS.length],
         activity: null, // 실제 친구 활동은 서버가 없어 표시하지 않는다
         reply: null,
+        chatter: [],
         demo: false,
       }));
     }
     return DEMO_FRIENDS.map((f) => ({ ...f, demo: true }));
-  }, [data.settings.friends]);
+  }, [data.settings.friends, isDemo]);
 
   useEffect(() => {
     if (!isSeed) localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -250,6 +269,31 @@ export function App() {
     const t = setInterval(() => setPhase((p) => p + 1), 60_000);
     return () => clearInterval(t);
   }, []);
+
+  // 가끔 데모 친구 한 명이 짧은 말풍선을 건넨다. 활동 말풍선(호버)과 달리 평소 대화 연출이다.
+  const bubbleBusyRef = useRef(false);
+  bubbleBusyRef.current = friendBubble !== null || hovered !== null;
+  useEffect(() => {
+    let clearTimer: number | undefined;
+    const timer = window.setTimeout(
+      () => {
+        if (bubbleBusyRef.current) return;
+        const candidates = stageFriends.filter(
+          (f, i) => f.demo && f.chatter.length > 0 && friendPresence(i, phase) === 'online',
+        );
+        if (candidates.length === 0) return;
+        const friend = candidates[Math.floor(Math.random() * candidates.length)];
+        const text = friend.chatter[Math.floor(Math.random() * friend.chatter.length)];
+        setAmbientBubble({ id: friend.id, text });
+        clearTimer = window.setTimeout(() => setAmbientBubble(null), 4500);
+      },
+      16_000 + Math.random() * 14_000,
+    );
+    return () => {
+      window.clearTimeout(timer);
+      if (clearTimer) window.clearTimeout(clearTimer);
+    };
+  }, [stageFriends, phase, ambientBubble]);
 
   useEffect(() => {
     window.morak?.setPanelOpen(panelOpen);
@@ -353,6 +397,7 @@ export function App() {
   const bubbleFor = (id: string, activityText: string | null): string | null => {
     if (friendBubble?.id === id) return friendBubble.text;
     if (hovered === id) return activityText;
+    if (ambientBubble?.id === id) return ambientBubble.text;
     return null;
   };
 
@@ -468,18 +513,41 @@ export function App() {
       ? stageFriends
       : DEMO_FRIENDS.map((f) => ({ ...f, demo: true }));
 
+  // 클릭 통과 토글. 캐릭터가 걸어 다니므로, 마우스가 멈춰 있어도 주기적으로
+  // 커서 아래에 캐릭터/패널이 있는지 다시 확인한다(빈 띠가 클릭을 막지 않게).
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const interactiveRef = useRef(false);
+  const applyInteractive = useCallback((interactive: boolean) => {
+    if (interactiveRef.current === interactive) return;
+    interactiveRef.current = interactive;
+    window.morak?.setInteractive(interactive);
+  }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const p = lastPointerRef.current;
+      if (!p) return;
+      const el = document.elementFromPoint(p.x, p.y);
+      applyInteractive(Boolean(el?.closest('[data-interactive]')));
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [applyInteractive]);
+
   return (
     <div
       className="root"
       onPointerMove={(e) => {
+        lastPointerRef.current = { x: e.clientX, y: e.clientY };
         const interactive = (e.target as HTMLElement).closest('[data-interactive]');
-        window.morak?.setInteractive(Boolean(interactive));
+        applyInteractive(Boolean(interactive));
       }}
-      onPointerLeave={() => window.morak?.setInteractive(false)}
+      onPointerLeave={() => {
+        lastPointerRef.current = null;
+        applyInteractive(false);
+      }}
     >
       {panelOpen && (
         <section className="panel" data-interactive="true" aria-label="모락모락 패널">
-          <header className="panel-head drag-region">
+          <header className="panel-head">
             <div>
               <p className="core-line">결정은 미루고, 옆자리는 지킨다.</p>
               <h1>{onboardingStep ? '처음 오셨네요' : '오늘 지킬 건 한 칸이면 돼요'}</h1>
@@ -523,7 +591,6 @@ export function App() {
                       presence="online"
                       bubble={hovered === 'rehearsal' ? ONBOARDING_COPY.hoverSample : null}
                       demo
-                      wanderClass="wander-none"
                       onHoverChange={(h) => handleHover('rehearsal', h)}
                       onClick={() => undefined}
                     />
@@ -939,6 +1006,11 @@ export function App() {
                     같은 일을 할 수 있어요. 전체 화면 앱이 앞에 오면 자동으로 숨고 끝나면
                     돌아오지만, 단축키로 숨긴 경우는 직접 다시 보여줘야 해요.
                   </p>
+                  <p className="note">
+                    무대는 화면 전체 너비 하단 띠예요. 모니터가 여러 개면 트레이 메뉴의
+                    &lsquo;무대 모니터&rsquo;에서 어느 화면에 둘지 고를 수 있고, 고른 화면은
+                    다음 실행에도 유지돼요.
+                  </p>
                   <div className="row">
                     <button type="button" onClick={() => setOnboardingStep('cell')}>
                       처음 안내 다시 보기
@@ -951,39 +1023,29 @@ export function App() {
         </section>
       )}
 
-      <div className="stage">
-        <p className="hint">
-          {data.settings.friends.length > 0
-            ? '캐릭터를 누르면 패널이 열려요'
-            : '캐릭터에 마우스를 올려보세요 · 친구 활동은 데모 장면이에요'}
-        </p>
-        <div className="characters">
-          {stageFriends.map((f, i) => (
-            <Character
-              key={f.id}
-              name={f.name}
-              bodyColor={f.color}
-              presence={friendPresence(i, phase)}
-              bubble={bubbleFor(f.id, f.activity)}
-              demo={f.demo}
-              wanderClass={`wander-${i % 3}`}
-              onHoverChange={(h) => handleHover(f.id, h)}
-              onClick={() => setPanelOpen(true)}
-            />
-          ))}
-          <Character
-            name="나"
-            bodyColor="#F3E5C8"
-            presence="online"
-            bubble={bubbleFor('me', activity.label)}
-            wanderClass="wander-me"
-            stitches={data.stitches}
-            onHoverChange={(h) => handleHover('me', h)}
-            onClick={() => setPanelOpen(true)}
-          />
-        </div>
-        <div className="floor" aria-hidden="true" />
-      </div>
+      <Stage
+        characters={[
+          ...stageFriends.map((f, i) => ({
+            id: f.id,
+            name: f.name,
+            color: f.color,
+            presence: friendPresence(i, phase),
+            bubble: bubbleFor(f.id, f.activity),
+            demo: f.demo,
+          })),
+          {
+            id: 'me',
+            name: '나',
+            color: '#F3E5C8',
+            presence: 'online' as Presence,
+            bubble: bubbleFor('me', activity.label),
+            stitches: data.stitches,
+          },
+        ]}
+        hoveredId={hovered}
+        onHoverChange={handleHover}
+        onCharacterClick={() => setPanelOpen(true)}
+      />
     </div>
   );
 }

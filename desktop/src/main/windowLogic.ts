@@ -65,6 +65,58 @@ export function defaultAnchor(workArea: Rect): WindowAnchor {
   return { right: workArea.x + workArea.width - 12, bottom: workArea.y + workArea.height - 8 };
 }
 
+// ---------- 전체 너비 하단 띠 무대 ----------
+
+/** 무대 띠 높이. 캐릭터·이름표·말풍선이 들어가는 하단 띠다. */
+export const STAGE_STRIP_HEIGHT = 168;
+/** 패널이 열렸을 때 창 높이. 너비는 무대와 같은 전체 너비이고, 패널은 오른쪽 위에 뜬다. */
+export const PANEL_WINDOW_HEIGHT = 780;
+
+/**
+ * 저장된 앵커가 가리키는 모니터의 작업 영역을 고른다.
+ * - 앵커(오른쪽 아래 모서리)가 어떤 작업 영역 안에 있으면 그 모니터에 무대를 둔다.
+ *   구버전(오른쪽 아래 작은 창)에서 옮긴 위치도 그대로 그 모니터로 이어진다.
+ * - 모니터가 사라져 앵커가 어떤 영역에도 없으면 주 모니터로 돌아온다.
+ */
+export function pickWorkArea(anchor: WindowAnchor, workAreas: Rect[], primary: Rect): Rect {
+  // 앵커는 모서리 좌표라 영역 경계와 같을 수 있어 1px 안쪽 점으로 판정한다.
+  const px = anchor.right - 1;
+  const py = anchor.bottom - 1;
+  for (const area of workAreas) {
+    if (px >= area.x && px < area.x + area.width && py >= area.y && py < area.y + area.height) {
+      return area;
+    }
+  }
+  return primary;
+}
+
+/**
+ * 무대 창 경계: 고른 모니터 작업 영역의 전체 너비, 바닥에 붙는 띠.
+ * 패널이 열리면 같은 너비·바닥선으로 위로만 자란다(투명 영역은 클릭 통과).
+ * 작업 영역이 원하는 높이보다 낮으면 작업 영역 높이에 맞춘다.
+ */
+export function stripBounds(workArea: Rect, panelOpen: boolean): Rect {
+  const wanted = panelOpen ? PANEL_WINDOW_HEIGHT : STAGE_STRIP_HEIGHT;
+  const height = Math.min(wanted, workArea.height);
+  return {
+    x: workArea.x,
+    y: workArea.y + workArea.height - height,
+    width: workArea.width,
+    height,
+  };
+}
+
+/** 앵커가 가리키는 모니터를 골라 무대 창 경계와 그 작업 영역을 함께 돌려준다. */
+export function stageWindowBounds(
+  anchor: WindowAnchor,
+  workAreas: Rect[],
+  primary: Rect,
+  panelOpen: boolean,
+): { bounds: Rect; workArea: Rect } {
+  const workArea = pickWorkArea(anchor, workAreas, primary);
+  return { bounds: stripBounds(workArea, panelOpen), workArea };
+}
+
 // ---------- 전체 화면 감지 ----------
 
 /** 데스크톱/작업 표시줄 등 셸 창의 클래스. 화면 전체를 덮어도 전체 화면 앱으로 보지 않는다. */
