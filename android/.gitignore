@@ -1,0 +1,7 @@
+tools/
+.gradle-home/
+.gradle/
+build-manual/
+local.properties
+app/build/
+*.apk
