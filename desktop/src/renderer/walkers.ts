@@ -1,4 +1,4 @@
-// 무대 띠를 걸어 다니는 캐릭터의 이동 로직. 렌더링과 분리한 순수 함수라 단위 테스트한다.
+// 투명 무대 띠를 걸어 다니는 캐릭터의 이동 로직. 렌더링과 분리한 순수 함수라 단위 테스트한다.
 // 온라인 캐릭터는 띠 전체를 좌우로 걸어 목표 지점에 닿으면 잠깐 쉬고 방향을 바꾼다.
 // 쉬는 중(졸기)·자리 비움(잠자기) 캐릭터는 그 자리에 멈춘다.
 
@@ -6,9 +6,9 @@ export type WalkerPresence = 'online' | 'away' | 'offline';
 export type WalkerMode = 'walk' | 'pause' | 'doze' | 'sleep';
 
 /** 캐릭터 한 명이 차지하는 가로 슬롯 너비(px). 이름표·말풍선이 이 안에 중심을 맞춘다. */
-export const WALKER_SLOT = 104;
+export const WALKER_SLOT = 88;
 /** 띠 양끝 여백. 말풍선이 화면 밖으로 잘리지 않게 둔다. */
-export const WALKER_MARGIN = 28;
+export const WALKER_MARGIN = 12;
 
 export interface WalkerState {
   /** 슬롯 왼쪽 끝의 x 좌표(px) */

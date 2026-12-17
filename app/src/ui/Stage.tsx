@@ -1,4 +1,4 @@
-// 첫 화면 무대 — Sidey식 가장자리 무대의 모바일판.
+// 첫 화면 무대 — Sidey 실물 기준: 배경 없음, 단색 바탕, 캐릭터만 하단 가장자리.
 // 나 + 현재 그룹의 데모 친구들이 아래 가장자리를 걸어 다닌다. 데모 친구는
 // 실제 사람이 아니며 이름표 "데모" 배지와 안내 문구로 항상 구분한다.
 // 채팅은 이 기기 안에서만 오간다(서버 없음): 내 말풍선 → 입력 중 표시 →
@@ -83,8 +83,8 @@ interface ActorView {
   presence: Presence;
 }
 
-const MIN_X = 10;
-const MAX_X = 87;
+const MIN_X = 11;
+const MAX_X = 86;
 const POKE_REACTIONS = ['앗, 간지러워요', '콕! 받았어요', '옆에 있어요, 걱정 마요'];
 const BALL_REACTIONS = ['말랑공 맞았어요!', '앗, 말랑해요', '다시 던져봐요'];
 const PHOTO_REPLIES = ['사진 잘 봤어요 · 데모', '옆자리에서 같이 봤어요 · 데모'];
@@ -95,14 +95,6 @@ function rand(min: number, max: number) {
 }
 function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
-}
-
-/** 시간대별 무대 테마 (stageTheme가 auto일 때). */
-export function themeForHour(hour: number): string {
-  if (hour >= 5 && hour < 8) return 'sunset';
-  if (hour >= 8 && hour < 17) return 'cream';
-  if (hour >= 17 && hour < 20) return 'sunset';
-  return 'night';
 }
 
 export interface StageProps {
@@ -119,11 +111,12 @@ export interface StageProps {
 export function Stage(props: StageProps) {
   const { prefs } = props;
 
+  // 전원 같은 바닥선에 선다 (Sidey처럼 하단 가장자리 한 줄).
   const tableau: { x: number; dir: 1 | -1; mode: Mode; speed: number; lane: number }[] = [
-    { x: 46, dir: -1, mode: 'walk', speed: 3.0, lane: 27 },
-    { x: 69, dir: 1, mode: 'doze', speed: 2.7, lane: 45 },
-    { x: 86, dir: -1, mode: 'sleep', speed: 2.5, lane: 29 },
-    { x: 60, dir: 1, mode: 'idle', speed: 2.9, lane: 26 },
+    { x: 40, dir: -1, mode: 'walk', speed: 3.0, lane: 4 },
+    { x: 64, dir: 1, mode: 'doze', speed: 2.7, lane: 4 },
+    { x: 86, dir: -1, mode: 'sleep', speed: 2.5, lane: 4 },
+    { x: 55, dir: 1, mode: 'idle', speed: 2.9, lane: 4 },
   ];
 
   const myActivity = (() => {
@@ -145,16 +138,16 @@ export function Stage(props: StageProps) {
       demo: false,
       color: props.myColor,
       variant: prefs.variant,
-      baseSize: 104,
+      baseSize: 56,
       presence: prefs.presence,
       activityText: myActivity,
       chats: ['오늘도 한 칸이면 돼요', '결정은 미루고, 옆자리는 지킨다'],
       statusEmoji: prefs.statusEmoji,
-      startX: 17,
+      startX: 16,
       startDir: 1,
       startMode: 'walk',
       speed: 3.4,
-      lane: 36,
+      lane: 4,
     },
     ...props.members.map((f, i): ActorDef => {
       const t = tableau[i] ?? tableau[0];
@@ -166,7 +159,7 @@ export function Stage(props: StageProps) {
         demo: true,
         color: f.color,
         variant: f.variant,
-        baseSize: 90,
+        baseSize: 56,
         presence: f.presence,
         activityText: lines.join('\n'),
         chats: f.chats,
@@ -647,14 +640,18 @@ export function Stage(props: StageProps) {
           }
         }
 
-        // 서로 겹쳐 서지 않게 살짝 밀어낸다 (드래그 중 제외).
+        // 같은 바닥선이라 이름표까지 겹치지 않게 간격을 지키고,
+        // 걷다가 가까워지면 방향을 돌린다 (드래그 중 제외).
         if (!actor.dragging) {
           actors.forEach((other, j) => {
             if (j === i || other.dragging) return;
             const gap = actor.x - other.x;
-            if (Math.abs(gap) < 18 && Math.abs(def.lane - liveDefs[j].lane) < 16) {
-              actor.x += (gap >= 0 ? 1 : -1) * (18 - Math.abs(gap)) * dt * 2.4;
+            if (Math.abs(gap) < 25 && Math.abs(def.lane - liveDefs[j].lane) < 16) {
+              actor.x += (gap >= 0 ? 1 : -1) * (25 - Math.abs(gap)) * dt * 2.4;
               actor.x = Math.min(MAX_X, Math.max(MIN_X, actor.x));
+              if (actor.mode === 'walk' && Math.abs(gap) < 19) {
+                actor.dir = gap >= 0 ? 1 : -1;
+              }
             }
           });
         }
@@ -672,7 +669,7 @@ export function Stage(props: StageProps) {
           );
           node.style.setProperty('--bubble-shift', `${shift}px`);
           node.style.setProperty('--bubble-lift', `${lifts[i] ?? 0}px`);
-          const halfPlate = 62;
+          const halfPlate = 44;
           const plateShift = Math.max(
             6 - (centerPx - halfPlate),
             Math.min(0, stageWidth - 6 - (centerPx + halfPlate)),
@@ -714,14 +711,11 @@ export function Stage(props: StageProps) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const stageTheme =
-    prefs.stageTheme === 'auto' ? themeForHour(new Date().getHours()) : prefs.stageTheme;
   const menuActor = menuFor !== null ? runtimeRef.current![menuFor] : null;
 
   return (
     <div
       className="stage-wrap"
-      data-bubble-theme={prefs.bubbleTheme}
       style={
         {
           '--bubble-scale': prefs.bubbleScale,
@@ -731,36 +725,13 @@ export function Stage(props: StageProps) {
     >
       <div
         className="stage-scene"
-        data-stage-theme={stageTheme}
         ref={stageRef}
-        aria-label="옆자리 무대"
-        style={{ opacity: prefs.stageOpacity }}
+        aria-label={`${props.groupName} 옆자리 무대`}
         onPointerDown={(e) => {
           lastInteractRef.current = performance.now();
           if (e.target === e.currentTarget) setMenuFor(null);
         }}
       >
-        <div className="stage-sky" aria-hidden="true">
-          <span className="stage-sun" />
-          <span className="stage-cloud cloud-a" />
-          <span className="stage-cloud cloud-b" />
-          <span className="stage-stars" />
-        </div>
-        <div className="stage-arch arch-a" aria-hidden="true" />
-        <div className="stage-arch arch-b" aria-hidden="true" />
-        <div className="stage-lamp" aria-hidden="true"><i /></div>
-        <div className="stage-shelf" aria-hidden="true"><i /><i /><i /></div>
-        <div className="stage-plant" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
-        <span className="stage-caption">
-          {props.groupName} · 데모 친구와 함께 있어요
-          {prefs.quietMode && <em className="quiet-badge">조용히</em>}
-        </span>
-        <div className="stage-rug" aria-hidden="true" />
-        <div className="stage-floor" aria-hidden="true" />
 
         {ball && (
           <Ball
@@ -821,13 +792,6 @@ export function Stage(props: StageProps) {
                   ) : (
                     view.bubble.text
                   )}
-                </span>
-              )}
-              {view.mode === 'sleep' && (
-                <span className="zzz" aria-hidden="true">
-                  <i>Z</i>
-                  <i>z</i>
-                  <i>z</i>
                 </span>
               )}
               <span className="actor-flip" style={{ transform: `scaleX(${view.dir})` }}>
@@ -991,9 +955,6 @@ export function Stage(props: StageProps) {
           </svg>
         </button>
       </form>
-      <p className="hint stage-hint">
-        탭 활동 · 길게 눌러 콕/말랑공 · 더블탭 인사 · 끌어서 이동
-      </p>
     </div>
   );
 }

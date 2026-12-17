@@ -238,6 +238,37 @@ function newEntry(partial: Omit<ChatEntry, 'id' | 'at'>): ChatEntry {
   return { ...partial, id: `${Date.now()}-${entrySeq}`, at: Date.now() };
 }
 
+const DOCK_TABS: { tab: Tab; label: string; paths: string[] }[] = [
+  { tab: 'today', label: '오늘', paths: ['M3 11.5 12 4l9 7.5', 'M5.5 10v9.5h13V10', 'M9.5 19.5v-5h5v5'] },
+  {
+    tab: 'friends',
+    label: '친구·그룹',
+    paths: [
+      'M15.5 20v-1.6a3.9 3.9 0 0 0-3.9-3.9H6.4a3.9 3.9 0 0 0-3.9 3.9V20',
+      'M9 11a3.6 3.6 0 1 0 0-7.2A3.6 3.6 0 0 0 9 11z',
+      'M21.5 20v-1.6a3.9 3.9 0 0 0-2.9-3.8',
+      'M15.6 4.1a3.6 3.6 0 0 1 0 6.8',
+    ],
+  },
+  { tab: 'records', label: '기록·데이터', paths: ['M8.5 6.5H20', 'M8.5 12H20', 'M8.5 17.5H20', 'M4 6.5h.01', 'M4 12h.01', 'M4 17.5h.01'] },
+  {
+    tab: 'settings',
+    label: '설정',
+    paths: ['M4 7.5h9', 'M17.5 7.5H20', 'M4 16.5h3', 'M11.5 16.5H20', 'M15.2 5.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z', 'M9.2 14.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z'],
+  },
+];
+
+function DockIcon({ paths }: { paths: string[] }) {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
 export function App() {
   const params = useMemo(() => new URLSearchParams(location.search), []);
   const isSeed = params.get('seed') === '1';
@@ -1085,7 +1116,7 @@ export function App() {
                     </button>
                   </div>
                   <p className="note">
-                    짧은 한마디는 무대 아래 입력창에서 보내요. 내 캐릭터 위에 말풍선이 뜨고
+                    짧은 한마디는 아래 입력 알약에서 보내요. 내 캐릭터 위에 말풍선이 뜨고
                     {hasRegistered
                       ? ' 서버가 없어 이 기기에서만 보여요. 친구에게는 초대·봉인 링크로 건네주세요.'
                       : ' 데모 친구가 입력 중 표시 뒤 답해요. 서버로 가지 않아요.'}
@@ -1483,8 +1514,6 @@ export function App() {
         charSize={ui.charSize}
         charOpacity={ui.charOpacity}
         showNameplate={ui.showNameplate}
-        bgTheme={ui.bgTheme}
-        stageOpacity={ui.stageOpacity}
         quiet={ui.quiet}
         projectile={projectile}
         onHoverChange={handleHover}
@@ -1492,6 +1521,29 @@ export function App() {
         onCharacterDoubleClick={handleCharacterDoubleClick}
         onProjectileHit={onProjectileHit}
       />
+
+      <nav className="dock" data-interactive="true" aria-label="패널 열기">
+        {DOCK_TABS.map(({ tab: dockTab, label, paths }) => (
+          <button
+            key={dockTab}
+            type="button"
+            className={panelOpen && tab === dockTab ? 'dock-btn active' : 'dock-btn'}
+            title={label}
+            aria-label={`${label} 패널 ${panelOpen && tab === dockTab ? '닫기' : '열기'}`}
+            aria-pressed={panelOpen && tab === dockTab}
+            onClick={() => {
+              if (panelOpen && tab === dockTab && !onboardingStep) {
+                setPanelOpen(false);
+              } else {
+                setTab(dockTab);
+                setPanelOpen(true);
+              }
+            }}
+          >
+            <DockIcon paths={paths} />
+          </button>
+        ))}
+      </nav>
 
       <ChatBar
         groupName={group.name}

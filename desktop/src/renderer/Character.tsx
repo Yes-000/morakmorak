@@ -1,11 +1,11 @@
-// 방석 캐릭터 + 머리 위 김 한 줄. 모바일 앱과 같은 SVG 명세(MASTER_PLAN §6.2~6.3).
-// 소용돌이는 전원 동일, 개수·상태와 무관하다. 담배 그림 없음. 픽셀 동물 복제 아님.
+// 픽셀 아트 캐릭터 + 머리 위 김 한 줄. 배경 없이 투명 오버레이 위에
+// 캐릭터·이름표·말풍선만 떠 있다(Sidey식 상주 방식 참고, 자산은 자체 제작).
+// 김은 전원 동일하고 개수·상태와 무관하다. 담배 그림 없음.
 // 내 캐릭터에는 누적 한 땀 기준 시즌 무늬(실 자국·테두리 색)가 수놓아진다(§3.4).
-// 종류 4종(방석/떡/새싹/구름)은 몸통 모양만 다르고 얼굴·김·자세 규칙은 같다.
-import { useId } from 'react';
-import { seasonPattern } from '../shared/season';
+import { useEffect, useMemo, useState } from 'react';
 import type { CharacterKind } from '../shared/desktopSettings';
 import type { WalkerMode } from './walkers';
+import { EyeState, buildSprite } from './pixelArt';
 
 export type Presence = 'online' | 'away' | 'offline';
 
@@ -26,10 +26,10 @@ interface Props {
   /** 이름표 옆 상태 이모지 */
   statusEmoji?: string;
   showNameplate?: boolean;
-  /** 크기 배율 */
+  /** 크기 배율. 픽셀 정수 배율로 양자화한다(기본 2배=56px, 크게 3배=84px) */
   size?: number;
   opacity?: number;
-  /** 크게 인사 중(점프+팔 번쩍) */
+  /** 크게 인사 중(점프) */
   greeting?: boolean;
   /** 말랑공 맞은 직후(흔들) */
   hit?: boolean;
@@ -51,26 +51,6 @@ const PRESENCE_LABEL: Record<Presence, string> = {
   online: '활동 중',
   away: '쉬는 중',
   offline: '자리 비움',
-};
-
-/** #RRGGBB 색을 amount(-1~1)만큼 밝게/어둡게. 그라데이션용. */
-export function shade(hex: string, amount: number): string {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return hex;
-  const n = parseInt(m[1], 16);
-  const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
-    const next = amount >= 0 ? c + (255 - c) * amount : c * (1 + amount);
-    return Math.round(Math.min(255, Math.max(0, next)));
-  });
-  return `#${ch.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
-}
-
-const BODY_PATH: Record<CharacterKind, string> = {
-  cushion: 'M22,84 C15,61 23,33 48,30 C73,33 81,61 74,84 Q48,90 22,84 Z',
-  tteok: 'M25,84 C19,54 28,34 48,33 C68,34 77,54 71,84 Q48,89 25,84 Z',
-  sprout: 'M24,84 C17,58 27,36 48,35 C69,36 79,58 72,84 Q48,90 24,84 Z',
-  cloud:
-    'M30,84 C18,84 14,69 24,63 C19,49 33,40 42,46 C46,33 63,31 69,42 C81,41 86,55 77,64 C85,72 79,84 66,84 Z',
 };
 
 export function Character({
@@ -97,12 +77,63 @@ export function Character({
   onPointerDown,
   actions,
 }: Props) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const gradId = `body-${uid}`;
-  const eyesClosed = presence !== 'online' && !greeting;
-  const pattern = stitches === undefined ? null : seasonPattern(stitches);
-  const ink = '#2F2A26';
-  const px = Math.round((mini ? 52 : 86) * size);
+  const scale = !mini && size >= 1.2 ? 3 : 2;
+
+  // 걷기 2프레임: 발 교대 + 몸통 바운스를 같은 박자로 맞춘다.
+  const [walkFrame, setWalkFrame] = useState<0 | 1>(0);
+  useEffect(() => {
+    if (mode !== 'walk' || mini) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t = window.setInterval(() => setWalkFrame((f) => (f === 0 ? 1 : 0)), 190);
+    return () => window.clearInterval(t);
+  }, [mode, mini]);
+
+  // 가끔 눈 깜빡임(활동 중일 때만). 졸기/잠자기는 눈 상태가 따로 있다.
+  const [blinking, setBlinking] = useState(false);
+  useEffect(() => {
+    if (mini || presence !== 'online' || greeting) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let alive = true;
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(
+        () => {
+          if (!alive) return;
+          setBlinking(true);
+          timer = window.setTimeout(() => {
+            if (!alive) return;
+            setBlinking(false);
+            schedule();
+          }, 130);
+        },
+        2400 + Math.random() * 2800,
+      );
+    };
+    schedule();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [mini, presence, greeting]);
+
+  const eyes: EyeState = greeting
+    ? 'open'
+    : mode === 'sleep' || presence === 'offline'
+      ? 'sleep'
+      : mode === 'doze' || presence === 'away' || blinking
+        ? 'doze'
+        : 'open';
+
+  const sprite = useMemo(
+    () =>
+      buildSprite(kind, {
+        bodyColor,
+        eyes,
+        walkFrame: mode === 'walk' && !mini ? walkFrame : null,
+        stitches,
+      }),
+    [kind, bodyColor, eyes, mode, mini, walkFrame, stitches],
+  );
 
   return (
     <div
@@ -174,105 +205,36 @@ export function Character({
           opacity,
         }}
       >
-        <svg viewBox="0 0 96 96" width={px} height={px} aria-hidden="true">
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0.35" y2="1">
-              <stop offset="0%" stopColor={shade(bodyColor, 0.38)} />
-              <stop offset="45%" stopColor={bodyColor} />
-              <stop offset="100%" stopColor={shade(bodyColor, -0.16)} />
-            </linearGradient>
-          </defs>
-          <ellipse cx="48" cy="89.5" rx="24" ry="3.8" fill="#3a2f24" opacity="0.18" />
-          <ellipse cx="48" cy="89" rx="15" ry="2.4" fill="#3a2f24" opacity="0.14" />
-          <path
-            className="swirl"
-            d="M47.5 21.5 C40.5 19.0 55.5 17.5 52.5 12.8 C50.8 10.2 43.5 11.0 45.2 7.0"
-            fill="none"
-            stroke="#8A8178"
-            strokeWidth="2"
-            strokeLinecap="round"
-            opacity="0.75"
-          />
-          <g className="body-bob">
-            {kind === 'sprout' && (
-              <g aria-hidden="true">
-                <path d="M48 36 C48 30 47 27 45 24" fill="none" stroke="#4d7c5f" strokeWidth="2.4" strokeLinecap="round" />
-                <path d="M45 25 C38 25 34 20 34 15 C40 15 45 19 45 25 Z" fill="#7fae8b" stroke={ink} strokeWidth="1.4" />
-                <path d="M47 24 C47 17 51 13 57 12 C57 19 53 24 47 24 Z" fill="#93bf9f" stroke={ink} strokeWidth="1.4" />
-              </g>
-            )}
-            <path
-              d={BODY_PATH[kind]}
-              fill={`url(#${gradId})`}
-              stroke={pattern ? pattern.borderColor : ink}
-              strokeWidth="2.1"
-              strokeLinejoin="round"
-            />
-            {kind === 'cushion' && (
-              <>
-                <path
-                  d="M28,79 C23,60 29,40 48,37 C67,40 73,60 68,79"
-                  fill="none"
-                  stroke={shade(bodyColor, -0.28)}
-                  strokeWidth="1.5"
-                  strokeDasharray="3.5 3"
-                  strokeLinecap="round"
-                  opacity="0.65"
-                />
-                <circle cx="48" cy="73" r="2.4" fill={shade(bodyColor, -0.3)} opacity="0.8" />
-              </>
-            )}
-            {kind === 'tteok' && (
-              <g fill="#ffffff" opacity="0.75">
-                <circle cx="34" cy="46" r="1.7" />
-                <circle cx="62" cy="42" r="1.4" />
-                <circle cx="66" cy="66" r="1.8" />
-                <circle cx="31" cy="68" r="1.3" />
-                <circle cx="52" cy="38" r="1.2" />
-              </g>
-            )}
-            <ellipse cx="37" cy="44" rx="11" ry="7" fill="#ffffff" opacity="0.32" transform="rotate(-18 37 44)" />
-            {pattern &&
-              pattern.marks.map((m, i) => (
-                <line
-                  key={i}
-                  x1={m.x1}
-                  y1={m.y1}
-                  x2={m.x2}
-                  y2={m.y2}
-                  stroke={pattern.threadColor}
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                />
+        <span
+          className="sprite-wrap"
+          style={
+            mode === 'walk' && !mini
+              ? { transform: `translateY(${walkFrame === 1 ? -2 : 0}px)` }
+              : undefined
+          }
+        >
+          <svg
+            className="pixel-sprite"
+            viewBox={`0 0 ${sprite.width} ${sprite.height}`}
+            width={sprite.width * scale}
+            height={sprite.height * scale}
+            shapeRendering="crispEdges"
+            aria-hidden="true"
+          >
+            {sprite.runs
+              .filter((r) => r.part === 'body')
+              .map((r, i) => (
+                <rect key={i} x={r.x} y={r.y} width={r.w} height={1} fill={r.color} />
               ))}
-            <ellipse className="arm arm-l" cx="20" cy="68" rx="5.5" ry="8" fill={shade(bodyColor, -0.08)} stroke={ink} strokeWidth="1.6" transform="rotate(18 20 68)" />
-            <ellipse className="arm arm-r" cx="76" cy="68" rx="5.5" ry="8" fill={shade(bodyColor, -0.08)} stroke={ink} strokeWidth="1.6" transform="rotate(-18 76 68)" />
-            <ellipse cx="33" cy="63" rx="4.6" ry="2.9" fill="#e8a09a" opacity="0.55" />
-            <ellipse cx="63" cy="63" rx="4.6" ry="2.9" fill="#e8a09a" opacity="0.55" />
-            {eyesClosed ? (
-              <>
-                <path d="M36 56 q4.5 3.4 9 0" fill="none" stroke={ink} strokeWidth="2" strokeLinecap="round" />
-                <path d="M51 55 q4.5 3.4 9 0" fill="none" stroke={ink} strokeWidth="2" strokeLinecap="round" />
-              </>
-            ) : (
-              <>
-                <circle cx="40.5" cy="55.5" r="2.7" fill={ink} />
-                <circle cx="55.5" cy="54.5" r="2.7" fill={ink} />
-                <circle cx="41.4" cy="54.6" r="0.95" fill="#fff" />
-                <circle cx="56.4" cy="53.6" r="0.95" fill="#fff" />
-              </>
-            )}
-            {greeting ? (
-              <path d="M43 62 Q48 70 53 62 Q48 65.5 43 62 Z" fill={ink} />
-            ) : mode === 'sleep' ? (
-              <ellipse cx="48" cy="64" rx="2.2" ry="2.8" fill="none" stroke={ink} strokeWidth="1.7" />
-            ) : (
-              <path d="M43.5 63.5 C46 66 50 66 52.5 63.5" fill="none" stroke={ink} strokeWidth="1.9" strokeLinecap="round" />
-            )}
-            <ellipse className="foot foot-l" cx="38" cy="87" rx="6.5" ry="3.2" fill={ink} opacity="0.78" />
-            <ellipse className="foot foot-r" cx="58" cy="87" rx="6.5" ry="3.2" fill={ink} opacity="0.78" />
-          </g>
-        </svg>
+            <g className="steam-pixels">
+              {sprite.runs
+                .filter((r) => r.part === 'steam')
+                .map((r, i) => (
+                  <rect key={i} x={r.x} y={r.y} width={r.w} height={1} fill={r.color} />
+                ))}
+            </g>
+          </svg>
+        </span>
       </span>
       {mode === 'sleep' && !mini && (
         <span className="zzz" aria-hidden="true">
@@ -284,7 +246,6 @@ export function Character({
           <span className={`dot dot-${presence}`} aria-hidden="true" />
           {statusEmoji ? <span className="name-emoji">{statusEmoji}</span> : null}
           {name}
-          <span className="presence-label">{PRESENCE_LABEL[presence]}</span>
           {demo && <span className="demo-tag">데모</span>}
         </span>
       )}

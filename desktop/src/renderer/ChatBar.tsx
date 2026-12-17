@@ -1,4 +1,4 @@
-// 무대 하단 채팅 입력창. 항상 보이고, 이 영역만 클릭을 받는다(나머지 무대는 클릭 통과).
+// 하단 채팅 입력 알약. 배경 없이 입력 알약만 떠 있고, 이 영역만 클릭을 받는다.
 // 엔터로 보내면 내 캐릭터 위에 말풍선이 뜨고, 데모 친구가 입력 중 표시 뒤 답한다.
 // 서버가 없어 메시지는 이 기기에서만 보이며 최근 기록은 로컬에 3일 보관된다.
 import { useEffect, useRef, useState } from 'react';
@@ -235,10 +235,11 @@ export function ChatBar({
           className="chat-input"
           value={text}
           maxLength={80}
-          placeholder={
+          placeholder="짧은 한마디…"
+          title={
             demoOnly
-              ? '짧은 한마디… (데모 친구가 답해요, 서버로 가지 않아요)'
-              : '짧은 한마디… (서버가 없어 이 기기에서만 보여요)'
+              ? '데모 친구가 답해요. 서버로 가지 않아요'
+              : '서버가 없어 이 기기에서만 보여요'
           }
           aria-label="무대 채팅 입력"
           onChange={(e) => setText(e.target.value)}

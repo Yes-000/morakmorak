@@ -9,7 +9,7 @@ import {
   type AppState,
   type ShareMode,
 } from '../domain/model';
-import { Character } from './Character';
+import { Character, pixelColor } from './Character';
 import { buildLink, copyText } from './links';
 import {
   DEMO_POOL,
@@ -109,7 +109,7 @@ export function Friends(props: {
                   disabled={active}
                   onClick={() => {
                     props.onPrefs({ activeGroupId: group.id });
-                    props.showToast(`'${group.name}' 그룹으로 바꿨어요. 오늘 탭 무대를 확인해보세요.`);
+                    props.showToast(`'${group.name}' 그룹으로 바꿨어요. 옆자리 무대를 확인해보세요.`);
                   }}
                 >
                   {active ? '사용 중' : '전환'}
@@ -124,7 +124,7 @@ export function Friends(props: {
                       <Character
                         bare
                         label={f.name}
-                        size={40}
+                        size={56}
                         bodyColor={f.color}
                         variant={f.variant}
                         swirl={false}
@@ -151,7 +151,7 @@ export function Friends(props: {
               <Character
                 bare
                 label={f.name}
-                size={58}
+                size={56}
                 bodyColor={f.color}
                 variant={f.variant}
                 swirl={state.settings.swirl}
@@ -178,7 +178,7 @@ export function Friends(props: {
               <Character
                 bare
                 label={f.name}
-                size={58}
+                size={56}
                 bodyColor={f.cushionColor}
                 swirl={state.settings.swirl}
               />
@@ -212,10 +212,10 @@ export function Friends(props: {
           {CUSHION_COLORS.map((c) => (
             <button
               key={c.id}
-              className={state.profile.cushionColor === c.color ? 'chip picked' : 'chip'}
+              className={pixelColor(state.profile.cushionColor) === pixelColor(c.color) ? 'chip picked' : 'chip'}
               onClick={() => props.onSetProfile(name.trim(), c.color)}
             >
-              <span className="color-dot" style={{ background: c.color }} aria-hidden="true" />
+              <span className="color-dot" style={{ background: pixelColor(c.color) }} aria-hidden="true" />
               {c.label}
             </button>
           ))}

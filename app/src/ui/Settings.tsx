@@ -1,18 +1,16 @@
 // 설정 전면 화면. 모든 항목이 무대에 실제로 반영된다.
 // 표시 설정은 prefs(localStorage 별도 키), 이름·방석 색·김·활동 공유·가림은
 // 기존 AppState를 쓴다. 서버가 필요한 항목은 한계를 그대로 적는다.
-import { Character } from './Character';
+import { Character, pixelColor } from './Character';
 import {
   CHARACTER_COLORS,
   PRESENCE_LABEL,
   STATUS_EMOJIS,
   VARIANTS,
   playPop,
-  type BubbleTheme,
   type DarkMode,
   type Prefs,
   type Presence,
-  type StageTheme,
 } from './prefs';
 
 export interface SettingsProps {
@@ -112,23 +110,6 @@ function SliderRow(props: {
   );
 }
 
-const BUBBLE_THEMES: { value: BubbleTheme; label: string }[] = [
-  { value: 'paper', label: '종이' },
-  { value: 'mint', label: '민트' },
-  { value: 'cream', label: '크림' },
-  { value: 'rose', label: '연분홍' },
-  { value: 'night', label: '밤' },
-];
-
-const STAGE_THEMES: { value: StageTheme; label: string }[] = [
-  { value: 'auto', label: '시간대 자동' },
-  { value: 'cream', label: '크림 낮' },
-  { value: 'mint', label: '민트' },
-  { value: 'sky', label: '하늘' },
-  { value: 'sunset', label: '노을' },
-  { value: 'night', label: '밤' },
-];
-
 export function Settings(props: SettingsProps) {
   const { prefs, onPrefs } = props;
   const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -141,7 +122,6 @@ export function Settings(props: SettingsProps) {
       {/* 미리보기: 캐릭터·말풍선 설정이 바로 보인다 */}
       <div
         className="settings-preview"
-        data-bubble-theme={prefs.bubbleTheme}
         style={
           {
             '--bubble-scale': prefs.bubbleScale,
@@ -160,7 +140,7 @@ export function Settings(props: SettingsProps) {
         <Character
           bare
           label={props.profileName || '나'}
-          size={Math.round(104 * prefs.characterScale)}
+          size={Math.round(56 * prefs.characterScale)}
           bodyColor={props.cushionColor}
           variant={prefs.variant}
           swirl={props.swirl}
@@ -170,7 +150,7 @@ export function Settings(props: SettingsProps) {
         {prefs.showNameplate && (
           <span className="nameplate stage-nameplate">
             <span className={`presence-dot presence-${prefs.presence}`} aria-hidden="true" />
-            {prefs.statusEmoji} {props.profileName.trim() || '나'}
+            {props.profileName.trim() || '나'}
           </span>
         )}
       </div>
@@ -239,7 +219,7 @@ export function Settings(props: SettingsProps) {
               <Character
                 bare
                 label={v.label}
-                size={64}
+                size={56}
                 bodyColor={props.cushionColor}
                 variant={v.id}
                 swirl={false}
@@ -256,9 +236,9 @@ export function Settings(props: SettingsProps) {
               key={c.id}
               type="button"
               role="radio"
-              aria-checked={props.cushionColor === c.color}
+              aria-checked={pixelColor(props.cushionColor) === c.color}
               aria-label={c.label}
-              className={props.cushionColor === c.color ? 'color-swatch picked' : 'color-swatch'}
+              className={pixelColor(props.cushionColor) === c.color ? 'color-swatch picked' : 'color-swatch'}
               style={{ background: c.color }}
               onClick={() => props.onSetProfile(props.profileName, c.color)}
             />
@@ -370,40 +350,10 @@ export function Settings(props: SettingsProps) {
           format={pct}
           onChange={(bubbleOpacity) => onPrefs({ bubbleOpacity })}
         />
-        <Segmented<BubbleTheme>
-          label="말풍선 컬러 테마"
-          value={prefs.bubbleTheme}
-          options={BUBBLE_THEMES}
-          onChange={(bubbleTheme) => onPrefs({ bubbleTheme })}
-        />
       </div>
 
       <h2>무대</h2>
       <div className="card settings-card">
-        <Segmented<'bottom' | 'top'>
-          label="무대 위치"
-          value={prefs.stagePosition}
-          options={[
-            { value: 'bottom', label: '아래 (한 칸 아래)' },
-            { value: 'top', label: '위 (한 칸 위)' },
-          ]}
-          onChange={(stagePosition) => onPrefs({ stagePosition })}
-        />
-        <SliderRow
-          label="무대 투명도"
-          value={prefs.stageOpacity}
-          min={0.5}
-          max={1}
-          step={0.05}
-          format={pct}
-          onChange={(stageOpacity) => onPrefs({ stageOpacity })}
-        />
-        <Segmented<string>
-          label="테마 배경"
-          value={prefs.stageTheme}
-          options={STAGE_THEMES}
-          onChange={(v) => onPrefs({ stageTheme: v as StageTheme })}
-        />
         <Segmented<string>
           label="자동 자리 비움"
           value={String(prefs.awayMinutes)}

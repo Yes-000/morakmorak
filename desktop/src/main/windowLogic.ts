@@ -65,12 +65,16 @@ export function defaultAnchor(workArea: Rect): WindowAnchor {
   return { right: workArea.x + workArea.width - 12, bottom: workArea.y + workArea.height - 8 };
 }
 
-// ---------- 전체 너비 하단 띠 무대 ----------
+// ---------- 전체 너비 하단 띠 무대 (배경 없는 투명 오버레이) ----------
 
-/** 무대 채팅 입력창 높이. 입력창은 무대 띠 안에 항상 보인다. */
-export const CHAT_BAR_HEIGHT = 52;
-/** 무대 띠 높이. 캐릭터·이름표·말풍선(168) + 채팅 입력창이 들어가는 띠다. */
-export const STAGE_STRIP_HEIGHT = 168 + CHAT_BAR_HEIGHT;
+/** 채팅 입력 알약이 차지하는 높이. 알약은 띠 안에 항상 보인다. */
+export const CHAT_BAR_HEIGHT = 44;
+/**
+ * 무대 띠 높이. 말풍선·픽셀 캐릭터(56px)·이름표가 들어가는 영역(124) +
+ * 채팅 알약. 띠 자체는 투명하고 클릭이 통과하므로 높이는 말풍선이
+ * 잘리지 않을 만큼만 둔다.
+ */
+export const STAGE_STRIP_HEIGHT = 144 + CHAT_BAR_HEIGHT;
 /** 패널이 열렸을 때 창 높이. 너비는 무대와 같은 전체 너비이고, 패널은 오른쪽 위에 뜬다. */
 export const PANEL_WINDOW_HEIGHT = 780;
 

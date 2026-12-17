@@ -1,9 +1,10 @@
-// 화면 전체 너비 무대 띠. 캐릭터들이 띠 전체를 좌우로 걸어 다니고,
+// 투명 오버레이 무대. 배경·바닥 없이 캐릭터·이름표·말풍선만 화면 하단
+// 가장자리에 떠 있고, 캐릭터들이 띠 전체를 좌우로 걸어 다닌다.
 // 호버·말풍선 중에는 그 자리에 서며, 쉬는 중이면 졸고 자리 비움이면 잠잔다.
 // 캐릭터를 끌어서 옮길 수 있고, 말랑공 투척 애니메이션이 띠 위를 날아간다.
 import { useEffect, useRef, useState } from 'react';
 import { BubbleContent, Character, Presence } from './Character';
-import type { BgTheme, CharacterKind } from '../shared/desktopSettings';
+import type { CharacterKind } from '../shared/desktopSettings';
 import {
   WALKER_MARGIN,
   WALKER_SLOT,
@@ -41,8 +42,6 @@ interface Props {
   charSize: number;
   charOpacity: number;
   showNameplate: boolean;
-  bgTheme: BgTheme;
-  stageOpacity: number;
   quiet: boolean;
   projectile: ProjectileSignal | null;
   onHoverChange: (id: string, hovering: boolean) => void;
@@ -64,8 +63,6 @@ export function Stage({
   charSize,
   charOpacity,
   showNameplate,
-  bgTheme,
-  stageOpacity,
   quiet,
   projectile,
   onHoverChange,
@@ -192,16 +189,6 @@ export function Stage({
 
   return (
     <div className="stage" aria-label="모락모락 무대">
-      <div
-        className={`stage-bg bg-${bgTheme}`}
-        style={{ opacity: quiet ? stageOpacity * 0.45 : stageOpacity }}
-        aria-hidden="true"
-      >
-        <span className="stage-deco deco-a" />
-        <span className="stage-deco deco-b" />
-        <span className="stage-deco deco-c" />
-      </div>
-      <div className="floor" aria-hidden="true" />
       {balls.map((ball) => (
         <span
           key={ball.seq}
@@ -218,7 +205,7 @@ export function Stage({
             onProjectileHit(ball.toId);
           }}
         >
-          🟠
+          <span className="projectile-ball" />
         </span>
       ))}
       {characters.map((c, i) => {
@@ -241,7 +228,7 @@ export function Stage({
               demo={c.demo}
               mode={walkerMode(c.presence, walker, paused)}
               facing={walker.dir}
-              bubbleAlign={walker.x < 150 ? 'left' : walker.x > width - 270 ? 'right' : 'center'}
+              bubbleAlign={walker.x < 110 ? 'left' : walker.x > width - 200 ? 'right' : 'center'}
               stitches={c.stitches}
               size={charSize}
               opacity={quiet ? charOpacity * 0.55 : charOpacity}

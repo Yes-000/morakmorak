@@ -71,7 +71,7 @@ describe('전체 너비 하단 띠 무대', () => {
   });
 
   it('무대 띠에는 채팅 입력창 높이가 포함된다', () => {
-    expect(STAGE_STRIP_HEIGHT).toBe(168 + CHAT_BAR_HEIGHT);
+    expect(STAGE_STRIP_HEIGHT).toBe(144 + CHAT_BAR_HEIGHT);
   });
 
   it('위 가장자리 무대는 천장에 붙고 패널이 아래로 자란다', () => {

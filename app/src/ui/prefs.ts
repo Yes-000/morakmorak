@@ -85,13 +85,14 @@ export const VARIANTS: { id: CharacterVariant; label: string; desc: string }[] =
   { id: 'sprout', label: '새싹', desc: '머리에 싹이 난 친구' },
 ];
 
+// 픽셀 팔레트 색. bodyColor가 몸통 주색을 이 색으로 교체한다.
 export const CHARACTER_COLORS = [
-  { id: 'cream', label: '크림', color: '#F3E5C8' },
-  { id: 'sage', label: '연두', color: '#DCE8D4' },
-  { id: 'sky', label: '하늘', color: '#D4E3F0' },
-  { id: 'rose', label: '연분홍', color: '#F2DCD6' },
-  { id: 'lavender', label: '연보라', color: '#E2DCF0' },
-  { id: 'peach', label: '복숭아', color: '#F5DFC4' },
+  { id: 'cream', label: '크림', color: '#fdeeda' },
+  { id: 'sage', label: '연두', color: '#96d09b' },
+  { id: 'sky', label: '하늘', color: '#afd0ee' },
+  { id: 'rose', label: '연분홍', color: '#fab9be' },
+  { id: 'lavender', label: '연보라', color: '#cdbce8' },
+  { id: 'peach', label: '복숭아', color: '#f9c89b' },
 ] as const;
 
 export const STATUS_EMOJIS = ['🌿', '☕', '🎧', '💻', '🌙', '🍚', '🚶', '💪', '📚', '😴'];
@@ -119,7 +120,7 @@ export interface DemoFriend {
 export const DEMO_POOL: DemoFriend[] = [
   {
     name: '서연',
-    color: '#DCE8D4',
+    color: '#96d09b',
     variant: 'sprout',
     presence: 'online',
     statusMessage: '점심 후 한 칸 지키는 중',
@@ -130,7 +131,7 @@ export const DEMO_POOL: DemoFriend[] = [
   },
   {
     name: '지호',
-    color: '#D4E3F0',
+    color: '#afd0ee',
     variant: 'cloud',
     presence: 'away',
     statusMessage: '잠깐 자리 비웠어요',
@@ -141,7 +142,7 @@ export const DEMO_POOL: DemoFriend[] = [
   },
   {
     name: '민준',
-    color: '#F3E5C8',
+    color: '#fffdf8',
     variant: 'tteok',
     presence: 'online',
     statusMessage: '메신저만 켜놨어요',
@@ -152,7 +153,7 @@ export const DEMO_POOL: DemoFriend[] = [
   },
   {
     name: '하린',
-    color: '#F2DCD6',
+    color: '#fab9be',
     variant: 'cushion',
     presence: 'online',
     statusMessage: '커피는 마시고, 한 개비는 미루는 중',
@@ -163,7 +164,7 @@ export const DEMO_POOL: DemoFriend[] = [
   },
   {
     name: '도윤',
-    color: '#E2DCF0',
+    color: '#cdbce8',
     variant: 'cloud',
     presence: 'offline',
     statusMessage: '밤 산책 다녀올게요',

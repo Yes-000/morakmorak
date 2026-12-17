@@ -21,12 +21,18 @@ describe('데스크톱 설정 정규화', () => {
       stageEdge: 'left',
       darkMode: 'yes',
     });
-    expect(s.charSize).toBe(1.35);
+    expect(s.charSize).toBe(1.5);
     expect(s.bubbleOpacity).toBe(0.55);
     expect(s.soundVolume).toBe(0);
     expect(s.characterKind).toBe('cushion');
     expect(s.stageEdge).toBe('bottom');
     expect(s.darkMode).toBe(false);
+  });
+
+  it('구버전 배경 테마 값은 무시한다(무대는 항상 투명)', () => {
+    const s = normalizeDesktopSettings({ bgTheme: 'meadow', stageOpacity: 0.8 });
+    expect(s).not.toHaveProperty('bgTheme');
+    expect(s).not.toHaveProperty('stageOpacity');
   });
 
   it('그룹은 최대 3개, 활성 그룹이 없으면 첫 그룹으로 맞춘다', () => {

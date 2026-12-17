@@ -33,7 +33,7 @@ import { Onboarding } from './Onboarding';
 import { CardReceive, InviteReceive } from './Receive';
 import { copyText } from './links';
 
-type Screen = 'home' | 'craving' | 'evening' | 'friends' | 'records' | 'settings';
+type Screen = 'home' | 'cell' | 'craving' | 'evening' | 'friends' | 'records' | 'settings';
 
 type PendingLink =
   | { kind: 'invite'; payload: InvitePayload }
@@ -118,28 +118,98 @@ export default function App() {
 
   const showOnboarding = !pendingLink && (!state.onboardingDone || reviewingOnboarding);
 
+  const isHome = !pendingLink && !showOnboarding && screen === 'home';
+  const showChrome = !pendingLink && !showOnboarding;
+
   return (
-    <main className="app">
-      <header className="header">
-        <span className="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="24" height="24">
-            <path d="M12 20 C8 17 16 15 14 11 C12.8 8.8 8.5 9.5 9.8 6" fill="none" stroke="#8A8178" strokeWidth="1.9" strokeLinecap="round" />
-          </svg>
-          모락모락
-        </span>
-        <button
-          className="header-settings"
-          onClick={() => setScreen('settings')}
-          aria-label="설정 열기"
-        >
-          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-            <path d="M4 7h9M17.5 7H20M4 17h3.5M12 17h8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-            <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
-            <circle cx="9.5" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
-          </svg>
-          설정
-        </button>
-      </header>
+    <main className={isHome ? 'app app-home' : 'app'}>
+      {showChrome &&
+        (isHome ? (
+          <div className="corner-bar">
+            <button
+              type="button"
+              className="corner-btn"
+              aria-label="오늘의 한 칸 열기"
+              title="오늘의 한 칸"
+              onClick={() => setScreen('cell')}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                <rect x="4" y="4" width="8" height="8" rx="3" fill="currentColor" />
+                <path d="M12 4v16M4 12h16" stroke="currentColor" strokeWidth="1.8" />
+              </svg>
+              {shouldSuggestInvite(state, today) && <span className="corner-dot" aria-hidden="true" />}
+            </button>
+            <span className="corner-spacer" />
+            <button
+              type="button"
+              className="corner-btn"
+              aria-label="친구 열기"
+              title="친구"
+              onClick={() => setScreen('friends')}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                <path d="M3.5 19c.8-3 2.9-4.5 5.5-4.5S13.7 16 14.5 19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                <circle cx="17" cy="9.5" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                <path d="M16.5 14.6c2.2.2 3.6 1.6 4.2 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="corner-btn"
+              aria-label="기록 열기"
+              title="기록"
+              onClick={() => setScreen('records')}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <path d="M5 5.5h14M5 12h14M5 18.5h9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="corner-btn"
+              aria-label="설정 열기"
+              title="설정"
+              onClick={() => setScreen('settings')}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <path d="M4 7h9M17.5 7H20M4 17h3.5M12 17h8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+                <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
+                <circle cx="9.5" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
+              </svg>
+            </button>
+          </div>
+        ) : (
+          <header className="header">
+            <button
+              type="button"
+              className="back-btn"
+              aria-label="옆자리 무대로 돌아가기"
+              onClick={() => setScreen('home')}
+            >
+              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              옆자리
+            </button>
+            {screen !== 'settings' && (
+              <button
+                type="button"
+                className="corner-btn"
+                aria-label="설정 열기"
+                title="설정"
+                onClick={() => setScreen('settings')}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                  <path d="M4 7h9M17.5 7H20M4 17h3.5M12 17h8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+                  <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
+                  <circle cx="9.5" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
+                </svg>
+              </button>
+            )}
+          </header>
+        ))}
 
       {pendingLink?.kind === 'invite' && (
         <InviteReceive
@@ -189,8 +259,11 @@ export default function App() {
       )}
 
       {!pendingLink && !showOnboarding && screen === 'home' && (
-        <Home
-          prefs={prefs}
+        <Home prefs={prefs} state={state} />
+      )}
+
+      {!pendingLink && !showOnboarding && screen === 'cell' && (
+        <CellPanel
           state={state}
           day={day}
           suggestInvite={shouldSuggestInvite(state, today)}
@@ -199,9 +272,10 @@ export default function App() {
             if (granted) showToast('한 땀이 수놓아졌어요.');
             setScreen('craving');
           }}
+          onEvening={() => setScreen('evening')}
           onPlus={() => {
             dispatch({ type: 'plus' });
-            showToast('기록했어요. 되돌리려면 기록 탭에서 지울 수 있어요.');
+            showToast('기록했어요. 되돌리려면 기록에서 지울 수 있어요.');
           }}
           onPostponed={() => {
             dispatch({ type: 'postponed' });
@@ -315,44 +389,40 @@ export default function App() {
         </div>
       )}
 
-      <nav className="tabbar" aria-label="화면 이동">
-        {(
-          [
-            ['home', '오늘'],
-            ['craving', '흔들려'],
-            ['evening', '저녁 접기'],
-            ['friends', '친구'],
-            ['records', '기록'],
-          ] as [Screen, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            className={screen === key ? 'tab active' : 'tab'}
-            aria-current={screen === key ? 'page' : undefined}
-            onClick={() => {
-              if (key === 'craving' && screen !== 'craving') {
-                const granted = dispatch({ type: 'startCraving' });
-                if (granted) showToast('한 땀이 수놓아졌어요.');
-              }
-              setScreen(key);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
     </main>
   );
 }
 
-// 첫 화면 = 무대. 상단은 오늘의 한 칸 한 줄 + 한 땀만 가볍게,
-// 화면 대부분은 캐릭터들이 아래 가장자리를 걸어 다니는 공간이다.
-function Home(props: {
-  prefs: Prefs;
+// 첫 화면 = 무대만. 배경 장식·카드·탭바 없이 단색 바탕에
+// 캐릭터들이 하단 가장자리에 서 있고, 아래 알약 채팅 입력만 남는다.
+// 한 칸·흔들려·기록은 모서리 아이콘을 눌러 패널/화면으로 접근한다.
+function Home(props: { prefs: Prefs; state: AppState }) {
+  const { state, prefs } = props;
+  const group = LOCAL_GROUPS.find((g) => g.id === prefs.activeGroupId) ?? LOCAL_GROUPS[0];
+  return (
+    <section className="screen home-screen">
+      <Stage
+        key={group.id}
+        prefs={prefs}
+        swirl={state.settings.swirl}
+        activityShare={state.settings.activityShare}
+        myLabel={state.profile.name.trim() || '나'}
+        myColor={state.profile.cushionColor}
+        stitches={state.totalStitches}
+        members={groupMembers(group.id)}
+        groupName={group.name}
+      />
+    </section>
+  );
+}
+
+// 오늘의 한 칸 패널: 첫 화면에서 치운 카드·버튼들이 여기로 모인다.
+function CellPanel(props: {
   state: AppState;
   day: ReturnType<typeof emptyDay>;
   suggestInvite: boolean;
   onCraving: () => void;
+  onEvening: () => void;
   onPlus: () => void;
   onPostponed: () => void;
   onUncounted: () => void;
@@ -360,73 +430,46 @@ function Home(props: {
   onInviteAccept: () => void;
   onInviteDecline: () => void;
 }) {
-  const { state, day, prefs } = props;
+  const { state, day } = props;
   const [changing, setChanging] = useState(false);
-  const group = LOCAL_GROUPS.find((g) => g.id === prefs.activeGroupId) ?? LOCAL_GROUPS[0];
-
-  const cellBlock = (
-    <div className="home-top">
-      <div className="home-cell-line">
-        <span className="cell-label">오늘의 한 칸</span>
-        <span className="stitch-count" aria-label={`한 땀 ${state.totalStitches}개`}>
-          한 땀 {state.totalStitches}
-        </span>
-      </div>
-      <p className="cell-sentence home-cell-sentence" title={cellSentence(state.cell)}>
-        {state.cell.trigger} · {state.cell.action}
-      </p>
-      {state.entrustedLine && (
-        <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
-      )}
-      <button className="text-btn home-change" onClick={() => setChanging((v) => !v)}>
-        한 칸 바꾸기
-      </button>
-      {changing && (
-        <div className="chips">
-          {CELL_PRESETS.map((c) => (
-            <button
-              key={c.trigger}
-              className="chip"
-              onClick={() => {
-                props.onChangeCell(c);
-                setChanging(false);
-              }}
-            >
-              {c.trigger}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-
-  const stageBlock = (
-    <Stage
-      key={group.id}
-      prefs={prefs}
-      swirl={state.settings.swirl}
-      activityShare={state.settings.activityShare}
-      myLabel={state.profile.name.trim() || '나'}
-      myColor={state.profile.cushionColor}
-      stitches={state.totalStitches}
-      members={groupMembers(group.id)}
-      groupName={group.name}
-    />
-  );
-
   return (
-    <section className="screen home-screen">
-      {prefs.stagePosition === 'top' ? (
-        <>
-          {stageBlock}
-          {cellBlock}
-        </>
-      ) : (
-        <>
-          {cellBlock}
-          {stageBlock}
-        </>
-      )}
+    <section className="screen">
+      <p className="core-line">결정은 미루고, 옆자리는 지킨다</p>
+      <h1>오늘의 한 칸</h1>
+
+      <div className="card">
+        <div className="home-cell-line">
+          <span className="cell-label">오늘의 한 칸</span>
+          <span className="stitch-count" aria-label={`한 땀 ${state.totalStitches}개`}>
+            한 땀 {state.totalStitches}
+          </span>
+        </div>
+        <p className="cell-sentence" title={cellSentence(state.cell)}>
+          {state.cell.trigger} · {state.cell.action}
+        </p>
+        {state.entrustedLine && (
+          <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
+        )}
+        <button className="text-btn home-change" onClick={() => setChanging((v) => !v)}>
+          한 칸 바꾸기
+        </button>
+        {changing && (
+          <div className="chips">
+            {CELL_PRESETS.map((c) => (
+              <button
+                key={c.trigger}
+                className="chip"
+                onClick={() => {
+                  props.onChangeCell(c);
+                  setChanging(false);
+                }}
+              >
+                {c.trigger}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       {props.suggestInvite && (
         <div className="card invite-suggest">
@@ -443,26 +486,27 @@ function Home(props: {
         </div>
       )}
 
-      <div className="home-actions">
-        <button className="primary" onClick={props.onCraving}>
-          지금 흔들려
+      <button className="primary" onClick={props.onCraving}>
+        지금 흔들려
+      </button>
+      <div className="sub-row">
+        <button className="sub-btn" onClick={props.onPlus}>
+          +1 기록
         </button>
-        <div className="sub-row">
-          <button className="sub-btn" onClick={props.onPlus}>
-            +1 기록
-          </button>
-          <button className="sub-btn" onClick={props.onPostponed}>
-            미뤘어요
-          </button>
-          <button className="sub-btn" onClick={props.onUncounted}>
-            이건 세지 않을래
-          </button>
-        </div>
-        <p className="background-info">
-          {day.postponed > 0 && <>오늘 {day.postponed}번 미뤘어요 · </>}
-          {day.count === null ? '아직 기록 없음 (0개비와는 달라요)' : `오늘 ${day.count}개비`}
-        </p>
+        <button className="sub-btn" onClick={props.onPostponed}>
+          미뤘어요
+        </button>
+        <button className="sub-btn" onClick={props.onUncounted}>
+          이건 세지 않을래
+        </button>
       </div>
+      <button className="sub-btn wide" onClick={props.onEvening}>
+        저녁 접기
+      </button>
+      <p className="background-info">
+        {day.postponed > 0 && <>오늘 {day.postponed}번 미뤘어요 · </>}
+        {day.count === null ? '아직 기록 없음 (0개비와는 달라요)' : `오늘 ${day.count}개비`}
+      </p>
     </section>
   );
 }
@@ -494,8 +538,8 @@ function Craving(props: {
       <p className="core-line">어제의 나와 같이 앉아 있어요</p>
       <h1>3분만 같이 있어요</h1>
       <div className="stage pair">
-        <Character label="어제의 나" size={132} bodyColor="#E4EBE2" swirl={props.swirl} bubble="옆에 앉아 있어요" />
-        <Character label="나" size={148} swirl={props.swirl} bodyColor={props.cushionColor} stitches={props.stitches} />
+        <Character label="어제의 나" size={112} bodyColor="#96d09b" swirl={props.swirl} bubble="옆에 앉아 있어요" />
+        <Character label="나" size={112} swirl={props.swirl} bodyColor={props.cushionColor} stitches={props.stitches} />
       </div>
       <p className="timer" aria-label={`남은 시간 ${mm}분 ${ss}초`}>
         {mm}:{ss}

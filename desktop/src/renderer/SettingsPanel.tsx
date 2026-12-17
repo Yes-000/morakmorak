@@ -1,10 +1,9 @@
-// 설정 패널 전면: 프로필·캐릭터·말풍선·활동/음악·소리·무대/창·단축키.
+// 설정 패널 전면: 프로필·캐릭터·말풍선·활동/음악·소리·위치/창·단축키.
 // 데스크톱 전용 설정은 별도 localStorage 키에 저장되고, 이름·방석 색은
 // 기존 데이터(초대·봉인·모바일 연동)와 공유한다.
 import { Character } from './Character';
 import type { ActivitySettings, MyActivity } from '../shared/types';
 import {
-  BG_THEMES,
   BUBBLE_THEMES,
   CHARACTER_COLORS,
   CHARACTER_KINDS,
@@ -220,15 +219,27 @@ export function SettingsPanel({
           ))}
         </div>
       </div>
-      <Range
-        label="캐릭터 크기"
-        value={s.charSize}
-        min={0.75}
-        max={1.35}
-        step={0.05}
-        format={(v) => `${Math.round(v * 100)}%`}
-        onChange={(v) => onChange({ charSize: v })}
-      />
+      <div className="field">
+        <span>캐릭터 크기 (픽셀 정수 배율)</span>
+        <div className="segmented" role="group" aria-label="캐릭터 크기">
+          <button
+            type="button"
+            className={s.charSize < 1.2 ? 'active' : ''}
+            aria-pressed={s.charSize < 1.2}
+            onClick={() => onChange({ charSize: 1 })}
+          >
+            보통 · 56px
+          </button>
+          <button
+            type="button"
+            className={s.charSize >= 1.2 ? 'active' : ''}
+            aria-pressed={s.charSize >= 1.2}
+            onClick={() => onChange({ charSize: 1.5 })}
+          >
+            크게 · 84px
+          </button>
+        </div>
+      </div>
       <Range
         label="캐릭터 투명도"
         value={s.charOpacity}
@@ -240,7 +251,7 @@ export function SettingsPanel({
       />
       <Toggle
         label="이름표 표시"
-        hint="이름·상태·데모 표시를 캐릭터 아래에 보여줘요"
+        hint="상태 점·이름을 캐릭터 아래 작은 태그로 보여줘요"
         checked={s.showNameplate}
         onChange={(v) => onChange({ showNameplate: v })}
       />
@@ -365,10 +376,10 @@ export function SettingsPanel({
         </button>
       </div>
 
-      <h2>무대·창</h2>
+      <h2>위치·창</h2>
       <div className="field">
-        <span>무대 위치</span>
-        <div className="segmented" role="group" aria-label="무대 위치">
+        <span>캐릭터 위치</span>
+        <div className="segmented" role="group" aria-label="캐릭터 위치">
           <button
             type="button"
             className={s.stageEdge === 'bottom' ? 'active' : ''}
@@ -387,31 +398,6 @@ export function SettingsPanel({
           </button>
         </div>
       </div>
-      <div className="field">
-        <span>배경 테마</span>
-        <div className="segmented" role="group" aria-label="배경 테마">
-          {BG_THEMES.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={s.bgTheme === t.id ? 'active' : ''}
-              aria-pressed={s.bgTheme === t.id}
-              onClick={() => onChange({ bgTheme: t.id })}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <Range
-        label="무대 배경 투명도"
-        value={s.stageOpacity}
-        min={0}
-        max={1}
-        step={0.05}
-        format={(v) => `${Math.round(v * 100)}%`}
-        onChange={(v) => onChange({ stageOpacity: v })}
-      />
       <Toggle
         label="항상 위에 표시"
         checked={s.alwaysOnTop}
@@ -440,7 +426,7 @@ export function SettingsPanel({
       />
       <Toggle
         label="다크 모드"
-        hint="패널·입력창·말풍선을 어둡게"
+        hint="패널·입력창을 어둡게 (말풍선·이름표는 그대로)"
         checked={s.darkMode}
         onChange={(v) => onChange({ darkMode: v })}
       />
