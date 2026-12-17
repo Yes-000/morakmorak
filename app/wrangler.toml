@@ -1,0 +1,6 @@
+# Cloudflare Pages 무료 배포 설정.
+# 대시보드 Git 연동 시에도 빌드 명령은 `npm run build`, 출력 폴더는 `dist`다.
+# 환경 변수·시크릿·백엔드는 필요 없다. 실제 배포는 이 파일만으로 실행되지 않는다.
+name = "morakmorak"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-17"

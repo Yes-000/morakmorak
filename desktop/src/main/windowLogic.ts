@@ -1,0 +1,149 @@
+// 창 위치 복원·다중 모니터 보정·전체 화면 감지 판정 (MASTER_PLAN §6.5).
+// Electron에 의존하지 않는 순수 로직만 둬서 단위 테스트한다.
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 저장하는 창 위치: 오른쪽 아래 모서리(앵커). 패널이 열려 높이가 커져도 바닥선이 유지된다. */
+export interface WindowAnchor {
+  right: number;
+  bottom: number;
+}
+
+export function anchorFromBounds(bounds: Rect): WindowAnchor {
+  return { right: bounds.x + bounds.width, bottom: bounds.y + bounds.height };
+}
+
+export function boundsFromAnchor(anchor: WindowAnchor, width: number, height: number): Rect {
+  return { x: anchor.right - width, y: anchor.bottom - height, width, height };
+}
+
+function overlapArea(a: Rect, b: Rect): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * 저장된 앵커를 현재 모니터 구성에서 보이는 영역으로 보정한다.
+ * - 앵커가 어떤 작업 영역 안에 있으면 그대로 둔다.
+ * - 모니터가 사라져 앵커가 허공이면, 창과 가장 많이 겹치는(없으면 첫 번째) 작업 영역 안으로 끌어온다.
+ * 작업 영역이 창보다 작으면 왼쪽/위쪽에 맞춘다.
+ */
+export function clampAnchor(
+  anchor: WindowAnchor,
+  width: number,
+  height: number,
+  workAreas: Rect[],
+): WindowAnchor {
+  if (workAreas.length === 0) return anchor;
+  const bounds = boundsFromAnchor(anchor, width, height);
+  let best = workAreas[0];
+  let bestOverlap = -1;
+  for (const area of workAreas) {
+    const overlap = overlapArea(bounds, area);
+    if (overlap > bestOverlap) {
+      bestOverlap = overlap;
+      best = area;
+    }
+  }
+  const right = clamp(anchor.right, best.x + Math.min(width, best.width), best.x + best.width);
+  const bottom = clamp(anchor.bottom, best.y + Math.min(height, best.height), best.y + best.height);
+  return { right, bottom };
+}
+
+/** 기본 위치: 주 모니터 작업 영역 오른쪽 아래(여백 12/8). */
+export function defaultAnchor(workArea: Rect): WindowAnchor {
+  return { right: workArea.x + workArea.width - 12, bottom: workArea.y + workArea.height - 8 };
+}
+
+// ---------- 전체 화면 감지 ----------
+
+/** 데스크톱/작업 표시줄 등 셸 창의 클래스. 화면 전체를 덮어도 전체 화면 앱으로 보지 않는다. */
+export const SHELL_WINDOW_CLASSES = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd']);
+
+export interface ForegroundWindow {
+  rect: Rect;
+  className: string;
+}
+
+/**
+ * 포그라운드 창이 어떤 모니터의 전체 영역(bounds)을 덮으면 전체 화면으로 본다.
+ * 허용 오차 2px(테두리·DPI 반올림). 감지 실패(null)면 false — 실패해도 무해하게 아무 일도 하지 않는다.
+ */
+export function isFullscreenCover(
+  fg: ForegroundWindow | null,
+  displayBounds: Rect[],
+  tolerance = 2,
+): boolean {
+  if (!fg) return false;
+  if (SHELL_WINDOW_CLASSES.has(fg.className)) return false;
+  if (fg.rect.width <= 0 || fg.rect.height <= 0) return false;
+  return displayBounds.some(
+    (d) =>
+      fg.rect.x <= d.x + tolerance &&
+      fg.rect.y <= d.y + tolerance &&
+      fg.rect.x + fg.rect.width >= d.x + d.width - tolerance &&
+      fg.rect.y + fg.rect.height >= d.y + d.height - tolerance,
+  );
+}
+
+export type HideReason = 'manual' | 'fullscreen' | null;
+
+/**
+ * 가림 상태 기계.
+ * - 수동 가림(단축키/트레이)은 전체 화면이 끝나도 풀리지 않는다.
+ * - 전체 화면 자동 가림은 전체 화면이 끝나면 자동으로 돌아온다.
+ * - 자동 가림 중에 단축키로 다시 보이면 그 전체 화면 세션에서는 다시 숨기지 않는다.
+ */
+export class HideController {
+  private reason: HideReason = null;
+  private fullscreenActive = false;
+  private userOverrodeFullscreen = false;
+
+  get hidden(): boolean {
+    return this.reason !== null;
+  }
+
+  get hideReason(): HideReason {
+    return this.reason;
+  }
+
+  /** 단축키/트레이 토글. 반환값은 토글 후 숨김 여부. */
+  toggleManual(): boolean {
+    if (this.reason === null) {
+      this.reason = 'manual';
+    } else if (this.reason === 'manual') {
+      this.reason = null;
+    } else {
+      // 자동 가림 중 수동으로 보이기: 이번 전체 화면 세션에서는 다시 숨기지 않는다
+      this.reason = null;
+      this.userOverrodeFullscreen = true;
+    }
+    return this.hidden;
+  }
+
+  /** 전체 화면 감지 결과 반영. 반환값은 반영 후 숨김 여부. */
+  observeFullscreen(isFullscreen: boolean): boolean {
+    if (isFullscreen && !this.fullscreenActive) {
+      this.userOverrodeFullscreen = false;
+    }
+    this.fullscreenActive = isFullscreen;
+    if (isFullscreen) {
+      if (this.reason === null && !this.userOverrodeFullscreen) {
+        this.reason = 'fullscreen';
+      }
+    } else if (this.reason === 'fullscreen') {
+      this.reason = null;
+    }
+    return this.hidden;
+  }
+}

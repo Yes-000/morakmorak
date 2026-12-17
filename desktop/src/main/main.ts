@@ -1,24 +1,56 @@
-import { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  ipcMain,
+  screen,
+  nativeImage,
+  globalShortcut,
+} from 'electron';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ActivityConfirmer, activityLabel, classifyProcess } from './activity';
+import {
+  ForegroundWindow,
+  HideController,
+  WindowAnchor,
+  boundsFromAnchor,
+  clampAnchor,
+  defaultAnchor,
+  isFullscreenCover,
+} from './windowLogic';
 import { ActivitySettings, DEFAULT_SETTINGS, MyActivity } from '../shared/types';
 
 const STAGE_HEIGHT = 252;
-const PANEL_HEIGHT = 712;
+const PANEL_HEIGHT = 780;
 const WIDTH = 620;
+/** 가림 전역 단축키 (OS 공식 API만 사용, 키보드 후킹 없음 §6.5) */
+const HIDE_SHORTCUT = 'CommandOrControl+Alt+M';
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let settings: ActivitySettings = { ...DEFAULT_SETTINGS };
 let panelOpen = false;
+let anchor: WindowAnchor | null = null;
 const confirmer = new ActivityConfirmer();
 let lastConfirmed: ReturnType<ActivityConfirmer['observe']> = null;
 let pollTimer: NodeJS.Timeout | null = null;
+let saveAnchorTimer: NodeJS.Timeout | null = null;
+const hideController = new HideController();
+
+// 스크린샷/개발 확인용: 사용자 데이터 폴더를 분리할 수 있다
+if (process.env.MORAK_USER_DATA) {
+  app.setPath('userData', process.env.MORAK_USER_DATA);
+}
 
 function settingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function windowStatePath(): string {
+  return path.join(app.getPath('userData'), 'window.json');
 }
 
 function loadSettings(): void {
@@ -39,6 +71,29 @@ function saveSettings(): void {
   }
 }
 
+function loadAnchor(): WindowAnchor {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(windowStatePath(), 'utf-8')) as WindowAnchor;
+    if (typeof parsed.right === 'number' && typeof parsed.bottom === 'number') return parsed;
+  } catch {
+    /* 저장된 위치 없음 */
+  }
+  return defaultAnchor(screen.getPrimaryDisplay().workArea);
+}
+
+function saveAnchorSoon(): void {
+  if (saveAnchorTimer) clearTimeout(saveAnchorTimer);
+  saveAnchorTimer = setTimeout(() => {
+    if (!anchor) return;
+    try {
+      fs.mkdirSync(path.dirname(windowStatePath()), { recursive: true });
+      fs.writeFileSync(windowStatePath(), JSON.stringify(anchor));
+    } catch {
+      // 저장 실패해도 앱은 계속 동작한다
+    }
+  }, 300);
+}
+
 function currentActivity(): MyActivity {
   return {
     label: activityLabel(lastConfirmed, settings),
@@ -53,45 +108,111 @@ function pushActivity(): void {
   refreshTrayMenu();
 }
 
+interface ForegroundInfo {
+  window: ForegroundWindow | null;
+  /** 활동 공유가 켜져 있을 때만 읽는 프로세스 이름. 분류 직후 버린다 */
+  processName: string | null;
+}
+
 /**
- * Windows 포그라운드 프로세스 이름만 읽는다. 창 제목은 읽지 않는다(§5.4).
- * 실패하면 null — 렌더러는 수동 상태로 폴백한다.
+ * Windows 포그라운드 창의 사각형·클래스 이름을 읽는다(전체 화면 판정용).
+ * 프로세스 이름은 활동 공유가 켜져 있을 때만 함께 읽는다. 창 제목은 읽지 않는다(§5.4).
+ * 실패하면 null — 전체 화면 자동 숨김도, 활동 표시도 하지 않는 쪽으로 무해하게 폴백한다.
  */
-function foregroundProcessName(): Promise<string | null> {
-  if (process.platform !== 'win32') return Promise.resolve(null);
-  const script = [
+function foregroundInfo(includeProcessName: boolean): Promise<ForegroundInfo> {
+  if (process.platform !== 'win32') {
+    return Promise.resolve({ window: null, processName: null });
+  }
+  const lines = [
     'Add-Type @"',
     'using System;',
     'using System.Runtime.InteropServices;',
+    'using System.Text;',
     'public class MorakFg {',
     '  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();',
     '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
+    '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);',
+    '  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);',
+    '  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }',
     '}',
     '"@',
     '$h = [MorakFg]::GetForegroundWindow()',
-    '$pid2 = 0',
-    '[void][MorakFg]::GetWindowThreadProcessId($h, [ref]$pid2)',
-    'if ($pid2 -gt 0) { (Get-Process -Id $pid2 -ErrorAction SilentlyContinue).ProcessName }',
-  ].join('\n');
+    '$rect = New-Object MorakFg+RECT',
+    '[void][MorakFg]::GetWindowRect($h, [ref]$rect)',
+    '$sb = New-Object System.Text.StringBuilder 256',
+    '[void][MorakFg]::GetClassName($h, $sb, 256)',
+    'Write-Output $sb.ToString()',
+    'Write-Output $rect.Left',
+    'Write-Output $rect.Top',
+    'Write-Output $rect.Right',
+    'Write-Output $rect.Bottom',
+  ];
+  if (includeProcessName) {
+    lines.push(
+      '$pid2 = 0',
+      '[void][MorakFg]::GetWindowThreadProcessId($h, [ref]$pid2)',
+      'if ($pid2 -gt 0) { (Get-Process -Id $pid2 -ErrorAction SilentlyContinue).ProcessName }',
+    );
+  }
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
+      ['-NoProfile', '-NonInteractive', '-Command', lines.join('\n')],
       { timeout: 4000, windowsHide: true },
       (err, stdout) => {
-        if (err) return resolve(null);
-        const name = stdout.trim().split(/\r?\n/).pop()?.trim();
-        resolve(name ? name : null);
+        if (err) return resolve({ window: null, processName: null });
+        const out = stdout.trim().split(/\r?\n/).map((s) => s.trim());
+        const [className, left, top, right, bottom, processName] = out;
+        const nums = [left, top, right, bottom].map(Number);
+        if (!className || nums.some((n) => Number.isNaN(n))) {
+          return resolve({ window: null, processName: null });
+        }
+        // GetWindowRect는 물리 픽셀, Electron 화면 좌표는 DIP — 변환을 시도하고 실패하면 원본 사용
+        let rect = {
+          x: nums[0],
+          y: nums[1],
+          width: nums[2] - nums[0],
+          height: nums[3] - nums[1],
+        };
+        try {
+          rect = screen.screenToDipRect(win, rect);
+        } catch {
+          /* 원본 좌표로 판정 */
+        }
+        resolve({
+          window: { rect, className },
+          processName: processName ? processName : null,
+        });
       },
     );
   });
 }
 
+function applyVisibility(): void {
+  if (!win) return;
+  if (hideController.hidden) {
+    win.hide();
+  } else if (!win.isVisible()) {
+    win.showInactive();
+  }
+  refreshTrayMenu();
+}
+
 async function pollOnce(): Promise<void> {
+  const info = await foregroundInfo(settings.sharing);
+
+  // 전체 화면 앱이 앞에 오면 자동으로 숨긴다. 감지 실패 시 아무 일도 하지 않는다.
+  const fullscreen = isFullscreenCover(
+    info.window,
+    screen.getAllDisplays().map((d) => d.bounds),
+  );
+  const wasHidden = hideController.hidden;
+  hideController.observeFullscreen(fullscreen);
+  if (hideController.hidden !== wasHidden) applyVisibility();
+
   if (!settings.sharing) return;
-  const name = await foregroundProcessName();
   // 분류 직후 원본 프로세스명은 버린다. 남는 것은 카테고리/허용 라벨뿐이다.
-  const classification = classifyProcess(name);
+  const classification = classifyProcess(info.processName);
   const before = JSON.stringify(lastConfirmed);
   lastConfirmed = confirmer.observe(classification, Date.now());
   if (JSON.stringify(lastConfirmed) !== before) pushActivity();
@@ -99,7 +220,8 @@ async function pollOnce(): Promise<void> {
 
 function startPolling(): void {
   stopPolling();
-  if (!settings.sharing) return;
+  // 전체 화면 감지는 활동 공유와 무관하게 Windows에서만 돈다(프로세스 이름은 공유 켜짐일 때만 읽음)
+  if (process.platform !== 'win32') return;
   void pollOnce();
   pollTimer = setInterval(() => void pollOnce(), 2000);
 }
@@ -115,28 +237,28 @@ function applySettings(patch: Partial<ActivitySettings>): MyActivity {
   if (!settings.sharing) {
     confirmer.reset();
     lastConfirmed = null;
-    stopPolling();
-  } else {
-    startPolling();
   }
   pushActivity();
   return currentActivity();
 }
 
+/** 저장된 앵커를 현재 모니터 구성의 보이는 영역으로 보정해 창을 배치한다. */
 function positionWindow(): void {
   if (!win) return;
-  const { workArea } = screen.getPrimaryDisplay();
   const height = panelOpen ? PANEL_HEIGHT : STAGE_HEIGHT;
-  win.setBounds({
-    x: workArea.x + workArea.width - WIDTH - 12,
-    y: workArea.y + workArea.height - height - 8,
-    width: WIDTH,
+  if (!anchor) anchor = loadAnchor();
+  anchor = clampAnchor(
+    anchor,
+    WIDTH,
     height,
-  });
+    screen.getAllDisplays().map((d) => d.workArea),
+  );
+  win.setBounds(boundsFromAnchor(anchor, WIDTH, height));
 }
 
 function createWindow(): void {
-  panelOpen = process.env.MORAK_PANEL === '1';
+  panelOpen = process.env.MORAK_PANEL === '1' || Boolean(process.env.MORAK_QUERY);
+  anchor = loadAnchor();
   win = new BrowserWindow({
     width: WIDTH,
     height: panelOpen ? PANEL_HEIGHT : STAGE_HEIGHT,
@@ -160,13 +282,21 @@ function createWindow(): void {
   if (process.platform === 'win32') win.setContentProtection(true);
   positionWindow();
 
+  // 패널 헤더 드래그로 옮긴 위치를 저장한다(다중 모니터 위치 복원)
+  win.on('moved', () => {
+    if (!win) return;
+    const b = win.getBounds();
+    anchor = { right: b.x + b.width, bottom: b.y + b.height };
+    saveAnchorSoon();
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  const query = panelOpen ? '?panel=1' : '';
+  const query = process.env.MORAK_QUERY ?? (panelOpen ? 'panel=1' : '');
   if (devUrl) {
-    void win.loadURL(`${devUrl}${query}`);
+    void win.loadURL(query ? `${devUrl}?${query}` : devUrl);
   } else {
     void win.loadFile(path.join(__dirname, '..', '..', 'dist-renderer', 'index.html'), {
-      search: panelOpen ? 'panel=1' : undefined,
+      search: query || undefined,
     });
   }
 
@@ -180,7 +310,7 @@ function createWindow(): void {
         } finally {
           app.quit();
         }
-      }, 1600);
+      }, 2000);
     });
   }
 }
@@ -191,7 +321,22 @@ function refreshTrayMenu(): void {
     Menu.buildFromTemplate([
       {
         label: panelOpen ? '패널 닫기' : '패널 열기',
-        click: () => win?.webContents.send('morak:toggle-panel'),
+        click: () => {
+          if (hideController.hidden) {
+            hideController.toggleManual();
+            applyVisibility();
+          }
+          win?.webContents.send('morak:toggle-panel');
+        },
+      },
+      {
+        label: hideController.hidden
+          ? '캐릭터 다시 보이기 (Ctrl+Alt+M)'
+          : '캐릭터 숨기기 (Ctrl+Alt+M)',
+        click: () => {
+          hideController.toggleManual();
+          applyVisibility();
+        },
       },
       { type: 'separator' },
       {
@@ -218,7 +363,13 @@ function createTray(): void {
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
   tray.setToolTip('모락모락 — 결정은 미루고, 옆자리는 지킨다');
-  tray.on('click', () => win?.webContents.send('morak:toggle-panel'));
+  tray.on('click', () => {
+    if (hideController.hidden) {
+      hideController.toggleManual();
+      applyVisibility();
+    }
+    win?.webContents.send('morak:toggle-panel');
+  });
   refreshTrayMenu();
 }
 
@@ -240,7 +391,27 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
-  if (settings.sharing) startPolling();
+  startPolling();
+
+  // 가림 전역 단축키. 등록 실패(다른 앱과 충돌)해도 앱은 계속 동작하고 트레이로 숨길 수 있다.
+  const registered = globalShortcut.register(HIDE_SHORTCUT, () => {
+    hideController.toggleManual();
+    applyVisibility();
+  });
+  if (!registered) {
+    console.warn(`가림 단축키(${HIDE_SHORTCUT}) 등록 실패 — 트레이 메뉴로 숨겨주세요.`);
+  }
+
+  // 모니터 구성 변경 시 보이는 영역으로 위치 보정
+  const reposition = () => positionWindow();
+  screen.on('display-added', reposition);
+  screen.on('display-removed', reposition);
+  screen.on('display-metrics-changed', reposition);
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  stopPolling();
 });
 
 app.on('window-all-closed', () => {

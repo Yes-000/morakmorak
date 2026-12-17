@@ -1,5 +1,8 @@
 // 방석 캐릭터 + 머리 위 김 한 줄. 모바일 앱과 같은 SVG 명세(MASTER_PLAN §6.2~6.3).
 // 소용돌이는 전원 동일, 개수·상태와 무관하다. 담배 그림 없음. 픽셀 동물 복제 아님.
+// 내 캐릭터에는 누적 한 땀 기준 시즌 무늬(실 자국·테두리 색)가 수놓아진다(§3.4).
+import { seasonPattern } from '../shared/season';
+
 export type Presence = 'online' | 'away' | 'offline';
 
 interface Props {
@@ -10,6 +13,8 @@ interface Props {
   bubble: string | null;
   demo?: boolean;
   wanderClass: string;
+  /** 누적 한 땀 수. 넘기면 시즌 무늬를 그린다(내 캐릭터 전용) */
+  stitches?: number;
   onHoverChange: (hovering: boolean) => void;
   onClick: () => void;
 }
@@ -27,10 +32,12 @@ export function Character({
   bubble,
   demo,
   wanderClass,
+  stitches,
   onHoverChange,
   onClick,
 }: Props) {
   const eyesClosed = presence !== 'online';
+  const pattern = stitches === undefined ? null : seasonPattern(stitches);
   return (
     <div className={`walker ${wanderClass} presence-${presence}`}>
       <button
@@ -62,9 +69,22 @@ export function Character({
             <path
               d="M20,84 C14,62 22,34 44,30 C58,27 74,34 78,52 C81,66 79,78 74,84 Z"
               fill={bodyColor}
-              stroke="#2F2A26"
+              stroke={pattern ? pattern.borderColor : '#2F2A26'}
               strokeWidth="2"
             />
+            {pattern &&
+              pattern.marks.map((m, i) => (
+                <line
+                  key={i}
+                  x1={m.x1}
+                  y1={m.y1}
+                  x2={m.x2}
+                  y2={m.y2}
+                  stroke={pattern.threadColor}
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+              ))}
             {eyesClosed ? (
               <>
                 <path d="M38 56 q4 3 8 0" fill="none" stroke="#2F2A26" strokeWidth="1.8" strokeLinecap="round" />
