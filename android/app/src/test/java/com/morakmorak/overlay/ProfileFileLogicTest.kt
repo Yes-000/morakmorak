@@ -385,17 +385,17 @@ fun main() {
     checkEq(
         "사진 저장 위치",
         AttachmentActionLogic.relativePath("image/webp"),
-        "Pictures/모락모락",
+        "Pictures/UnM",
     )
     checkEq(
         "영상 저장 위치",
         AttachmentActionLogic.relativePath("video/quicktime"),
-        "Movies/모락모락",
+        "Movies/UnM",
     )
     checkEq(
         "PDF 저장 위치",
         AttachmentActionLogic.relativePath("application/pdf"),
-        "Download/모락모락",
+        "Download/UnM",
     )
     checkEq(
         "사진 저장 안내 위치",

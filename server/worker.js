@@ -1,4 +1,4 @@
-// 모락모락 계정·동기화 서버 (Cloudflare Workers + D1, 무료 티어).
+// UnM 계정·동기화 서버 (Cloudflare Workers + D1, 무료 티어).
 //
 // 보안 원칙
 // - 비밀번호: PBKDF2-SHA256 100,000회(Workers WebCrypto 상한) + 사용자별 salt
@@ -1280,7 +1280,7 @@ async function oauthCallback(request, env, provider, origin) {
 
   // 최소 정보만 조회: 식별자 + 닉네임
   let providerUserId = null;
-  let nickname = '모락모락 친구';
+  let nickname = 'UnM 친구';
   if (provider === 'kakao') {
     const meRes = await fetch('https://kapi.kakao.com/v2/user/me', {
       headers: { Authorization: 'Bearer ' + accessToken },
@@ -1300,7 +1300,7 @@ async function oauthCallback(request, env, provider, origin) {
     providerUserId = String(me.sub);
     nickname = me.name || nickname;
   }
-  if (!validName(nickname)) nickname = cleanName(nickname.replace(new RegExp(FORBIDDEN_TEXT_RE.source, 'g'), '')).slice(0, 20) || '모락모락 친구';
+  if (!validName(nickname)) nickname = cleanName(nickname.replace(new RegExp(FORBIDDEN_TEXT_RE.source, 'g'), '')).slice(0, 20) || 'UnM 친구';
 
   const db = env.DB;
   let identity = await db.prepare(

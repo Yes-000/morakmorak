@@ -176,7 +176,7 @@ object AttachmentActions {
 
     /**
      * 첨부를 기기에 저장한다(다운로드). 사진·영상은 갤러리,
-     * PDF·txt는 다운로드 폴더의 모락모락 폴더에 들어간다.
+     * PDF·txt는 다운로드 폴더의 UnM 폴더에 들어간다.
      * 같은 이름·같은 내용 파일이 이미 있으면 다시 저장하지 않는다.
      * 백그라운드 스레드에서 호출할 것.
      */
@@ -251,7 +251,7 @@ object AttachmentActions {
     }
 
     /**
-     * 이미 저장한 같은 파일 찾기. 모락모락 폴더 안에서 크기·내용 해시가
+     * 이미 저장한 같은 파일 찾기. UnM 폴더 안에서 크기·내용 해시가
      * 같은 항목이 있으면 이름이 달라도(동명 충돌로 (1)이 붙은 경우 등)
      * 같은 파일로 보고 다시 저장하지 않는다.
      * 다른 앱이 만든 파일은 이 폴더 밖에 있어 건드리지 않는다.
@@ -340,7 +340,7 @@ object AttachmentActions {
         }
         @Suppress("DEPRECATION")
         val dir = File(
-            Environment.getExternalStoragePublicDirectory(publicType), "모락모락",
+            Environment.getExternalStoragePublicDirectory(publicType), "UnM",
         ).apply { mkdirs() }
         if (!dir.isDirectory) return SaveResult.Failed
 

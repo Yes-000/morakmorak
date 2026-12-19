@@ -376,12 +376,12 @@ object AttachmentActionLogic {
 
     /**
      * MediaStore 상대 경로(API 29+). 사진은 갤러리(Pictures),
-     * 영상은 Movies, PDF·txt는 Download 아래 모락모락 폴더에 모은다.
+     * 영상은 Movies, PDF·txt는 Download 아래 UnM 폴더에 모은다.
      */
     fun relativePath(mimeType: String): String = when (saveKind(mimeType)) {
-        SaveKind.IMAGE -> "Pictures/모락모락"
-        SaveKind.VIDEO -> "Movies/모락모락"
-        SaveKind.DOCUMENT -> "Download/모락모락"
+        SaveKind.IMAGE -> "Pictures/UnM"
+        SaveKind.VIDEO -> "Movies/UnM"
+        SaveKind.DOCUMENT -> "Download/UnM"
     }
 
     /** 저장 완료 안내에 쓸 위치 이름. */
