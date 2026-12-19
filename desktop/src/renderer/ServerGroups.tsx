@@ -8,7 +8,12 @@
 // 그룹코드 평문은 생성/재발급 응답에서만 오므로 이 기기에만 보관하고
 // 카드에는 마스킹해서 보여준다(복사·보기 토글).
 import { useEffect, useRef, useState } from 'react';
-import { CustomPixelArt } from './Character';
+import { Character, CustomPixelArt } from './Character';
+import {
+  CHARACTER_KINDS,
+  type CharacterKind,
+} from '../shared/desktopSettings';
+import type { AppliedCustomCharacter } from '../shared/customCharacter';
 import {
   AUTH_CHANGED_EVENT,
   USER_KEY,
@@ -44,6 +49,25 @@ interface Props {
   onRefresh: () => void;
   /** 로그인하러 가기(그룹 탭: 프로필 계정 카테고리, 설정: 계정 카테고리) */
   onNeedLogin: () => void;
+  /** 내 캐릭터. 서버 멤버 정보에 캐릭터가 없을 때 내 행 폴백으로 쓴다 */
+  myCharacter?: {
+    kind: CharacterKind;
+    color: string;
+    custom: AppliedCustomCharacter | null;
+  };
+  /** 내 사용자 id(테스트·명시 전달용). 없으면 저장된 로그인 사용자를 본다 */
+  myUserId?: string;
+}
+
+/** 서버가 준 캐릭터 종류를 알려진 프리셋으로만 좁힌다 */
+function memberKind(variant: string | undefined): CharacterKind {
+  return CHARACTER_KINDS.some((k) => k.id === variant)
+    ? (variant as CharacterKind)
+    : 'cushion';
+}
+
+function memberColor(color: string | undefined): string {
+  return color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#F3E5C8';
 }
 
 const KNOWN_CODES_KEY = 'morakmorak:group-codes';
@@ -124,6 +148,8 @@ export function ServerGroups({
   onGroupsChange,
   onRefresh,
   onNeedLogin,
+  myCharacter,
+  myUserId,
 }: Props) {
   const [createName, setCreateName] = useState('');
   const [joinCode, setJoinCode] = useState('');
@@ -185,7 +211,16 @@ export function ServerGroups({
       capacity: GROUP_CAPACITY,
       visible: groupsRef.current.filter((g) => g.visible).length < GROUP_VISIBLE_LIMIT,
       inviteExpiresAt: null,
-      members: [{ id: me?.id ?? '', name: me?.name ?? '나', role: 'owner' }],
+      members: [
+        {
+          id: me?.id ?? '',
+          name: me?.name ?? '나',
+          role: 'owner',
+          characterVariant: myCharacter?.kind,
+          characterColor: myCharacter?.color,
+          customCharacter: myCharacter?.custom ?? null,
+        },
+      ],
     };
     setCreating(true);
     setMessage('');
@@ -425,28 +460,70 @@ export function ServerGroups({
 
                 {group.members.length > 0 && (
                   <ul className="group-member-list" aria-label={`${group.name} 멤버`}>
-                    {group.members.map((m) => (
-                      <li key={m.id || m.name}>
-                        <span
-                          className={`dot dot-${m.presence === 'online' || m.presence === 'away' ? m.presence : 'offline'}`}
-                          aria-hidden="true"
-                        />
-                        {m.customCharacter ? (
-                          <CustomPixelArt
-                            character={m.customCharacter}
-                            pixelSize={28 / m.customCharacter.size}
-                          />
-                        ) : null}
-                        {m.name}
-                        {m.role === 'owner' ? <span className="member-tag">방장</span> : null}
-                        {me && m.id === me.id ? <span className="member-tag">나</span> : null}
-                        {m.activity ? (
-                          <span className="member-activity" role="status">
-                            {m.activity}
+                    {group.members.map((m) => {
+                      const isMe = Boolean(
+                        (myUserId && m.id === myUserId) ||
+                          (me && m.id && m.id === me.id),
+                      );
+                      const custom =
+                        m.customCharacter ?? (isMe ? myCharacter?.custom : null);
+                      const presence =
+                        m.presence === 'online' || m.presence === 'away'
+                          ? m.presence
+                          : 'offline';
+                      return (
+                        <li key={m.id || m.name} className={isMe ? 'is-me' : undefined}>
+                          <span className="group-member-character" aria-hidden="true">
+                            {custom ? (
+                              <CustomPixelArt
+                                character={custom}
+                                pixelSize={36 / custom.size}
+                              />
+                            ) : (
+                              <Character
+                                name={m.name}
+                                bodyColor={memberColor(
+                                  m.characterColor ??
+                                    (isMe ? myCharacter?.color : undefined),
+                                )}
+                                kind={memberKind(
+                                  m.characterVariant ??
+                                    (isMe ? myCharacter?.kind : undefined),
+                                )}
+                                presence={presence}
+                                bubble={null}
+                                mini
+                                onHoverChange={() => undefined}
+                                onClick={() => undefined}
+                              />
+                            )}
                           </span>
-                        ) : null}
-                      </li>
-                    ))}
+                          <span className="group-member-name">
+                            <span
+                              className={`dot dot-${presence}`}
+                              role="img"
+                              aria-label={
+                                presence === 'online'
+                                  ? '활동중'
+                                  : presence === 'away'
+                                    ? '자리비움'
+                                    : '오프라인'
+                              }
+                            />
+                            <strong>{m.name}</strong>
+                            {isMe ? <span className="member-tag member-tag-me">나</span> : null}
+                            {m.role === 'owner' ? (
+                              <span className="member-tag">방장</span>
+                            ) : null}
+                          </span>
+                          {m.activity ? (
+                            <span className="member-activity" role="status">
+                              {m.activity}
+                            </span>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
 

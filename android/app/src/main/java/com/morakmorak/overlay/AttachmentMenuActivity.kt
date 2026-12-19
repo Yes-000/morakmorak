@@ -105,8 +105,10 @@ class AttachmentMenuActivity : Activity() {
             setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(0x00000000)
+                setColor(UiTheme.UNSELECTED)
+                setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
             }
+            elevation = dp(1).toFloat()
             addView(
                 LineIconView(this@AttachmentMenuActivity, icon, 0xFF33302B.toInt()),
                 LinearLayout.LayoutParams(dp(24), dp(24)),

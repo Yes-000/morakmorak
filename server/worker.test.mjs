@@ -482,7 +482,7 @@ test('그룹 생성→초대 가입→목록, 코드는 해시로만 저장, 캐
   const { res: cres, json: created } = await createGroup(env, a);
   assert.equal(cres.status, 201);
   assert.match(created.inviteCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-  assert.equal(created.group.capacity, 4);
+  assert.equal(created.group.capacity, 5);
   assert.equal(created.group.memberCount, 1);
   assert.equal(created.group.role, 'owner');
   assert.equal(created.group.visible, true);
@@ -603,21 +603,22 @@ test('그룹 생성 멱등성: 키 없으면 10초 안 동명만 중복 방지, 
   assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c, before + 1);
 });
 
-test('그룹 정원 4명 상한: 5번째 가입 거부, 동시 가입 경합에도 정원 유지', async () => {
+test('그룹 정원 5명 상한: 6번째 가입 거부, 동시 가입 경합에도 정원 유지', async () => {
   const env = makeEnv();
   const users = [];
-  for (let i = 0; i < 6; i++) users.push((await register(env, `u${i}@example.com`)).json);
+  for (let i = 0; i < 7; i++) users.push((await register(env, `u${i}@example.com`)).json);
   const { json: created } = await createGroup(env, users[0]);
   assert.equal((await joinGroup(env, users[1], created.inviteCode)).res.status, 201);
   assert.equal((await joinGroup(env, users[2], created.inviteCode)).res.status, 201);
+  assert.equal((await joinGroup(env, users[3], created.inviteCode)).res.status, 201);
   // 마지막 한 자리를 두고 동시 가입: 한 명만 성공
   const race = await Promise.all([
-    joinGroup(env, users[3], created.inviteCode),
     joinGroup(env, users[4], created.inviteCode),
+    joinGroup(env, users[5], created.inviteCode),
   ]);
   assert.deepEqual(race.map((r) => r.res.status).sort(), [201, 409]);
-  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM group_members').get().c, 4);
-  const full = await joinGroup(env, users[5], created.inviteCode);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM group_members').get().c, 5);
+  const full = await joinGroup(env, users[6], created.inviteCode);
   assert.equal(full.res.status, 409);
   assert.equal(full.json.error, 'group_full');
 });

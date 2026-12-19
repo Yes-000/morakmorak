@@ -2,7 +2,7 @@
 // 오고 서버에는 해시만 있어, 이 기기가 아는 코드만 마스킹해 보여준다.
 
 /** 그룹 정원(서버 GROUP_CAPACITY와 같다) */
-export const GROUP_CAPACITY = 4;
+export const GROUP_CAPACITY = 5;
 /** 화면에 동시에 표시할 수 있는 그룹 수(서버 GROUP_VISIBLE_LIMIT와 같다) */
 export const GROUP_VISIBLE_LIMIT = 2;
 

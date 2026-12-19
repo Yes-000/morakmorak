@@ -55,10 +55,12 @@ export function Profile(props: ProfileProps) {
       <h1 className="settings-title">프로필</h1>
 
       <div className="card profile-hero">
+        {/* 설정 내 프로필의 크기·투명도 설정을 히어로에도 그대로 반영한다. */}
+        <span style={{ opacity: prefs.stageOpacity, lineHeight: 0 }}>
         <Character
           bare
           label={name}
-          size={112}
+          size={Math.round(96 * prefs.characterScale)}
           bodyColor={props.cushionColor}
           variant={prefs.variant}
           custom={props.myCustom ?? null}
@@ -71,6 +73,7 @@ export function Profile(props: ProfileProps) {
                 : 'idle'
           }
         />
+        </span>
         <span className="profile-name">{name}</span>
         <span className="profile-presence">
           <span
@@ -247,7 +250,7 @@ export function Profile(props: ProfileProps) {
         </span>
         <span className="group-entry-text">
           <strong>설정</strong>
-          <span>내 캐릭터 · 그룹 · 기록 · 계정</span>
+          <span>내 캐릭터(종류·색·크기·투명도) · 그룹 · 기록 · 계정</span>
         </span>
         <span className="group-entry-arrow" aria-hidden="true"><LineIcon name="chevronRight" size={22} /></span>
       </button>

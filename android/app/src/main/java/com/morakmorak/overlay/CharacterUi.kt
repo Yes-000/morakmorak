@@ -11,6 +11,7 @@ import android.widget.TextView
 /**
  * 캐릭터 에디터·공유 화면 공용 스타일. 메인 화면과 같은 규칙이다:
  * 핵심 액션만 진한 보라 알약, 나머지는 옅은 칩·카드, 선 아이콘만 쓴다.
+ * 구분은 [UiTheme]대로 명도차+테두리+그림자로 만든다.
  */
 internal object CharacterUi {
     fun Activity.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -20,13 +21,16 @@ internal object CharacterUi {
         setColor(color)
     }
 
+    fun Activity.pillBg(color: Int, stroke: Int): GradientDrawable =
+        with(UiTheme) { pillBg(color, stroke) }
+
     fun Activity.stylePrimary(btn: Button): Button = btn.apply {
-        background = pillBg(0xFF6D5A7E.toInt())
-        setTextColor(0xFFFFFCF7.toInt())
+        background = pillBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER)
+        setTextColor(UiTheme.ON_SELECTED)
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         isAllCaps = false
         stateListAnimator = null
-        elevation = 0f
+        elevation = dp(3).toFloat()
         minHeight = dp(36)
         minimumHeight = dp(36)
         textSize = 14f
@@ -39,11 +43,11 @@ internal object CharacterUi {
     }
 
     fun Activity.styleSoft(btn: Button): Button = btn.apply {
-        background = pillBg(0xFFEAE4F2.toInt())
-        setTextColor(0xFF6D5A7E.toInt())
+        background = pillBg(UiTheme.SOFT, UiTheme.SOFT_BORDER)
+        setTextColor(UiTheme.ACCENT)
         isAllCaps = false
         stateListAnimator = null
-        elevation = 0f
+        elevation = dp(2).toFloat()
         minHeight = dp(36)
         minimumHeight = dp(36)
         textSize = 13.5f
@@ -56,11 +60,13 @@ internal object CharacterUi {
     }
 
     fun Activity.styleChip(btn: Button, selected: Boolean): Button = btn.apply {
-        background = pillBg(
-            if (selected) 0xFF6D5A7E.toInt() else 0xFFEFE7DD.toInt(),
-        )
+        background = if (selected) {
+            pillBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER)
+        } else {
+            pillBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER)
+        }
         setTextColor(
-            if (selected) 0xFFFFFCF7.toInt() else 0xFF6F675E.toInt(),
+            if (selected) UiTheme.ON_SELECTED else UiTheme.TEXT,
         )
         setTypeface(
             typeface,
@@ -69,7 +75,7 @@ internal object CharacterUi {
         )
         isAllCaps = false
         stateListAnimator = null
-        elevation = 0f
+        elevation = dp(if (selected) 3 else 1).toFloat()
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -84,8 +90,10 @@ internal object CharacterUi {
     fun Activity.styleInput(edit: EditText): EditText = edit.apply {
         background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(0xFFFFFCF7.toInt())
+            setColor(UiTheme.INPUT_BG)
+            setStroke(dp(1), UiTheme.INPUT_BORDER)
         }
+        elevation = dp(1).toFloat()
         setPadding(dp(12), dp(7), dp(12), dp(7))
         minHeight = dp(36)
         textSize = 14f
@@ -99,15 +107,12 @@ internal object CharacterUi {
         }
     }
 
-    /** 테두리 없는 둥근 카드. */
-    fun Activity.cardBox(fill: Int = 0xFFFFFCF7.toInt()): LinearLayout =
+    /** 둥근 카드: 배경과 구분되게 테두리+그림자를 준다. */
+    fun Activity.cardBox(fill: Int = UiTheme.CARD): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(fill)
-            }
+            with(UiTheme) { asCard(fill) }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,

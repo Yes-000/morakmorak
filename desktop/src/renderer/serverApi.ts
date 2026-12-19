@@ -13,6 +13,7 @@ import {
   type AppliedCustomCharacter,
   type PixelCharacter,
 } from '../shared/customCharacter';
+import { GROUP_CAPACITY } from '../shared/groupCode';
 
 export const API_BASE = 'https://morakmorak-api.minminy1346.workers.dev';
 export const WEB_BASE = 'https://morakmorak.pages.dev';
@@ -151,7 +152,7 @@ export function parseServerGroup(item: unknown): ServerGroup | null {
     name: g.name,
     role: typeof g.role === 'string' ? g.role : 'member',
     memberCount: typeof g.memberCount === 'number' ? g.memberCount : members.length,
-    capacity: typeof g.capacity === 'number' ? g.capacity : 4,
+    capacity: typeof g.capacity === 'number' ? g.capacity : GROUP_CAPACITY,
     visible: g.visible !== false,
     inviteExpiresAt: typeof g.inviteExpiresAt === 'number' ? g.inviteExpiresAt : null,
     members,

@@ -61,7 +61,7 @@ class MainActivity : Activity() {
     private var homeGroupText: TextView? = null
     private var homeTodayText: TextView? = null
     private var homeTodayCard: View? = null
-    // 프로필 탭 감연 캠페인 토글 (기본 OFF, 켰을 때만 아래 구분이 보인다)
+    // 기록 탭 감연 캠페인 토글 (기본 OFF, 켰을 때만 아래 구분이 보인다)
     private var campaignSwitch: Switch? = null
     private var campaignSubBox: LinearLayout? = null
     private val campaignFlavorButtons = mutableListOf<Pair<QuitMode, Button>>()
@@ -130,15 +130,21 @@ class MainActivity : Activity() {
     private fun paintTabBar() {
         tabItems.forEachIndexed { i, item ->
             val selected = i == currentTab
-            item.background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(if (selected) 0xFFEAE4F2.toInt() else 0x00000000)
+            // 선택 탭은 진한 라벤더+흰 선 아이콘+그림자, 비선택은
+            // 크림+테두리로 가른다(투명도로 흐리지 않는다).
+            item.background = with(UiTheme) {
+                if (selected) {
+                    roundBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, 14)
+                } else {
+                    roundBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, 14)
+                }
             }
-            val color = if (selected) 0xFF6D5A7E.toInt() else 0xFF6F675E.toInt()
+            item.elevation = dp(if (selected) 3 else 1).toFloat()
+            val color = if (selected) UiTheme.ON_SELECTED else UiTheme.MUTED
             tabIcons.getOrNull(i)?.apply {
                 // 활성 탭만 선 색으로 구분한다(채움 아이콘 없음).
                 iconColor = color
-                alpha = if (selected) 1f else 0.55f
+                alpha = 1f
             }
             tabLabels.getOrNull(i)?.apply {
                 setTextColor(color)
@@ -352,7 +358,7 @@ class MainActivity : Activity() {
             // 하단 여백은 탭바 위에 뜨는 오버레이 캐릭터 띠만큼 비워,
             // 마지막 내용이 캐릭터에 가리지 않게 끝까지 스크롤되게 한다.
             setPadding(dp(16), dp(18), dp(16), dp(104))
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
         }
         val homePage = pageLayout()
         val groupPage = pageLayout()
@@ -365,7 +371,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         // 첫 화면은 캐릭터 메신저가 주인공이다. 감연 캠페인은
-        // 프로필 설정에서 켜는 선택 기능이라 여기서 내세우지 않는다.
+        // 기록 탭 설정에서 켜는 선택 기능이라 여기서 내세우지 않는다.
         root.addView(TextView(this).apply {
             text = "혼자가 아니라, 옆자리에서 함께"
             textSize = 24f
@@ -391,10 +397,7 @@ class MainActivity : Activity() {
         val updateCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(0xFFEAE4F2.toInt())
-            }
+            with(UiTheme) { asCard(UiTheme.CARD_LAVENDER, radiusDp = 18) }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -480,10 +483,7 @@ class MainActivity : Activity() {
         val permissionPreview = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(0xFFEFE7DD.toInt())
-            }
+            with(UiTheme) { asCard(UiTheme.CARD_CREAM, radiusDp = 18) }
         }
         permissionPreview.addView(TextView(this).apply {
             text = "화면 가장자리에 상주해요"
@@ -499,10 +499,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             setPadding(dp(8), dp(24), dp(8), dp(4))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xFFFFFCF7.toInt())
-            }
+            with(UiTheme) { asCard(UiTheme.CARD, radiusDp = 14, elevationDp = 1f) }
         }
         listOf(
             Prefs.myVariant(this) to Prefs.myBodyColor(this),
@@ -543,10 +540,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
             setPadding(dp(6), dp(10), dp(6), dp(6))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(0xFFF7F3EE.toInt())
-            }
+            with(UiTheme) { asCard(UiTheme.CARD, radiusDp = 18, elevationDp = 1f) }
         }
         root.addView(stage)
         stageViews.clear()
@@ -761,7 +755,7 @@ class MainActivity : Activity() {
             shape = GradientDrawable.OVAL
             setColor(bg)
             // 흰 원은 배경과 구분되게만 옅은 테두리를 둔다.
-            if (bg == 0xFFFFFCF7.toInt()) setStroke(dp(1), 0xFFE4DAD0.toInt())
+            if (bg == 0xFFFFFCF7.toInt()) setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
         }
         fun View.asSocialButton(desc: String): View = apply {
             isClickable = true
@@ -862,7 +856,7 @@ class MainActivity : Activity() {
         })
         paintAccountStatus()
 
-        // 그룹 탭: 본인 포함 최대 4명, 오버레이 표시는 최대 2개 그룹.
+        // 그룹 탭: 본인 포함 최대 5명, 오버레이 표시는 최대 2개 그룹.
         buildGroupUi(groupPage)
 
         // 닉네임 · 캐릭터 종류 · 크기 (떠 있는 오버레이에도 바로 반영)
@@ -947,6 +941,8 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             text = "내 캐릭터"
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(16), 0, dp(4))
         })
         // 종류 칩은 내용 크기 그대로 놓고 8dp 간격으로 줄바꿈한다.
@@ -975,7 +971,7 @@ class MainActivity : Activity() {
 
         // 자체 캐릭터: 도트 에디터로 만들거나 공유 탭에서 골라 적용한다.
         // 적용 중이면 프리셋 칩 선택이 풀리고 이 그림이 내 캐릭터가 된다.
-        val customCard = cardBox(0xFFEFE7DD.toInt())
+        val customCard = cardBox(UiTheme.CARD_CREAM)
         customCard.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1099,6 +1095,24 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         })
+        val opacityLabel = TextView(this).apply {
+            text = "캐릭터 투명도 · ${Prefs.opacity(this@MainActivity)}%"
+            setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(opacityLabel)
+        root.addView(SeekBar(this).apply {
+            max = 70
+            progress = Prefs.opacity(this@MainActivity) - 30
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    Prefs.setOpacity(this@MainActivity, p + 30)
+                    opacityLabel.text = "캐릭터 투명도 · ${p + 30}%"
+                    refreshOverlay()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
         root.addView(Switch(this).apply {
             text = "이름표 표시"
             isChecked = Prefs.nameplate(this@MainActivity)
@@ -1112,72 +1126,6 @@ class MainActivity : Activity() {
             isChecked = Prefs.quiet(this@MainActivity)
             setOnCheckedChangeListener { _, v -> Prefs.setQuiet(this@MainActivity, v) }
         })
-        // 감연 캠페인: 기본 OFF인 선택 기능. 켰을 때만 +1/-1·
-        // 요즘의 나·기록 감연 요소가 나타나고, 꺼도 기록은 남는다.
-        val campaignTitle = TextView(this).apply {
-            text = "감연 캠페인"
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(20), 0, dp(4))
-        }
-        root.addView(campaignTitle)
-        val campaignSwitchView = Switch(this).apply {
-            text = "감연 캠페인 켜기"
-            isChecked = Prefs.campaignOn(this@MainActivity)
-            setOnCheckedChangeListener { _, v ->
-                if (v == Prefs.campaignOn(this@MainActivity)) {
-                    return@setOnCheckedChangeListener
-                }
-                Prefs.setCampaignOn(this@MainActivity, v)
-                paintCampaignUi()
-                paintHomeSummary()
-                paintProfileHeader()
-                paintRecord()
-                refreshOverlay()
-            }
-        }
-        campaignSwitch = campaignSwitchView
-        root.addView(campaignSwitchView)
-        root.addView(TextView(this).apply {
-            text = "기본은 꺼짐이에요. 켜면 피웠을 때 +1, 잘못 눌렀을 때 -1만으로 " +
-                "기록하고, 기록이 쌓이면 요즘의 나가 같이 걸어요. " +
-                "꺼도 기록은 그대로 남아 있어요."
-            textSize = 13f
-            setTextColor(0xFF6F675E.toInt())
-            setPadding(0, dp(4), 0, 0)
-        })
-        val campaignSub = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        campaignSubBox = campaignSub
-        val flavorRow = ChipFlowLayout(this)
-        campaignFlavorButtons.clear()
-        listOf(
-            QuitMode.REDUCE to "줄이는 연습",
-            QuitMode.QUIT to "끊는 중",
-        ).forEach { (mode, name) ->
-            val btn = Button(this).apply {
-                text = name
-                setOnClickListener {
-                    Prefs.setQuitMode(this@MainActivity, mode)
-                    paintCampaignUi()
-                    paintHomeSummary()
-                    paintProfileHeader()
-                    paintRecord()
-                    refreshOverlay()
-                }
-            }
-            campaignFlavorButtons.add(mode to btn)
-            flavorRow.addView(btn)
-        }
-        campaignSub.addView(flavorRow)
-        campaignSub.addView(TextView(this).apply {
-            text = OverlayService.QUIT_NOTICE
-            textSize = 13f
-            setPadding(0, dp(8), 0, 0)
-        })
-        root.addView(campaignSub)
-        paintCampaignUi()
 
         collapsible(root, "고급 · 손님 카드·사용법") { section ->
         // 손님 캐릭터 카드 (설정 패널과 같은 저장소를 쓴다)
@@ -1276,11 +1224,11 @@ class MainActivity : Activity() {
 
         // 셸: 탭 화면(스크롤) + 하단 탭바(홈/그룹/기록/프로필).
         val frame = FrameLayout(this).apply {
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
         }
         listOf(homePage, groupPage, recordPage, profilePage).forEach { page ->
             val scroll = ScrollView(this).apply {
-                setBackgroundColor(0xFFF7F3EE.toInt())
+                setBackgroundColor(UiTheme.BG)
                 addView(page)
                 visibility = View.GONE
             }
@@ -1332,7 +1280,7 @@ class MainActivity : Activity() {
         }
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
         }
         shell.addView(
             frame,
@@ -1341,7 +1289,7 @@ class MainActivity : Activity() {
             ),
         )
         shell.addView(View(this).apply {
-            setBackgroundColor(0xFFE4DAD0.toInt())
+            setBackgroundColor(UiTheme.UNSELECTED_BORDER)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1),
             )
@@ -1356,7 +1304,7 @@ class MainActivity : Activity() {
 
     // ---------- 부드러운 카드/칩 스타일 ----------
     // 버튼은 핵심 액션에만 진한 알약으로, 나머지는 옅은 칩·탭 가능한 행으로
-    // 둔다. 테두리·그림자 대신 여백과 글자 굵기로 위계를 만든다.
+    // 둔다. 위계는 UiTheme대로 명도차+테두리+그림자로 만든다.
 
     private fun pillBg(color: Int): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(999).toFloat()
@@ -1366,12 +1314,12 @@ class MainActivity : Activity() {
     /** 핵심 액션 버튼: 진한 보라 알약. */
     private fun stylePrimary(btn: Button): Button = btn.apply {
         tag = TAG_STYLED
-        background = pillBg(0xFF6D5A7E.toInt())
-        setTextColor(0xFFFFFCF7.toInt())
+        background = with(UiTheme) { pillBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER) }
+        setTextColor(UiTheme.ON_SELECTED)
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         isAllCaps = false
         stateListAnimator = null
-        elevation = 0f
+        elevation = dp(3).toFloat()
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -1389,11 +1337,11 @@ class MainActivity : Activity() {
     /** 보조 액션: 옅은 보라빛 알약. 회색 네모 버튼을 쓰지 않는다. */
     private fun styleSoft(btn: Button): Button = btn.apply {
         tag = TAG_STYLED
-        background = pillBg(0xFFEAE4F2.toInt())
-        setTextColor(0xFF6D5A7E.toInt())
+        background = with(UiTheme) { pillBg(UiTheme.SOFT, UiTheme.SOFT_BORDER) }
+        setTextColor(UiTheme.ACCENT)
         isAllCaps = false
         stateListAnimator = null
-        elevation = 0f
+        elevation = dp(2).toFloat()
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -1409,11 +1357,15 @@ class MainActivity : Activity() {
     /** 선택 칩(캐릭터 종류·모드·상태): 선택되면 주색으로 채운다. */
     private fun styleChip(btn: Button, selected: Boolean): Button = btn.apply {
         tag = TAG_STYLED
-        background = pillBg(
-            if (selected) 0xFF6D5A7E.toInt() else 0xFFEFE7DD.toInt(),
-        )
+        background = with(UiTheme) {
+            if (selected) {
+                pillBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER)
+            } else {
+                pillBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER)
+            }
+        }
         setTextColor(
-            if (selected) 0xFFFFFCF7.toInt() else 0xFF6F675E.toInt(),
+            if (selected) UiTheme.ON_SELECTED else UiTheme.TEXT,
         )
         setTypeface(
             typeface,
@@ -1422,7 +1374,7 @@ class MainActivity : Activity() {
         )
         isAllCaps = false
         stateListAnimator = null
-        elevation = 0f
+        elevation = dp(if (selected) 3 else 1).toFloat()
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -1440,8 +1392,10 @@ class MainActivity : Activity() {
     private fun styleInput(edit: EditText): EditText = edit.apply {
         background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(0xFFFFFCF7.toInt())
+            setColor(UiTheme.INPUT_BG)
+            setStroke(dp(1), UiTheme.INPUT_BORDER)
         }
+        elevation = dp(1).toFloat()
         setPadding(dp(12), dp(7), dp(12), dp(7))
         minHeight = dp(36)
         minWidth = 0
@@ -1487,11 +1441,11 @@ class MainActivity : Activity() {
                 val unchecked = intArrayOf()
                 view.thumbTintList = ColorStateList(
                     arrayOf(checked, unchecked),
-                    intArrayOf(0xFF6D5A7E.toInt(), 0xFFCFC4B8.toInt()),
+                    intArrayOf(UiTheme.SELECTED, 0xFFB8A88F.toInt()),
                 )
                 view.trackTintList = ColorStateList(
                     arrayOf(checked, unchecked),
-                    intArrayOf(0xFFD8CCE8.toInt(), 0xFFE4DAD0.toInt()),
+                    intArrayOf(0xFFC9B8E2.toInt(), 0xFFD8CBB8.toInt()),
                 )
             }
             // 제목·설명·이름 등 표시 텍스트는 … 없이 전부 줄바꿈으로 보인다.
@@ -1513,15 +1467,12 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 테두리 없는 둥근 카드. */
-    private fun cardBox(fill: Int = 0xFFFFFCF7.toInt()): LinearLayout =
+    /** 둥근 카드: 배경과 구분되게 테두리+그림자를 준다. */
+    private fun cardBox(fill: Int = UiTheme.CARD): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(fill)
-            }
+            with(UiTheme) { asCard(fill) }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1562,7 +1513,7 @@ class MainActivity : Activity() {
         }
 
     private fun chevronIcon(): LineIconView =
-        LineIconView(this, LineIcon.CHEVRON_RIGHT, 0xFFCFC4B8.toInt()).apply {
+        LineIconView(this, LineIcon.CHEVRON_RIGHT, UiTheme.MUTED).apply {
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
                 setMargins(dp(8), 0, 0, 0)
             }
@@ -1798,7 +1749,7 @@ class MainActivity : Activity() {
         page.addView(groupCard)
 
         // 오늘 기록 -> 기록 탭 (감연 캠페인 ON일 때만 보인다)
-        val todayCard = cardBox(0xFFEFE7DD.toInt())
+        val todayCard = cardBox(UiTheme.CARD_CREAM)
         homeTodayCard = todayCard
         todayCard.isClickable = true
         todayCard.isFocusable = true
@@ -1984,7 +1935,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 프로필 캠페인 토글·구분 버튼을 현재 상태로 다시 그린다. */
+    /** 기록 탭 캠페인 토글·구분 버튼을 현재 상태로 다시 그린다. */
     private fun paintCampaignUi() {
         val on = Prefs.campaignOn(this)
         campaignSwitch?.let { switch ->
@@ -2021,6 +1972,74 @@ class MainActivity : Activity() {
         val modeText = mutedText("", 14f).apply { setPadding(0, 0, 0, dp(12)) }
         recordModeText = modeText
         page.addView(modeText)
+
+        // 감연 캠페인 설정은 기록 탭에만 둔다(프로필 중복 제거).
+        // 기본 OFF인 선택 기능이라 켰을 때만 +1/-1·요즘의 나가 나타나고,
+        // 꺼도 기록은 남는다.
+        val campaignTitle = TextView(this).apply {
+            text = "감연 캠페인"
+            textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        page.addView(campaignTitle)
+        val campaignSwitchView = Switch(this).apply {
+            text = "감연 캠페인 켜기"
+            isChecked = Prefs.campaignOn(this@MainActivity)
+            setOnCheckedChangeListener { _, v ->
+                if (v == Prefs.campaignOn(this@MainActivity)) {
+                    return@setOnCheckedChangeListener
+                }
+                Prefs.setCampaignOn(this@MainActivity, v)
+                paintCampaignUi()
+                paintHomeSummary()
+                paintProfileHeader()
+                paintRecord()
+                refreshOverlay()
+            }
+        }
+        campaignSwitch = campaignSwitchView
+        page.addView(campaignSwitchView)
+        page.addView(TextView(this).apply {
+            text = "기본은 꺼짐이에요. 켜면 피웠을 때 +1, 잘못 눌렀을 때 -1만으로 " +
+                "기록하고, 기록이 쌓이면 요즘의 나가 같이 걸어요. " +
+                "꺼도 기록은 그대로 남아 있어요."
+            textSize = 13f
+            setTextColor(0xFF6F675E.toInt())
+            setPadding(0, dp(4), 0, 0)
+        })
+        val campaignSub = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        campaignSubBox = campaignSub
+        val flavorRow = ChipFlowLayout(this)
+        campaignFlavorButtons.clear()
+        listOf(
+            QuitMode.REDUCE to "줄이는 연습",
+            QuitMode.QUIT to "끊는 중",
+        ).forEach { (mode, name) ->
+            val btn = Button(this).apply {
+                text = name
+                setOnClickListener {
+                    Prefs.setQuitMode(this@MainActivity, mode)
+                    paintCampaignUi()
+                    paintHomeSummary()
+                    paintProfileHeader()
+                    paintRecord()
+                    refreshOverlay()
+                }
+            }
+            campaignFlavorButtons.add(mode to btn)
+            flavorRow.addView(btn)
+        }
+        campaignSub.addView(flavorRow)
+        campaignSub.addView(TextView(this).apply {
+            text = OverlayService.QUIT_NOTICE
+            textSize = 13f
+            setPadding(0, dp(8), 0, 0)
+        })
+        page.addView(campaignSub)
+        paintCampaignUi()
 
         // 캠페인 OFF(기본)에서는 기록 탭이 대화 기록이다.
         // 감연 요소(+1/-1·개수·최근 7일)는 캠페인 ON일 때만 보인다.
@@ -2115,10 +2134,6 @@ class MainActivity : Activity() {
         recentCard.addView(recentText)
         quitSection.addView(recentCard)
 
-        quitSection.addView(rowAction(
-            "감연 캠페인 설정",
-            "줄이는 연습 · 끊는 중 · 끄기",
-        ) { selectTab(TAB_PROFILE) })
         quitSection.addView(mutedText(OverlayService.QUIT_NOTICE, 12f))
     }
 
@@ -2356,7 +2371,7 @@ class MainActivity : Activity() {
         }
         root.addView(groupTitle)
         root.addView(TextView(this).apply {
-            text = "그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이에요(초대는 최대 3명). " +
+            text = "그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이에요(초대는 최대 ${GroupLogic.MAX_INVITEES}명). " +
                 "오버레이에 표시할 그룹은 최대 ${GroupLogic.MAX_VISIBLE_GROUPS}개까지 켤 수 있고, " +
                 "표시한 그룹 멤버가 실제 캐릭터로 옆자리에 떠요."
             textSize = 13f
@@ -2722,10 +2737,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(0xFFFFFCF7.toInt())
-            }
+            with(UiTheme) { asCard(UiTheme.CARD) }
             if (temp) alpha = 0.75f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2752,10 +2764,10 @@ class MainActivity : Activity() {
             LineIconView(this, LineIcon.MORE, 0xFF6F675E.toInt()).apply {
                 contentDescription = "\"${group.name}\" 그룹 메뉴"
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(999).toFloat()
-                    setColor(0xFFEFE7DD.toInt())
+                background = with(UiTheme) {
+                    pillBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER)
                 }
+                elevation = dp(1).toFloat()
                 setPadding(dp(9), dp(9), dp(9), dp(9))
                 isClickable = true
                 isFocusable = true
@@ -2780,20 +2792,19 @@ class MainActivity : Activity() {
             setTextColor(0xFF6F675E.toInt())
             setPadding(0, dp(6), 0, 0)
         })
+        // 멤버 목록: 각 멤버의 픽셀 캐릭터+닉네임(나/방장)+상태를 행으로 보여준다.
         if (group.members.isNotEmpty()) {
-            card.addView(TextView(this).apply {
-                text = group.members.joinToString("\n") { member ->
-                    val ownerMark = if (member.role == "owner") " (방장)" else ""
-                    val meMark = if (member.id == myId) " (나)" else ""
-                    "· ${member.name}$ownerMark$meMark — ${GroupLogic.presenceLabel(member.presence)}"
-                }
-                textSize = 13f
-                setPadding(0, dp(10), 0, dp(4))
-                setLineSpacing(0f, 1.45f)
-            })
+            val memberBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(6), 0, dp(2))
+            }
+            group.members.forEach { member ->
+                memberBox.addView(with(UiTheme) { memberRow(member, myId) })
+            }
+            card.addView(memberBox)
         }
         card.addView(View(this).apply {
-            setBackgroundColor(0xFFEFE7DD.toInt())
+            setBackgroundColor(UiTheme.UNSELECTED_BORDER)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1),
             ).apply { setMargins(0, dp(10), 0, dp(4)) }
@@ -3086,7 +3097,7 @@ class MainActivity : Activity() {
             .setTitle("\"$groupName\" 그룹코드")
             .setMessage(
                 "$code\n\n그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이라 " +
-                    "최대 3명까지 초대할 수 있어요. 이 코드는 지금만 보여요.",
+                    "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. 이 코드는 지금만 보여요.",
             )
             .setPositiveButton("공유") { _, _ ->
                 val intent = Intent(Intent.ACTION_SEND).apply {

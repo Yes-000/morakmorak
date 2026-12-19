@@ -73,7 +73,7 @@ class CharacterEditorActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(40))
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
         }
         page.addView(titleText(
             when (mode) {
@@ -301,7 +301,7 @@ class CharacterEditorActivity : Activity() {
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             clipToPadding = false
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
             addView(page)
         })
         paintSizeButtons()
@@ -417,9 +417,9 @@ class CharacterEditorActivity : Activity() {
                         setStroke(
                             if (index == selectedIndex) dp(3) else dp(1),
                             if (index == selectedIndex) {
-                                0xFF6D5A7E.toInt()
+                                UiTheme.SELECTED
                             } else {
-                                0xFFE4DAD0.toInt()
+                                UiTheme.UNSELECTED_BORDER
                             },
                         )
                     }
@@ -486,7 +486,7 @@ class CharacterEditorActivity : Activity() {
             swatch.background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(color)
-                setStroke(dp(1), 0xFFE4DAD0.toInt())
+                setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
             }
             val hex = CustomCharacterLogic.formatColorHex(color)
             if (hexEdit.text.toString() != hex) hexEdit.setText(hex)

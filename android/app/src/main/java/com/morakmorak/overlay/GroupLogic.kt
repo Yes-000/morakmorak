@@ -5,7 +5,7 @@ package com.morakmorak.overlay
  * 데이터 클래스(MorakGroup 등)는 Auth.kt에 있고, 여기서는 그 값만 다룬다.
  *
  * 규칙:
- * - 그룹 정원은 본인 포함 4명(초대는 최대 3명).
+ * - 그룹 정원은 본인 포함 5명(초대는 최대 4명).
  * - 오버레이에 표시하는 그룹은 최대 2개.
  * - 표시 그룹이 겹쳐 같은 사람이 두 그룹에 있어도 캐릭터는 한 명만 띄우고,
  *   이름표에 두 그룹명을 함께 보여 구분한다.
@@ -13,7 +13,10 @@ package com.morakmorak.overlay
 object GroupLogic {
 
     /** 그룹 정원(본인 포함). */
-    const val CAPACITY: Int = 4
+    const val CAPACITY: Int = 5
+
+    /** 초대할 수 있는 최대 인원(정원에서 본인 제외). */
+    const val MAX_INVITEES: Int = CAPACITY - 1
 
     /** 오버레이에 동시에 표시할 수 있는 그룹 수 상한. */
     const val MAX_VISIBLE_GROUPS: Int = 2

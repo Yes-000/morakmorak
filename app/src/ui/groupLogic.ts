@@ -1,5 +1,5 @@
 // 실제 친구 그룹의 순수 판정 로직.
-// 그룹 정원 4명(본인 외 초대 최대 3명), 무대 표시 그룹 최대 2개.
+// 그룹 정원 5명(본인 외 초대 최대 4명), 무대 표시 그룹 최대 2개.
 import type { AttachmentMeta, ServerGroup, ServerGroupMember } from '../application/api';
 import { VARIANTS, type CharacterVariant, type Presence } from './prefs';
 import {
@@ -7,7 +7,7 @@ import {
   type AppliedCustomCharacter,
 } from '../domain/customCharacter';
 
-export const MAX_GROUP_MEMBERS = 4;
+export const MAX_GROUP_MEMBERS = 5;
 export const MAX_VISIBLE_GROUPS = 2;
 
 /** 무대에 올릴 실제 그룹 멤버 한 명. 중복이면 먼저 표시된 그룹을 대표로 둔다. */

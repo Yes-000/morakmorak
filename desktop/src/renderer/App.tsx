@@ -2374,6 +2374,11 @@ export function App() {
                       setTab('profile');
                       setAccountFocusNonce((n) => n + 1);
                     }}
+                    myCharacter={{
+                      kind: ui.characterKind,
+                      color: data.cushionColor,
+                      custom: ui.customCharacter,
+                    }}
                   />
                   <h3>로컬 무대 그룹</h3>
                   <div className="group-tabs" role="group" aria-label="그룹 전환">

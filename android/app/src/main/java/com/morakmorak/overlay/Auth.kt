@@ -263,7 +263,7 @@ object Auth {
 
     // ---------- 그룹 ----------
     //
-    // 정원 본인 포함 4명, 표시 그룹 최대 2개. 그룹코드는 생성·재발급
+    // 정원 본인 포함 5명, 표시 그룹 최대 2개. 그룹코드는 생성·재발급
     // 직후 응답으로만 받고 저장하지 않는다(공유·복사는 그 자리에서).
     // 모든 메서드는 백그라운드 스레드에서 호출할 것.
 
@@ -926,7 +926,7 @@ object Auth {
         "unauthorized", "invalid_token", "session_expired" ->
             "로그인이 만료됐어요. 다시 로그인해 주세요."
         "group_full", "capacity_exceeded", "group_capacity_exceeded" ->
-            "그룹 정원이 가득 찼어요. 그룹은 본인 포함 최대 4명이에요."
+            "그룹 정원이 가득 찼어요. 그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이에요."
         "already_member" -> "이미 이 그룹에 들어와 있어요."
         "invite_invalid", "invalid_invite", "invite_not_found" ->
             "그룹코드가 맞지 않아요. 코드를 다시 확인해 주세요."

@@ -2819,3 +2819,261 @@ details.advanced > summary {
 .studio-card { gap: 8px; }
 .profile-hero { gap: 8px; }
 .variant-card, .variant-chip { gap: 8px; }
+
+/* ── UnM 구분감 강화 (2026-12-19) ──
+   사용자 지적: 색이 하나로 통일돼 선택/비선택, 카드/배경이 구분이
+   안 간다. 크림+라벤더 팔레트는 유지하되 명도차를 벌리고,
+   그림자·테두리를 되살린다.
+   - 배경(진한 크림) < 카드(밝은 크림+테두리+그림자)
+     < 카드 안 중첩 행(중간 크림+테두리) 순으로 층을 만든다.
+   - 선택 상태(칩/세그먼트/탭/레일)는 진한 라벤더로 채우고
+     흰 글씨+그림자를 줘 비선택(밝은 면+테두리)과 확실히 가른다.
+   - 버튼 위계: 주 버튼(진한 채움+큰 그림자) > 보조 버튼
+     (밝은 면+테두리+작은 그림자) > 글씨 버튼(면 없음). */
+:root {
+  --bg: #f0e7d8;
+  --panel: #fffdf8;
+  --panel-soft: #e6dac4;
+  --ink: #2f2b26;
+  --muted: #62594c;
+  --line: #d8c6a9;
+  --line-strong: #bda37e;
+  --primary: #5b4572;
+  --primary-hover: #4c3862;
+  --primary-soft: #d8cbed;
+  --on-primary: #ffffff;
+  --shadow-card: 0 1px 2px rgba(63, 50, 32, 0.09), 0 10px 24px -12px rgba(63, 50, 32, 0.38);
+  --shadow-picked: 0 7px 18px -7px rgba(91, 69, 114, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --shadow-btn: 0 2px 6px -2px rgba(63, 50, 32, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+html[data-theme='dark'] {
+  --bg: #201d27;
+  --panel: #332e40;
+  --panel-soft: #423a55;
+  --ink: #f4efe7;
+  --muted: #c2b7a9;
+  --line: #574d6e;
+  --line-strong: #776a96;
+  --primary: #cdb6f0;
+  --primary-hover: #dbc8f5;
+  --primary-soft: #4c3f6b;
+  --on-primary: #2b2139;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 28px -14px rgba(0, 0, 0, 0.75);
+  --shadow-picked: 0 7px 18px -7px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --shadow-btn: 0 2px 6px -2px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 카드 vs 배경: 밝은 면 + 테두리 + 그림자 */
+.card, .group-card, .friend-row, .home-card, .group-entry-card,
+.mode-choice, .studio-card, .settings-preview, .chat-bar,
+.mini-panel, .chat-history, .settings-history, .demo-guide,
+.snapshot-options, .guest-confirm, .attach-menu, .actor-menu,
+.group-menu {
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+.card, .group-card, .home-card, .studio-card { background: var(--panel); }
+.group-entry-card, .mode-choice-primary {
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--panel));
+  border-color: var(--primary);
+}
+.settings-preview {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary-soft) 45%, var(--panel)), var(--panel));
+  border-color: var(--line-strong);
+}
+.group-card.active {
+  border: 1.5px solid var(--primary);
+  box-shadow: var(--shadow-picked);
+}
+.profile-hero { border: 1px solid var(--line-strong); box-shadow: var(--shadow-card); }
+
+/* 카드 안 중첩 행: 한 단계 진한 면 + 테두리로 층을 가른다 */
+.settings-content .group-card .friend-row,
+.group-card .friend-row,
+.group-code-row, .chat-sticky-bar, .history-text,
+.file-chip, .chat-pill {
+  background: color-mix(in srgb, var(--panel-soft) 62%, var(--panel));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.settings-content .group-card .friend-row { padding: 8px 10px; }
+
+/* 그룹 멤버 행: 캐릭터 타일 + 닉네임, 내 행은 라벤더로 강조 */
+.group-member-row { align-items: center; }
+.group-member-row.is-me {
+  background: color-mix(in srgb, var(--primary-soft) 58%, var(--panel));
+  border: 1.5px solid var(--primary);
+  box-shadow: var(--shadow-btn);
+}
+.group-member-avatar {
+  width: 64px; height: 64px; flex: none;
+  display: grid; place-items: center;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary-soft) 50%, var(--panel)), var(--panel));
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  box-shadow: var(--shadow-btn);
+}
+.group-member-avatar .avatar-dot {
+  right: 4px; bottom: 4px;
+  border: 2px solid var(--panel);
+}
+.group-member-presence {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.group-active-badge {
+  background: var(--primary); color: var(--on-primary);
+  border-color: var(--primary);
+}
+.resident-badge, .guest-badge, .demo-badge {
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel-soft) 70%, var(--panel));
+  color: var(--ink);
+}
+
+/* 선택 vs 비선택: 칩·세그먼트·탭·레일·하단 탭바 */
+.segment, .chip, .settings-tab, .group-switch {
+  background: var(--panel);
+  border: 1.5px solid var(--line-strong);
+  color: var(--muted);
+  font-weight: 700;
+  box-shadow: var(--shadow-btn);
+}
+.segment.picked, .chip.picked, .settings-tab.picked,
+.group-switch.picked {
+  background: var(--primary);
+  border-color: var(--primary-hover);
+  color: var(--on-primary);
+  font-weight: 800;
+  box-shadow: var(--shadow-picked);
+}
+.segment.picked .segment-sub { color: var(--on-primary); opacity: 0.85; }
+.settings-rail {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+.settings-rail-btn {
+  background: color-mix(in srgb, var(--panel-soft) 55%, var(--panel));
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.settings-rail-btn.picked {
+  background: var(--primary);
+  border-color: var(--primary-hover);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-picked);
+}
+.tabbar {
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-float);
+}
+.tabbar-btn { color: var(--muted); border: 1.5px solid transparent; }
+.tabbar-btn.picked {
+  background: var(--primary);
+  border-color: var(--primary-hover);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-picked);
+}
+
+/* 캐릭터·색상·이모지 선택 타일 */
+.variant-card, .variant-chip, .emoji-btn, .editor-tool-btn,
+.editor-size-btn, .sticker-btn {
+  background: color-mix(in srgb, var(--panel-soft) 55%, var(--panel));
+  border: 1.5px solid var(--line);
+  box-shadow: var(--shadow-btn);
+}
+.variant-card.picked, .variant-chip.picked, .emoji-btn.picked {
+  background: color-mix(in srgb, var(--primary-soft) 70%, var(--panel));
+  border: 2px solid var(--primary);
+  box-shadow: var(--shadow-picked);
+}
+.variant-check {
+  background: var(--primary); color: var(--on-primary);
+  box-shadow: var(--shadow-btn);
+}
+.color-swatch { border: 1.5px solid var(--line-strong); box-shadow: var(--shadow-btn); }
+.color-swatch.picked {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 5px var(--primary), var(--shadow-picked);
+}
+.editor-tool-btn[aria-pressed='true'],
+.studio-action-btn[aria-pressed='true'] {
+  background: var(--primary); color: var(--on-primary);
+  border-color: var(--primary-hover); box-shadow: var(--shadow-picked);
+}
+
+/* 버튼 위계: 주 > 보조 > 글씨 */
+.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 1.5px solid var(--primary-hover);
+  box-shadow: var(--shadow-picked);
+}
+.primary:hover { background: var(--primary-hover); filter: none; }
+.sub-btn, .corner-btn, .group-menu-btn, .chat-icon-btn,
+.editor-icon-btn, .demo-guide button {
+  background: var(--panel);
+  border: 1.5px solid var(--line-strong);
+  color: var(--ink);
+  box-shadow: var(--shadow-btn);
+}
+.sub-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+.sub-btn:disabled, .primary:disabled { box-shadow: none; }
+.corner-btn-on, .corner-btn-group {
+  background: var(--primary); color: var(--on-primary);
+  border-color: var(--primary-hover); box-shadow: var(--shadow-picked);
+}
+.text-btn { color: var(--primary); }
+.text-btn.danger-text { color: var(--danger); }
+.counter-btn.minus {
+  background: var(--panel); border: 1.5px solid var(--line-strong);
+  box-shadow: var(--shadow-btn);
+}
+.counter-btn.plus {
+  background: var(--primary); color: var(--on-primary);
+  border: 1.5px solid var(--primary-hover); box-shadow: var(--shadow-picked);
+}
+
+/* 입력·토글·슬라이더·아이콘 원 */
+.text-input {
+  background: var(--panel);
+  border: 1.5px solid var(--line-strong);
+  box-shadow: inset 0 2px 5px rgba(63, 50, 32, 0.08);
+}
+.text-input:focus { border-color: var(--primary); }
+.switch {
+  background: color-mix(in srgb, var(--panel-soft) 80%, var(--panel));
+  border: 1.5px solid var(--line-strong);
+  box-shadow: inset 0 2px 5px rgba(63, 50, 32, 0.14);
+}
+.switch-knob { background: var(--panel); box-shadow: var(--shadow-btn); }
+.switch.on {
+  background: var(--primary); border-color: var(--primary-hover);
+  box-shadow: var(--shadow-picked);
+}
+.setting-icon, .group-entry-icon {
+  background: color-mix(in srgb, var(--primary-soft) 60%, var(--panel));
+  border: 1px solid var(--line);
+  color: var(--primary);
+}
+.group-entry-icon { border-radius: 50%; width: 40px; height: 40px; }
+.slider-value {
+  background: color-mix(in srgb, var(--primary-soft) 60%, var(--panel));
+  border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 10px;
+}
+
+/* 구분감 보충: 특정성에 밀리던 내 행 강조·배지, 아바타 타일 안착 */
+.settings-content .group-card .friend-row.is-me,
+.group-card .friend-row.is-me {
+  background: color-mix(in srgb, var(--primary-soft) 58%, var(--panel));
+  border: 1.5px solid var(--primary);
+  box-shadow: var(--shadow-btn);
+}
+.demo-badge.group-active-badge {
+  background: var(--primary); color: var(--on-primary);
+  border-color: var(--primary-hover);
+}
+.group-member-avatar { width: 60px; height: 60px; padding-top: 6px; }
+.group-member-avatar { overflow: hidden; }

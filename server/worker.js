@@ -9,7 +9,7 @@
 // - 개수 기록은 기본 비공개. 친구별 share_grants 동의가 있을 때만 조회 가능.
 //   공유를 끄면 즉시 차단된다(조회 시점에 검사).
 // - 캐릭터 위치/드래그는 서버로 보내지 않는다(로컬 전용).
-// - 그룹(정원 4명, 표시 최대 2개): 초대 코드는 해시만 저장+7일 만료,
+// - 그룹(정원 5명, 표시 최대 2개): 초대 코드는 해시만 저장+7일 만료,
 //   비멤버에게는 그룹 존재를 숨기고(404), 개수 공유는 그룹이어도 친구+동의만.
 //   생성은 clientRequestId 멱등 키(없으면 10초 안 동명)로 중복 클릭을 막는다.
 // - 닉네임은 users.display_name 단일 원본. 그룹 멤버/친구/이벤트 from_name은
@@ -56,9 +56,9 @@ const PBKDF2_ITERATIONS = 100_000; // Workers WebCrypto 상한
 const LOGIN_MAX_FAILS = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 256 * 1024;
-// 그룹 규칙: 정원 4명(방장 포함), 화면 표시 그룹 사용자당 최대 2개,
+// 그룹 규칙: 정원 5명(방장 포함), 화면 표시 그룹 사용자당 최대 2개,
 // 전체 멤버십 상한 20, 초대 코드 7일 만료.
-const GROUP_CAPACITY = 4;
+const GROUP_CAPACITY = 5;
 const GROUP_VISIBLE_LIMIT = 2;
 const GROUP_MEMBERSHIP_LIMIT = 20;
 const GROUP_INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -2120,7 +2120,7 @@ export async function handle(request, env) {
         .bind(group.id).first();
       if (members.c >= GROUP_CAPACITY) return fail(409, 'group_full', origin);
       // 정원/멤버십 상한/중복/초대 유효성을 단일 INSERT...SELECT로 원자 검증
-      // (동시 가입이 마지막 자리를 놓고 경합해도 정원 4명을 넘지 않는다)
+      // (동시 가입이 마지막 자리를 놓고 경합해도 정원 5명을 넘지 않는다)
       const now = Date.now();
       const joined = await db.prepare(
         `INSERT INTO group_members (group_id, user_id, role, visible, joined_at)

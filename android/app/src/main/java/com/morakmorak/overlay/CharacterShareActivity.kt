@@ -74,7 +74,7 @@ class CharacterShareActivity : Activity() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(40))
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
         }
         page.addView(titleText("캐릭터"))
         page.addView(mutedText(
@@ -101,7 +101,7 @@ class CharacterShareActivity : Activity() {
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             clipToPadding = false
-            setBackgroundColor(0xFFF7F3EE.toInt())
+            setBackgroundColor(UiTheme.BG)
             addView(page)
         })
         selectTab(currentTab)
@@ -307,7 +307,7 @@ class CharacterShareActivity : Activity() {
         myBox.removeAllViews()
         val applied = Prefs.appliedCustom(this)
 
-        val appliedCard = cardBox(0xFFEFE7DD.toInt())
+        val appliedCard = cardBox(UiTheme.CARD_CREAM)
         appliedCard.addView(sectionTitle("지금 쓰는 캐릭터", topPad = 0))
         if (applied != null) {
             val row = LinearLayout(this).apply {

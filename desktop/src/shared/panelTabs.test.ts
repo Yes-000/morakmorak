@@ -35,16 +35,14 @@ describe('패널 탭 홈/그룹/기록/프로필 (웹·Android와 동일)', () =
   });
 });
 
-describe('설정 카테고리 (Sidey 구조, SIDEY_IA.md)', () => {
-  it('순서와 이름이 IA 공통 순서와 같다', () => {
+describe('설정 카테고리 (성격별 다섯 카테고리)', () => {
+  it('순서와 이름이 다섯 카테고리와 같다', () => {
     const categories = settingsCategories();
     expect(categories.map((c) => c.id)).toEqual([
-      'profile', 'groups', 'records', 'general', 'display',
-      'layout', 'sound', 'shortcuts', 'account', 'info',
+      'profile', 'groups', 'records', 'general', 'account',
     ]);
     expect(categories.map((c) => c.label)).toEqual([
-      '내 프로필', '그룹', '기록', '일반', '표시',
-      '화면 배치', '소리', '바로 가기 키', '계정', '정보',
+      '내 프로필', '그룹', '기록', '일반', '계정',
     ]);
     // 없는 기능(선물/상점/의자/오브젝트/배경)은 카테고리로 만들지 않는다
     for (const c of categories) {
@@ -60,7 +58,12 @@ describe('설정 카테고리 (Sidey 구조, SIDEY_IA.md)', () => {
 
   it('?settings= 값과 개편 전 이름을 새 카테고리로 잇는다', () => {
     expect(settingsCategoryFromParam('groups')).toBe('groups');
-    expect(settingsCategoryFromParam('info')).toBe('info');
+    // 개편 전 표시/화면 배치/소리/바로 가기 키/정보는 성격대로 잇는다
+    expect(settingsCategoryFromParam('display')).toBe('profile');
+    expect(settingsCategoryFromParam('layout')).toBe('general');
+    expect(settingsCategoryFromParam('sound')).toBe('general');
+    expect(settingsCategoryFromParam('shortcuts')).toBe('general');
+    expect(settingsCategoryFromParam('info')).toBe('general');
     expect(settingsCategoryFromParam('character')).toBe('profile');
     expect(settingsCategoryFromParam('group')).toBe('groups');
     expect(settingsCategoryFromParam('record')).toBe('records');

@@ -6,6 +6,9 @@
 // 예전 "고급 설정" 접기에 있던 항목도 각 카테고리로 펼쳤고, 없는
 // 기능은 만들지 않았다. 설정에서 시작한 일(그룹 만들기/가입/삭제,
 // 닉네임, 로그인)은 설정 안에서 끝난다.
+// 항목 배치: 캐릭터(종류·색·크기·투명도·이름표·김)는 내 프로필,
+// 그룹은 그룹, 기록·감연은 기록, 계정은 계정, 테마·조용히는 일반.
+// 같은 항목을 두 카테고리에 중복으로 두지 않는다.
 // 표시 설정은 prefs(localStorage 별도 키), 이름·방석 색·김·활동 공유·
 // 가림·감연 캠페인·개수 기록은 AppState를 쓴다. 기본은 캐릭터 메신저,
 // 감연 캠페인은 선택 기능이라 꺼져 있으면 감연 요소가 보이지 않는다.
@@ -124,11 +127,11 @@ export type { SettingsTab };
 
 /** 카테고리 아이콘·한 줄 설명 (SIDEY_IA 표와 같은 순서·이름). */
 const CATEGORY_META: Record<SettingsTab, { icon: LineIconName; desc: string }> = {
-  profile: { icon: 'user', desc: '닉네임과 상태, 꾸미기를 정해요.' },
+  profile: { icon: 'user', desc: '캐릭터 종류·색·크기·투명도와 닉네임, 상태를 정해요.' },
   group: { icon: 'users', desc: '함께 앉을 친구 그룹을 만들고 관리해요.' },
   record: { icon: 'note', desc: '대화 기록을 봐요. 감연 캠페인을 켜면 오늘 개수도 함께 봐요.' },
-  general: { icon: 'gear', desc: '테마와 조용히 모드, 감연 캠페인을 정해요.' },
-  display: { icon: 'monitor', desc: '이름표와 캐릭터·말풍선이 보이는 방식을 정해요.' },
+  general: { icon: 'gear', desc: '테마와 조용히 모드를 정해요.' },
+  display: { icon: 'monitor', desc: '채팅 말풍선이 보이는 방식을 정해요.' },
   layout: { icon: 'compass', desc: '캐릭터들이 어느 가장자리에 설지 정해요.' },
   sound: { icon: 'volume', desc: '말풍선 소리와 크기를 정해요.' },
   account: { icon: 'key', desc: '로그인과 친구 공유, 데이터 관리를 해요.' },
@@ -234,7 +237,7 @@ function Segmented<T extends string>(props: {
 }
 
 /**
- * 감연 캠페인 카드(일반·기록 카테고리 공용). 기본 꺼짐인 선택 기능이라
+ * 감연 캠페인 카드(기록 카테고리 전용). 기본 꺼짐인 선택 기능이라
  * 켰을 때만 방식(줄이는 연습/끊는 중) 선택이 나타난다. 꺼도 기록은 남는다.
  */
 function QuitCampaignCard(props: { quit: QuitSettingsProps }) {
@@ -858,6 +861,68 @@ export function Settings(props: SettingsProps) {
                   ))}
                 </div>
               </Block>
+              {/* 캐릭터 관련 설정은 전부 내 프로필에 모은다
+                  (종류·색·크기·투명도·이름표·김). 표시 탭에는
+                  말풍선만 남긴다. */}
+              <Block icon="expand" label="캐릭터 크기" desc="무대의 모든 캐릭터에 적용돼요.">
+                <SliderControl
+                  label="전체 캐릭터 크기"
+                  value={prefs.characterScale}
+                  min={0.6}
+                  max={1.6}
+                  step={0.05}
+                  format={pct}
+                  onChange={(characterScale) => onPrefs({ characterScale })}
+                />
+                <div className="segmented" role="radiogroup" aria-label="전체 캐릭터 크기 빠른 선택">
+                  {[
+                    { value: 0.6, label: '작게', pct: '60%' },
+                    { value: 1, label: '보통', pct: '100%' },
+                    { value: 1.3, label: '크게', pct: '130%' },
+                    { value: 1.6, label: '아주 크게', pct: '160%' },
+                  ].map((o) => (
+                    <button
+                      key={o.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.characterScale === o.value}
+                      aria-label={`${o.label} ${o.pct}`}
+                      className={prefs.characterScale === o.value ? 'segment segment-stack picked' : 'segment segment-stack'}
+                      onClick={() => onPrefs({ characterScale: o.value })}
+                    >
+                      {/* 이름/퍼센트 2줄 고정: 한 줄로 두면 '아주 크게 160%'만
+                          접혀 높이가 들쭉날쭉해진다. */}
+                      <span>{o.label}</span>
+                      <span className="segment-sub">{o.pct}</span>
+                    </button>
+                  ))}
+                </div>
+              </Block>
+              <Block icon="opacity" label="캐릭터 불투명도" desc="캐릭터가 화면에 얼마나 또렷하게 보일지 정해요.">
+                <SliderControl
+                  label="캐릭터 불투명도"
+                  value={prefs.stageOpacity}
+                  min={0.5}
+                  max={1}
+                  step={0.05}
+                  format={pct}
+                  onChange={(stageOpacity) => onPrefs({ stageOpacity })}
+                />
+              </Block>
+              <Toggle
+                icon="idCard"
+                label="이름표 표시"
+                desc="캐릭터 아래 알약 이름표를 보여줘요."
+                checked={prefs.showNameplate}
+                onChange={() => onPrefs({ showNameplate: !prefs.showNameplate })}
+              />
+              <Toggle
+                icon="steam"
+                label="머리 위 김 한 줄"
+                desc="모두에게 같은 김이 올라요."
+                checked={props.swirl}
+                onChange={props.onToggleSwirl}
+              />
             </>
           )}
 
@@ -942,16 +1007,6 @@ export function Settings(props: SettingsProps) {
                 checked={prefs.quietMode}
                 onChange={() => onPrefs({ quietMode: !prefs.quietMode })}
               />
-              <QuitCampaignCard quit={props.quit} />
-              {quitCampaign && (
-                <Toggle
-                  icon="eyeOff"
-                  label="가림 모드"
-                  desc="개수·발자국을 숨겨요."
-                  checked={props.hide}
-                  onChange={props.onToggleHide}
-                />
-              )}
               <Block icon="sparkles" label="처음 안내" desc="처음 화면의 안내를 다시 봐요.">
                 <button type="button" className="sub-btn wide" onClick={props.onReviewOnboarding}>
                   처음 안내 다시 보기
@@ -963,65 +1018,6 @@ export function Settings(props: SettingsProps) {
           {tab === 'display' && (
             <>
               {preview}
-              <Toggle
-                icon="idCard"
-                label="이름표 표시"
-                desc="캐릭터 아래 알약 이름표를 보여줘요."
-                checked={prefs.showNameplate}
-                onChange={() => onPrefs({ showNameplate: !prefs.showNameplate })}
-              />
-              <Block icon="expand" label="캐릭터 크기" desc="무대의 모든 캐릭터에 적용돼요.">
-                <SliderControl
-                  label="전체 캐릭터 크기"
-                  value={prefs.characterScale}
-                  min={0.6}
-                  max={1.6}
-                  step={0.05}
-                  format={pct}
-                  onChange={(characterScale) => onPrefs({ characterScale })}
-                />
-                <div className="segmented" role="radiogroup" aria-label="전체 캐릭터 크기 빠른 선택">
-                  {[
-                    { value: 0.6, label: '작게', pct: '60%' },
-                    { value: 1, label: '보통', pct: '100%' },
-                    { value: 1.3, label: '크게', pct: '130%' },
-                    { value: 1.6, label: '아주 크게', pct: '160%' },
-                  ].map((o) => (
-                    <button
-                      key={o.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.characterScale === o.value}
-                      aria-label={`${o.label} ${o.pct}`}
-                      className={prefs.characterScale === o.value ? 'segment segment-stack picked' : 'segment segment-stack'}
-                      onClick={() => onPrefs({ characterScale: o.value })}
-                    >
-                      {/* 이름/퍼센트 2줄 고정: 한 줄로 두면 '아주 크게 160%'만
-                          접혀 높이가 들쭉날쭉해진다. */}
-                      <span>{o.label}</span>
-                      <span className="segment-sub">{o.pct}</span>
-                    </button>
-                  ))}
-                </div>
-              </Block>
-              <Block icon="opacity" label="캐릭터 불투명도" desc="캐릭터가 화면에 얼마나 또렷하게 보일지 정해요.">
-                <SliderControl
-                  label="캐릭터 불투명도"
-                  value={prefs.stageOpacity}
-                  min={0.5}
-                  max={1}
-                  step={0.05}
-                  format={pct}
-                  onChange={(stageOpacity) => onPrefs({ stageOpacity })}
-                />
-              </Block>
-              <Toggle
-                icon="steam"
-                label="머리 위 김 한 줄"
-                desc="모두에게 같은 김이 올라요."
-                checked={props.swirl}
-                onChange={props.onToggleSwirl}
-              />
               <Block icon="chat" label="말풍선" desc="채팅 말풍선이 보이는 방식을 정해요.">
                 <SliderControl
                   label="표시 시간"

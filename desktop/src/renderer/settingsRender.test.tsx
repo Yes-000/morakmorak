@@ -14,12 +14,18 @@ const group: ServerGroup = {
   name: '옆자리',
   role: 'owner',
   memberCount: 2,
-  capacity: 4,
+  capacity: 5,
   visible: true,
   inviteExpiresAt: Date.now() + 6.5 * 86_400_000,
   members: [
-    { id: 'me', name: '은상', role: 'owner', presence: 'online' },
-    { id: 'friend', name: '지은', role: 'member', presence: 'away' },
+    {
+      id: 'me', name: '은상', role: 'owner', presence: 'online',
+      characterVariant: 'sprout', characterColor: '#C9D8B6',
+    },
+    {
+      id: 'friend', name: '지은', role: 'member', presence: 'away',
+      characterVariant: 'cloud', characterColor: '#BFD3DD',
+    },
   ],
 };
 
@@ -34,10 +40,18 @@ describe('서버 그룹 카드', () => {
         onGroupsChange={() => undefined}
         onRefresh={() => undefined}
         onNeedLogin={() => undefined}
+        myUserId="me"
       />,
     );
     expect(html).toContain('옆자리');
-    expect(html.replace(/<!-- -->/g, '')).toContain('2/4명');
+    expect(html.replace(/<!-- -->/g, '')).toContain('2/5명');
+    expect(html.replace(/<!-- -->/g, '')).toContain('정원 5명');
+    // 멤버마다 캐릭터 그림 + 닉네임, 내 행에는 '나' 표시
+    expect(html).toContain('group-member-character');
+    expect(html.match(/pixel-sprite/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(html).toContain('은상');
+    expect(html).toContain('member-tag-me');
+    expect(html).toContain('is-me');
     expect(html).toContain('그룹코드');
     expect(html).toContain('6일 뒤 만료');
     expect(html).toContain('화면 표시');
@@ -105,10 +119,7 @@ describe('설정 창 사이드바', () => {
         onRefreshServerGroups={() => undefined}
       />,
     );
-    const labels = [
-      '내 프로필', '그룹', '기록', '일반', '표시',
-      '화면 배치', '소리', '바로 가기 키', '계정', '정보',
-    ];
+    const labels = ['내 프로필', '그룹', '기록', '일반', '계정'];
     let last = -1;
     for (const label of labels) {
       const index = html.indexOf(label, last + 1);
@@ -216,5 +227,67 @@ describe('감연 캠페인 설정', () => {
     expect(html).toContain('줄이는 연습 중이에요');
     expect(html).toContain('끊는 중이에요');
     expect(html).toContain('요즘의 나 이름표 표시');
+  });
+});
+
+describe('설정 항목 배치', () => {
+  const renderCategory = (initialCategory: 'profile' | 'general') =>
+    renderToString(
+      <SettingsPanel
+        settings={defaultDesktopSettings()}
+        onChange={() => undefined}
+        effectivePresence="online"
+        autoPresence="online"
+        systemIdleAvailable={false}
+        myName="은상"
+        onSaveNickname={async () => ({ ok: true, message: '' })}
+        cushionColor="#F3E5C8"
+        onCushionColor={() => undefined}
+        activity={{ label: null, previewLabel: null, settings: { ...DEFAULT_SETTINGS } }}
+        onActivitySettings={() => undefined}
+        onReplayOnboarding={() => undefined}
+        onHide={() => undefined}
+        onQuit={() => undefined}
+        chatHistory={[]}
+        onClearChatHistory={() => undefined}
+        friends={[]}
+        initialCategory={initialCategory}
+        quitCampaignOn={false}
+        onQuitCampaignOn={() => undefined}
+        quitMode="messenger"
+        onQuitMode={() => undefined}
+        pacemakerNameplate
+        onPacemakerNameplate={() => undefined}
+        pacemakerInConceal={false}
+        onPacemakerInConceal={() => undefined}
+        recordContent={<div>기록 본문</div>}
+        serverGroups={[]}
+        serverGroupsState="logged-out"
+        serverGroupId=""
+        onSelectServerGroup={() => undefined}
+        onServerGroupsChange={() => undefined}
+        onRefreshServerGroups={() => undefined}
+      />,
+    );
+
+  it('캐릭터 크기·투명도·이름표·말풍선·위치는 내 프로필에 있다', () => {
+    const html = renderCategory('profile');
+    for (const label of [
+      '캐릭터 크기 · 투명도', '캐릭터 불투명도', '이름표 표시',
+      '머리 위 김', '말풍선', '캐릭터 위치',
+    ]) {
+      expect(html, label).toContain(label);
+    }
+  });
+
+  it('화면·소리·바로 가기 키·정보는 일반 소제목 아래에 있다', () => {
+    const html = renderCategory('general');
+    for (const label of [
+      '테마', '화면 배치', '모니터', '소리', '효과음',
+      '바로 가기 키', '제스처', '정보', '개인정보처리방침',
+    ]) {
+      expect(html, label).toContain(label);
+    }
+    expect(html).not.toContain('캐릭터 크기 · 투명도');
   });
 });

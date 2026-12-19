@@ -1,6 +1,7 @@
-// 설정 창(Sidey 구조): 왼쪽 아이콘+라벨 사이드바 + 큰 제목 + 한 줄 설명 +
-// 카드형 행(아이콘+제목+설명+토글/슬라이더/드롭다운). 카테고리 순서·이름은
-// SIDEY_IA.md 공통 순서를 따른다(shared/panelTabs.ts).
+// 설정 창: 왼쪽 아이콘+라벨 사이드바 + 큰 제목 + 한 줄 설명 +
+// 카드형 행(아이콘+제목+설명+토글/슬라이더/드롭다운). 카테고리는 항목
+// 성격대로 내 프로필(캐릭터 관련 전부)/그룹/기록/일반/계정 다섯이다
+// (shared/panelTabs.ts). 화면·소리·바로 가기 키·정보는 일반 안 소제목이다.
 // 기존 기능은 카테고리에 재배치만 했고 삭제하지 않았다. 없는 기능
 // (선물/상점/의자/오브젝트/배경)은 만들지 않는다. 자동 실행·모니터 선택·
 // 단축키는 실제 동작하는 것만 표시한다.
@@ -311,7 +312,7 @@ export function SettingsPanel(props: Props) {
 
   const [displays, setDisplays] = useState<DisplayInfo[] | null>(null);
   useEffect(() => {
-    if (category !== 'layout' || !window.morak) return;
+    if (category !== 'general' || typeof window === 'undefined' || !window.morak) return;
     let alive = true;
     void window.morak.getDisplays().then((list) => {
       if (alive) setDisplays(list);
@@ -327,7 +328,7 @@ export function SettingsPanel(props: Props) {
     void checkServerHealth().then((ok) => setHealth(ok ? 'ok' : 'fail'));
   };
   useEffect(() => {
-    if (category === 'info') checkHealth();
+    if (category === 'general') checkHealth();
     // 카테고리를 열 때만 확인한다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category]);
@@ -372,6 +373,7 @@ export function SettingsPanel(props: Props) {
                 bubble={null}
                 mini
                 displayScale={s.charSize}
+                opacity={s.charOpacity}
                 onHoverChange={() => undefined}
                 onClick={() => undefined}
               />
@@ -385,7 +387,18 @@ export function SettingsPanel(props: Props) {
                   <span className="profile-music"><LineIcon name="music" size={14} /> {s.musicTitle}</span>
                 ) : null}
               </div>
-              <span className="bubble bubble-preview-inline">옆에 앉아 있어요</span>
+              {s.showNameplate && (
+                <span className="nameplate nameplate-preview">
+                  <span className={`dot dot-${effectivePresence}`} />
+                  {myName || '나'} <span className="nameplate-me">· 나</span>
+                </span>
+              )}
+              <span
+                className="bubble bubble-preview-inline"
+                style={{ fontSize: `${12 * s.bubbleSize}px`, opacity: s.bubbleOpacity }}
+              >
+                옆에 앉아 있어요
+              </span>
             </div>
 
             <CardRow icon="pencil" title="닉네임" description={`이름표에 보이는 이름이에요. ${NICKNAME_MAX_LENGTH}자까지 쓸 수 있어요.`} stacked>
@@ -595,6 +608,121 @@ export function SettingsPanel(props: Props) {
               )}
             </CardRow>
 
+            <h3 className="settings-subhead">캐릭터 표시</h3>
+            <CardRow icon="expand" title="캐릭터 크기 · 투명도" description="무대 전원 같은 크기·투명도예요. 내 캐릭터만 따로 조절하지 않아요." stacked>
+              <div className="segmented" role="group" aria-label="캐릭터 크기">
+                {[
+                  { value: 1, label: '보통 · 56px' },
+                  { value: 1.5, label: '크게 · 84px' },
+                  { value: 2, label: '아주 크게 · 112px' },
+                ].map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={
+                      (o.value === 1 && s.charSize < 1.2) ||
+                      (o.value === 1.5 && s.charSize >= 1.2 && s.charSize < 1.75) ||
+                      (o.value === 2 && s.charSize >= 1.75)
+                        ? 'active'
+                        : ''
+                    }
+                    aria-pressed={s.charSize === o.value}
+                    onClick={() => onChange({ charSize: o.value })}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <RangeControl
+                label="캐릭터 불투명도"
+                value={s.charOpacity}
+                min={0.4}
+                max={1}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => onChange({ charOpacity: v })}
+              />
+            </CardRow>
+            <CardRow icon="tag" title="이름표 표시" description="상태 점과 닉네임 알약을 캐릭터 아래에 보여줘요.">
+              <ToggleControl
+                label="이름표 표시"
+                checked={s.showNameplate}
+                onChange={(v) => onChange({ showNameplate: v })}
+              />
+            </CardRow>
+            <CardRow icon="wind" title="머리 위 김" description="전원 같은 김이에요. 개수·상태와 무관해요.">
+              <ToggleControl
+                label="머리 위 김"
+                checked={s.showSteam}
+                onChange={(v) => onChange({ showSteam: v })}
+              />
+            </CardRow>
+            <CardRow icon="chat" title="말풍선" description="표시 시간은 글자 수에 비례해 늘어나요." stacked>
+              <RangeControl
+                label="표시 시간"
+                value={s.bubbleSeconds}
+                min={3}
+                max={12}
+                step={0.5}
+                format={(v) => `${v}초`}
+                onChange={(v) => onChange({ bubbleSeconds: v })}
+              />
+              <RangeControl
+                label="말풍선 크기"
+                value={s.bubbleSize}
+                min={0.85}
+                max={1.3}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => onChange({ bubbleSize: v })}
+              />
+              <RangeControl
+                label="말풍선 불투명도"
+                value={s.bubbleOpacity}
+                min={0.55}
+                max={1}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => onChange({ bubbleOpacity: v })}
+              />
+              <div className="segmented" role="group" aria-label="말풍선 컬러">
+                {BUBBLE_THEMES.map((theme) => (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    className={s.bubbleTheme === theme.id ? 'active' : ''}
+                    aria-pressed={s.bubbleTheme === theme.id}
+                    onClick={() => onChange({ bubbleTheme: theme.id })}
+                  >
+                    {theme.label}
+                  </button>
+                ))}
+              </div>
+            </CardRow>
+            <CardRow icon="layout" title="캐릭터 위치" description="캐릭터가 앉을 화면 가장자리를 골라요." stacked>
+              <div className="layout-preview" role="group" aria-label="캐릭터 위치">
+                <button
+                  type="button"
+                  className={s.stageEdge === 'top' ? 'layout-edge layout-edge-top active' : 'layout-edge layout-edge-top'}
+                  aria-pressed={s.stageEdge === 'top'}
+                  onClick={() => onChange({ stageEdge: 'top' })}
+                >
+                  상단
+                </button>
+                <span className="layout-screen" aria-hidden="true">
+                  <span className="layout-screen-label">내 화면</span>
+                </span>
+                <button
+                  type="button"
+                  className={s.stageEdge === 'bottom' ? 'layout-edge layout-edge-bottom active' : 'layout-edge layout-edge-bottom'}
+                  aria-pressed={s.stageEdge === 'bottom'}
+                  onClick={() => onChange({ stageEdge: 'bottom' })}
+                >
+                  하단
+                </button>
+              </div>
+            </CardRow>
+
             <CardRow
               icon="grid"
               title="도트 캐릭터 만들기 · 공유"
@@ -620,6 +748,11 @@ export function SettingsPanel(props: Props) {
               onGroupsChange={onServerGroupsChange}
               onRefresh={onRefreshServerGroups}
               onNeedLogin={() => setCategory('account')}
+              myCharacter={{
+                kind: s.characterKind,
+                color: cushionColor,
+                custom: s.customCharacter,
+              }}
             />
             <h3 className="settings-subhead">지금 무대에 앉은 친구</h3>
             <p className="note">친구 클릭=말랑공 · 내 캐릭터 더블클릭=커지기 · 길게 누르기=고정</p>
@@ -772,161 +905,10 @@ export function SettingsPanel(props: Props) {
             <CardRow icon="power" title="UnM 종료" description="캐릭터와 패널을 모두 닫아요.">
               <button type="button" onClick={onQuit}>종료</button>
             </CardRow>
-          </>
-        )}
 
-        {category === 'display' && (
-          <>
-            <div className="display-preview" aria-hidden="true">
-              <Character
-                name={myName || '나'}
-                bodyColor={cushionColor}
-                kind={s.characterKind}
-                custom={s.customCharacter}
-                presence={effectivePresence}
-                bubble={null}
-                mini
-                displayScale={s.charSize}
-                opacity={s.charOpacity}
-                onHoverChange={() => undefined}
-                onClick={() => undefined}
-              />
-              {s.showNameplate && (
-                <span className="nameplate nameplate-preview">
-                  <span className={`dot dot-${effectivePresence}`} />
-                  {myName || '나'} <span className="nameplate-me">· 나</span>
-                </span>
-              )}
-              <span
-                className="bubble"
-                style={{
-                  fontSize: `${12 * s.bubbleSize}px`,
-                  opacity: s.bubbleOpacity,
-                }}
-              >
-                옆에 앉아 있어요
-              </span>
-            </div>
-            <CardRow icon="tag" title="이름표 표시" description="상태 점과 닉네임 알약을 캐릭터 아래에 보여줘요.">
-              <ToggleControl
-                label="이름표 표시"
-                checked={s.showNameplate}
-                onChange={(v) => onChange({ showNameplate: v })}
-              />
-            </CardRow>
-            <CardRow icon="expand" title="캐릭터 크기" description="무대 전원 같은 크기예요. 내 캐릭터만 따로 조절하지 않아요." stacked>
-              <div className="segmented" role="group" aria-label="캐릭터 크기">
-                {[
-                  { value: 1, label: '보통 · 56px' },
-                  { value: 1.5, label: '크게 · 84px' },
-                  { value: 2, label: '아주 크게 · 112px' },
-                ].map((o) => (
-                  <button
-                    key={o.value}
-                    type="button"
-                    className={
-                      (o.value === 1 && s.charSize < 1.2) ||
-                      (o.value === 1.5 && s.charSize >= 1.2 && s.charSize < 1.75) ||
-                      (o.value === 2 && s.charSize >= 1.75)
-                        ? 'active'
-                        : ''
-                    }
-                    aria-pressed={s.charSize === o.value}
-                    onClick={() => onChange({ charSize: o.value })}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-              <RangeControl
-                label="캐릭터 불투명도"
-                value={s.charOpacity}
-                min={0.4}
-                max={1}
-                step={0.05}
-                format={(v) => `${Math.round(v * 100)}%`}
-                onChange={(v) => onChange({ charOpacity: v })}
-              />
-            </CardRow>
-            <CardRow icon="wind" title="머리 위 김" description="전원 같은 김이에요. 개수·상태와 무관해요.">
-              <ToggleControl
-                label="머리 위 김"
-                checked={s.showSteam}
-                onChange={(v) => onChange({ showSteam: v })}
-              />
-            </CardRow>
-            <CardRow icon="chat" title="말풍선" description="표시 시간은 글자 수에 비례해 늘어나요." stacked>
-              <RangeControl
-                label="표시 시간"
-                value={s.bubbleSeconds}
-                min={3}
-                max={12}
-                step={0.5}
-                format={(v) => `${v}초`}
-                onChange={(v) => onChange({ bubbleSeconds: v })}
-              />
-              <RangeControl
-                label="말풍선 크기"
-                value={s.bubbleSize}
-                min={0.85}
-                max={1.3}
-                step={0.05}
-                format={(v) => `${Math.round(v * 100)}%`}
-                onChange={(v) => onChange({ bubbleSize: v })}
-              />
-              <RangeControl
-                label="말풍선 불투명도"
-                value={s.bubbleOpacity}
-                min={0.55}
-                max={1}
-                step={0.05}
-                format={(v) => `${Math.round(v * 100)}%`}
-                onChange={(v) => onChange({ bubbleOpacity: v })}
-              />
-              <div className="segmented" role="group" aria-label="말풍선 컬러">
-                {BUBBLE_THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={s.bubbleTheme === t.id ? 'active' : ''}
-                    aria-pressed={s.bubbleTheme === t.id}
-                    onClick={() => onChange({ bubbleTheme: t.id })}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </CardRow>
-          </>
-        )}
-
-        {category === 'layout' && (
-          <>
-            <CardRow icon="layout" title="캐릭터 위치" description="캐릭터가 앉을 화면 가장자리를 골라요." stacked>
-              <div className="layout-preview" role="group" aria-label="캐릭터 위치">
-                <button
-                  type="button"
-                  className={s.stageEdge === 'top' ? 'layout-edge layout-edge-top active' : 'layout-edge layout-edge-top'}
-                  aria-pressed={s.stageEdge === 'top'}
-                  onClick={() => onChange({ stageEdge: 'top' })}
-                >
-                  상단
-                </button>
-                <span className="layout-screen" aria-hidden="true">
-                  <span className="layout-screen-label">내 화면</span>
-                </span>
-                <button
-                  type="button"
-                  className={s.stageEdge === 'bottom' ? 'layout-edge layout-edge-bottom active' : 'layout-edge layout-edge-bottom'}
-                  aria-pressed={s.stageEdge === 'bottom'}
-                  onClick={() => onChange({ stageEdge: 'bottom' })}
-                >
-                  하단
-                </button>
-              </div>
-            </CardRow>
+            <h3 className="settings-subhead">화면 배치</h3>
             <CardRow icon="monitor" title="모니터" description="무대가 앉을 모니터를 골라요." stacked>
-              {!window.morak ? (
+              {typeof window === 'undefined' || !window.morak ? (
                 <p className="note">모니터 선택은 데스크톱 앱에서만 할 수 있어요.</p>
               ) : displays === null ? (
                 <p className="note">모니터를 불러오는 중이에요…</p>
@@ -960,11 +942,8 @@ export function SettingsPanel(props: Props) {
             <CardRow icon="eye-off" title="지금 가리기" description="Ctrl+Alt+M이나 트레이 메뉴로 다시 볼 수 있어요.">
               <button type="button" onClick={onHide}>가리기</button>
             </CardRow>
-          </>
-        )}
 
-        {category === 'sound' && (
-          <>
+            <h3 className="settings-subhead">소리</h3>
             <CardRow icon="volume" title="효과음" description="메시지·말랑공·커졌다 작아지기 소리예요.">
               <ToggleControl label="효과음" checked={s.soundOn} onChange={(v) => onChange({ soundOn: v })} />
             </CardRow>
@@ -989,11 +968,8 @@ export function SettingsPanel(props: Props) {
                 들어보기
               </button>
             </CardRow>
-          </>
-        )}
 
-        {category === 'shortcuts' && (
-          <>
+            <h3 className="settings-subhead">바로 가기 키</h3>
             {SHORTCUTS.map((sc) => (
               <CardRow key={sc.title} icon={sc.icon} title={sc.title} description={sc.description}>
                 <span className="shortcut-keys">
@@ -1010,13 +986,8 @@ export function SettingsPanel(props: Props) {
                 <span className="gesture-label">{g.gesture}</span>
               </CardRow>
             ))}
-          </>
-        )}
 
-        {category === 'account' && <AccountSection />}
-
-        {category === 'info' && (
-          <>
+            <h3 className="settings-subhead">정보</h3>
             <CardRow
               icon="leaf"
               title={`UnM v${pkg.version}`}
@@ -1052,6 +1023,9 @@ export function SettingsPanel(props: Props) {
             </CardRow>
           </>
         )}
+
+        {category === 'account' && <AccountSection />}
+
       </div>
     </div>
   );

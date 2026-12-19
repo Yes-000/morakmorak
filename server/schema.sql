@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS counts (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (owner_id, date)
 );
--- 그룹: 정원 4명(방장 포함). 초대 코드는 해시만 저장하고 7일 만료.
+-- 그룹: 정원 5명(방장 포함). 초대 코드는 해시만 저장하고 7일 만료.
 CREATE TABLE IF NOT EXISTS groups (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

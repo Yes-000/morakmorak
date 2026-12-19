@@ -43,7 +43,7 @@ function group(id: string, partial: Partial<ServerGroup> = {}): ServerGroup {
     ownerId: 'me',
     role: 'owner',
     memberCount: 1,
-    capacity: 4,
+    capacity: 5,
     visible: false,
     inviteExpiresAt: null,
     members: [member('me', { role: 'owner' })],
@@ -145,17 +145,17 @@ describe('표시 그룹 멤버 명단', () => {
   });
 });
 
-describe('정원 4명', () => {
+describe('정원 5명', () => {
   it('남은 초대 자리는 본인 포함 정원 기준으로 센다', () => {
-    expect(remainingInviteSlots(group('a', { memberCount: 1 }))).toBe(3);
-    expect(remainingInviteSlots(group('a', { memberCount: 3 }))).toBe(1);
-    expect(remainingInviteSlots(group('a', { memberCount: 4 }))).toBe(0);
+    expect(remainingInviteSlots(group('a', { memberCount: 1 }))).toBe(4);
+    expect(remainingInviteSlots(group('a', { memberCount: 3 }))).toBe(2);
+    expect(remainingInviteSlots(group('a', { memberCount: 5 }))).toBe(0);
     // memberCount가 낡았어도 실제 멤버 목록보다 적게 세지 않는다.
     expect(
       remainingInviteSlots(
         group('a', {
           memberCount: 1,
-          members: [member('me'), member('u1'), member('u2'), member('u3')],
+          members: [member('me'), member('u1'), member('u2'), member('u3'), member('u4')],
         }),
       ),
     ).toBe(0);

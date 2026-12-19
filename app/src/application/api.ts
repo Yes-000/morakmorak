@@ -139,8 +139,8 @@ export interface ServerGroup {
   ownerId: string;
   role: GroupRole;
   memberCount: number;
-  /** 정원. 본인 포함 4명(본인 외 초대 최대 3명). */
-  capacity: 4;
+  /** 정원. 본인 포함 5명(본인 외 초대 최대 4명). */
+  capacity: 5;
   /** 내 무대에 표시 중인지(개인 설정, 최대 2개). */
   visible: boolean;
   inviteExpiresAt: string | number | null;
@@ -274,7 +274,7 @@ export const api = {
         ...(attachmentId !== undefined ? { attachmentId } : {}),
       },
     }),
-  // 실제 친구 그룹(정원 4명, 표시 그룹 최대 2개)
+  // 실제 친구 그룹(정원 5명, 표시 그룹 최대 2개)
   groups: () => call<{ groups: ServerGroup[] }>('/groups'),
   // clientRequestId: 중복 클릭·재시도에도 그룹이 한 번만 만들어지게 하는
   // 멱등키(UUID). 같은 의도의 재시도는 같은 키를 다시 보낸다.
@@ -551,8 +551,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   sharing_off: '개수 공유를 먼저 켜 주세요.',
   consent_required: '통계 동의가 필요해요.',
   visible_limit: '표시 그룹은 최대 2개예요. 다른 그룹 표시를 먼저 꺼 주세요.',
-  group_full: '그룹 정원이 찼어요. 정원 4명이라 본인 외 최대 3명까지 초대할 수 있어요.',
-  member_limit: '그룹 정원이 찼어요. 정원 4명이라 본인 외 최대 3명까지 초대할 수 있어요.',
+  group_full: '그룹 정원이 찼어요. 정원 5명이라 본인 외 최대 4명까지 초대할 수 있어요.',
+  member_limit: '그룹 정원이 찼어요. 정원 5명이라 본인 외 최대 4명까지 초대할 수 있어요.',
   invalid_invite: '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.',
   invite_invalid: '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.',
   invite_expired: '그룹코드가 만료됐어요. 방장에게 새 그룹코드를 받아 주세요.',

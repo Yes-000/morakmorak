@@ -66,7 +66,8 @@ fun main() {
     check("이미 표시 중이면 다시 켜도 된다", GroupLogic.canTurnOn(two, "a"))
     check("없는 그룹은 켤 수 없다", !GroupLogic.canTurnOn(two, "zzz"))
     checkEq("표시 개수", GroupLogic.visibleCount(two), 2)
-    checkEq("정원 4명", GroupLogic.CAPACITY, 4)
+    checkEq("정원 5명", GroupLogic.CAPACITY, 5)
+    checkEq("초대 최대 4명", GroupLogic.MAX_INVITEES, 4)
     checkEq("표시 상한 2개", GroupLogic.MAX_VISIBLE_GROUPS, 2)
 
     // 서버·캐시가 3개를 표시로 보내도 앞의 2개까지만 쓴다.

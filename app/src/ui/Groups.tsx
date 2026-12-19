@@ -1,4 +1,4 @@
-// 실제 친구 그룹: 서버 그룹(정원 4명, 표시 최대 2개)의 생성·가입·관리 UI.
+// 실제 친구 그룹: 서버 그룹(정원 5명, 표시 최대 2개)의 생성·가입·관리 UI.
 // 그룹 카드는 이름·인원·멤버·표시 토글만 보여준다. 재발급/폐기/이름변경/
 // 나가기/삭제/내보내기/코드 복사·공유 같은 나머지 액션은 ⋯ 메뉴 안에 둔다.
 // 그룹코드는 생성/재발급 직후에만 알 수 있어 그 자리에서 복사/공유하게 한다.
@@ -365,7 +365,7 @@ export function Groups(props: {
           <p>
             로그인하면 실제 친구와 그룹을 만들어 무대에서 공 던지기·커지기·채팅·파일을
             주고받을 수 있어요. 그룹은 정원 {MAX_GROUP_MEMBERS}명이라 본인 외
-            최대 3명까지 초대할 수 있고, 무대에 표시하는 그룹은 최대{' '}
+            최대 4명까지 초대할 수 있고, 무대에 표시하는 그룹은 최대{' '}
             {MAX_VISIBLE_GROUPS}개예요.
           </p>
           <p className="hint block">
@@ -399,7 +399,7 @@ export function Groups(props: {
         </button>
       </div>
       <p className="hint block">
-        그룹 정원 {MAX_GROUP_MEMBERS}명(본인 외 초대 최대 3명) · 무대 표시{' '}
+        그룹 정원 {MAX_GROUP_MEMBERS}명(본인 외 초대 최대 4명) · 무대 표시{' '}
         {visibleCount}/{MAX_VISIBLE_GROUPS}개. 표시를 켠 그룹 멤버가 옆자리
         무대에 실제 캐릭터로 서요.
       </p>
@@ -787,17 +787,29 @@ export function Groups(props: {
                   </div>
                 </div>
 
+                {/* 멤버 목록: 각 멤버의 실제 캐릭터(프리셋/자체 도트)와
+                    닉네임을 함께 보여준다. 내 행은 맨 위에서 강조한다. */}
                 <ul className="friend-list group-members-list">
-                  {(group.members ?? []).map((member) => {
+                  {(group.members ?? []).length === 0 && (
+                    <li className="hint block">멤버 정보를 불러오는 중이에요.</li>
+                  )}
+                  {[...(group.members ?? [])]
+                    .sort((x, y) =>
+                      x.id === user.id ? -1 : y.id === user.id ? 1 : 0,
+                    )
+                    .map((member) => {
                     const presence = normalizePresence(member.presence);
                     const isMe = member.id === user.id;
                     return (
-                      <li key={member.id} className="friend-row rich">
-                        <span className="friend-avatar">
+                      <li
+                        key={member.id}
+                        className={`friend-row rich group-member-row${isMe ? ' is-me' : ''}`}
+                      >
+                        <span className="friend-avatar group-member-avatar">
                           <Character
                             bare
                             label={member.name}
-                            size={44}
+                            size={46}
                             bodyColor={normalizeColor(member.characterColor)}
                             variant={normalizeVariant(member.characterVariant)}
                             custom={normalizeAppliedCustomCharacter(member.customCharacter)}
@@ -825,7 +837,14 @@ export function Groups(props: {
                               <em className="demo-badge group-active-badge">방장</em>
                             )}
                           </span>
-                          <span className="hint">{PRESENCE_LABEL[presence]}</span>
+                          <span className="hint group-member-presence">
+                            <span
+                              className={`presence-dot presence-${presence}`}
+                              aria-hidden="true"
+                            />
+                            {PRESENCE_LABEL[presence]}
+                            {isMe ? ' · 내 캐릭터' : ''}
+                          </span>
                         </div>
                       </li>
                     );
