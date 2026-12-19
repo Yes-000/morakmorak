@@ -9,6 +9,7 @@ import {
   remainingInviteSlots,
   visibleGroupCount,
   memberActivity,
+  memberActivityLink,
   visibleRealMembers,
   formatInviteExpiry,
   inviteExpiryMs,
@@ -174,6 +175,41 @@ describe('그룹 멤버 활동 공유', () => {
     expect(memberActivity(member('u1', { activity: '코딩 중' }))).toBeNull();
     expect(memberActivity(member('u1', { activityShare: true, activity: null }))).toBeNull();
     expect(memberActivity(member('u1', { activityShare: true, activity: '  ' }))).toBeNull();
+  });
+
+  it('세부는 눈을 뜬 멤버만 상위 뒤에 붙는다', () => {
+    const upper = { activityShare: true, activity: 'YouTube 하는 중' };
+    // 눈 감음(기본): 서버가 세부를 실어 보내도 표시하지 않는다.
+    expect(memberActivity(member('u1', {
+      ...upper, activityDetailShare: false, activityDetail: '♪ 어떤 영상',
+    }))).toBe('YouTube 하는 중');
+    expect(memberActivity(member('u1', {
+      ...upper, activityDetail: '♪ 어떤 영상',
+    }))).toBe('YouTube 하는 중');
+    // 눈 뜸: 세부까지.
+    expect(memberActivity(member('u1', {
+      ...upper, activityDetailShare: true, activityDetail: '♪ 어떤 영상',
+    }))).toBe('YouTube 하는 중 · ♪ 어떤 영상');
+    expect(memberActivity(member('u1', {
+      ...upper, activity_detail_share: 1, activityDetail: '♪ 어떤 영상',
+    }))).toBe('YouTube 하는 중 · ♪ 어떤 영상');
+    // 세부 링크도 같은 게이트: 눈 감으면 링크도 숨고, 뜨면 실제 링크.
+    expect(memberActivityLink(member('u1', {
+      ...upper, activityDetailShare: false, activityDetail: '♪ 어떤 영상',
+      activityDetailUrl: 'https://www.youtube.com/watch?v=abc',
+    }))).toBeNull();
+    expect(memberActivityLink(member('u1', {
+      ...upper, activityDetailShare: true, activityDetail: '♪ 어떤 영상',
+      activityDetailUrl: 'https://www.youtube.com/watch?v=abc',
+    }))).toBe('https://www.youtube.com/watch?v=abc');
+    expect(memberActivityLink(member('u1', {
+      ...upper, activityDetailShare: true, activityDetail: '♪ 어떤 영상',
+    }))).toContain('youtube.com/results');
+    // 상위 꺼짐이면 세부 허용이어도 아무것도 안 보인다.
+    expect(memberActivity(member('u1', {
+      activityShare: false, activity: 'YouTube 하는 중',
+      activityDetailShare: true, activityDetail: '♪ 어떤 영상',
+    }))).toBeNull();
   });
 
   it('무대 명단에 활동이 실린다', () => {

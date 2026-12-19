@@ -31,8 +31,11 @@ export function activeMainTab(
     case 'profile':
       return 'profile';
     case 'settings':
-      // 기록 탭만 기록으로, 나머지 설정은 프로필에서 들어온 것으로 읽는다.
-      return settingsTab === 'record' ? 'record' : 'profile';
+      // 설정 카테고리와 같은 이름의 하단 탭은 그 탭으로 읽는다
+      // (그룹/기록/내 프로필). 나머지 설정은 프로필에서 들어온 것으로 읽는다.
+      if (settingsTab === 'record') return 'record';
+      if (settingsTab === 'group') return 'group';
+      return 'profile';
   }
 }
 

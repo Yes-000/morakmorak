@@ -60,7 +60,12 @@ import {
   type GuestStay,
 } from '../domain/guest';
 import { copyText } from './links';
-import { buildActivityText } from './activitySync';
+import {
+  buildActivityDetail,
+  buildActivityText,
+  composeActivityText,
+  detailLinkFor,
+} from './activitySync';
 import type { IncomingStageEvent, RealStageMember } from './groupLogic';
 import { recordInteraction, type InteractionOrigin } from '../domain/interaction';
 import {
@@ -133,6 +138,8 @@ interface Bubble {
   /** ambient(자동 일상)만 다른 말풍선과 겹치지 않게 양보한다. */
   origin: BubbleOrigin;
   text: string;
+  /** 활동 말풍선의 세부 링크. 누르면 그 링크로 이동한다. */
+  link?: string | null;
   image?: string;
   /** kind='file'이면 첨부 메타. 본문은 인증 다운로드로 받는다. */
   attachment?: ChatAttachment;
@@ -160,6 +167,8 @@ interface ActorDef {
   baseSize: number;
   presence: Presence;
   activityText: string;
+  /** 세부 이름 클릭 시 열 링크. 세부가 숨겨져 있으면 null. */
+  activityLink?: string | null;
   chats: string[];
   statusEmoji: string;
   startX: number;
@@ -303,6 +312,15 @@ export interface StageProps {
   effectivePresence: Presence;
   swirl: boolean;
   activityShare: boolean;
+  /** 세부 보이기 눈 토글. 감겨 있으면 내 미리보기에도 세부가 없다. */
+  activityDetailShare: boolean;
+  /**
+   * 서버에 저장된 내 활동(다른 기기 자동 감지일 수 있다). 있으면
+   * 내 캐릭터 미리보기도 상대 시점 그대로 이 문구를 보여준다.
+   */
+  serverActivity?: string | null;
+  serverActivityDetail?: string | null;
+  serverActivityDetailUrl?: string | null;
   myLabel: string;
   myColor: string;
   /** 내가 적용 중인 자체 도트 캐릭터. 페이스메이커도 같은 그림을 쓴다. */
@@ -348,10 +366,30 @@ export function Stage(props: StageProps) {
     { x: 55, dir: 1, mode: 'idle', speed: 2.9, lane: 4 },
   ];
 
+  // 내 미리보기 = 상대 시점 그대로. 서버에 저장된 문구(다른 기기
+  // 자동 감지 포함)가 있으면 그걸, 없으면 웹에서 만든 문구를 쓴다.
+  // 상위는 기본 표시, 세부는 눈을 뜬 경우에만 붙는다.
+  const myDetail = props.activityDetailShare
+    ? (props.serverActivity
+        ? (props.serverActivityDetail ?? null)
+        : buildActivityDetail(prefs))
+    : null;
+  const myActivityLink = props.activityShare
+    ? detailLinkFor(
+        myDetail,
+        props.serverActivity ? props.serverActivityDetailUrl : prefs.musicUrl,
+      )
+    : null;
   const myActivity = (() => {
     const lines: string[] = [];
-    // 남에게 보이는 문구(서버로 보내는 한 줄)와 같게 보여준다.
-    lines.push(props.activityShare ? buildActivityText(prefs) : '활동 비공개');
+    lines.push(
+      props.activityShare
+        ? (composeActivityText(
+            props.serverActivity ?? buildActivityText(prefs),
+            myDetail,
+          ) ?? '활동 비공개')
+        : '활동 비공개',
+    );
     if (props.effectivePresence !== 'online') lines.push(PRESENCE_LABEL[props.effectivePresence]);
     return lines.join('\n');
   })();
@@ -370,6 +408,7 @@ export function Stage(props: StageProps) {
       baseSize: 56,
       presence: props.effectivePresence,
       activityText: myActivity,
+      activityLink: myActivityLink,
       chats: ['옆자리 지키는 중', '결정은 미루고, 옆자리는 지킨다'],
       countChip: showCountChip
         ? props.quit.todayCount === null
@@ -438,9 +477,11 @@ export function Stage(props: StageProps) {
       custom: m.customCharacter ?? null,
       baseSize: 56,
       presence: m.presence,
-      // 활동은 공유를 켠 멤버만, hover/이름표 탭 때만 보인다.
-      // 서버 문구 그대로(예: "카카오톡 하는 중") 알약에 띄운다.
+      // 활동은 공유를 켠 멤버만, hover/이름표 탭 때만 보인다. 상위
+      // 문구(예: "카카오톡 하는 중")에, 상대가 눈을 뜬 경우에만
+      // 세부가 붙어 온다(groupLogic.memberActivity).
       activityText: m.activity ?? '',
+      activityLink: m.activityLink,
       // 실제 멤버는 자동 말풍선을 만들지 않는다.
       chats: [],
       statusEmoji: '',
@@ -866,6 +907,7 @@ export function Stage(props: StageProps) {
         groupId: def.groupId ?? '',
         groupName: def.groupName ?? '',
         activity: null,
+        activityLink: null,
       }
     );
   }
@@ -1035,7 +1077,11 @@ export function Stage(props: StageProps) {
     const text = defs[i].activityText;
     if (!text) return; // 활동 비공개/미공유면 아무것도 띄우지 않는다.
     const actor = runtimeRef.current![i];
-    showBubble(i, { kind: 'activity', origin: 'interaction', text }, 3400);
+    showBubble(
+      i,
+      { kind: 'activity', origin: 'interaction', text, link: defs[i].activityLink },
+      3400,
+    );
     actor.hop += 1;
     if (actor.mode === 'sleep' || actor.mode === 'doze') {
       actor.mode = 'idle';
@@ -2604,6 +2650,25 @@ export function Stage(props: StageProps) {
                       <i />
                       <i />
                       <i />
+                    </span>
+                  ) : view.bubble.kind === 'activity' && view.bubble.link ? (
+                    <span
+                      className="activity-bubble-link"
+                      role="link"
+                      tabIndex={0}
+                      title="세부 링크 열기"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        window.open(view.bubble!.link!, '_blank', 'noopener');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.stopPropagation();
+                          window.open(view.bubble!.link!, '_blank', 'noopener');
+                        }
+                      }}
+                    >
+                      {view.bubble.text} 🔗
                     </span>
                   ) : (
                     view.bubble.text

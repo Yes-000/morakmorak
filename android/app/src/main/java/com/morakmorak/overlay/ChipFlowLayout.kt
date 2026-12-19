@@ -29,6 +29,11 @@ class ChipFlowLayout @JvmOverloads constructor(
         }
 
     init {
+        // 칩 그림자가 흐름 레이아웃 경계(첫/마지막 줄·양끝)에서
+        // 잘리지 않게 clip을 푼다. 그림자는 이웃과의 8dp 간격과
+        // 부모 패딩 영역에 그려진다.
+        clipChildren = false
+        clipToPadding = false
         // 세로 LinearLayout 안에 놓이는 게 기본이라 전체 너비를 차지하고
         // 위아래로 4dp씩 비워 이웃 요소와 최소 8dp 간격을 만든다.
         layoutParams = MarginLayoutParams(

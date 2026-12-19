@@ -184,7 +184,7 @@ class AttachmentViewerActivity : Activity() {
                 textSize = 12f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
-                setPadding(0, dp(3), 0, 0)
+                setPadding(0, dp(3), 0, dp(2))
             })
             setOnClickListener { onMenuAction(action) }
         }
@@ -487,7 +487,7 @@ class AttachmentViewerActivity : Activity() {
         private const val REQUEST_STORAGE = 4103
 
         /** 하단 메뉴바 높이(dp). 영상 컨트롤을 이만큼 위로 비운다. */
-        private const val BOTTOM_BAR_HEIGHT_DP = 56
+        private const val BOTTOM_BAR_HEIGHT_DP = 64
 
         /** 오버레이 서비스에서 띄울 인텐트. 파일 경로는 넘기지 않는다. */
         fun intentFor(ctx: Context, meta: AttachmentMeta): Intent =

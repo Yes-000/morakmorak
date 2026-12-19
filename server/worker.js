@@ -14,8 +14,11 @@
 //   생성은 clientRequestId 멱등 키(없으면 10초 안 동명)로 중복 클릭을 막는다.
 // - 닉네임은 users.display_name 단일 원본. 그룹 멤버/친구/이벤트 from_name은
 //   전부 조회 시점 조인이라 PUT /me/profile 한 번으로 모든 표면에 반영된다.
-// - 활동 공유는 기본 꺼짐(activity_share=0). 켠 경우에만 그룹 멤버/친구에게
-//   activity_text(최대 40자)가 보이고, 끄면 텍스트를 삭제한다.
+// - 활동은 2단계다. 상위(activity_share 기본 꺼짐, activity_text 예:
+//   "Chrome 하는 중")는 설정 탭 토글로 켜면 그룹 멤버/친구에게 보이고,
+//   끄면 텍스트를 삭제한다. 세부(activity_detail_share 눈 토글, 기본
+//   숨김, activity_detail_text 예: 곡명·영상 제목)는 눈을 뜬 경우에만
+//   보이고 저장된다 — 숨김이면 세부 문구를 DB에 남기지 않는다.
 // - 파일 첨부는 D1 BLOB(무료 티어): 1개 약 2MB(1,990,000바이트, D1 행 상한 때문),
 //   사용자 총 20MB/30개, 30일 만료.
 //   png/jpeg/gif/webp/pdf/txt/mp4/webm/mov만 확장자+MIME+매직바이트로 검증하고
@@ -219,6 +222,15 @@ function validActivityText(v) {
   const len = [...v.trim()].length;
   return len >= 1 && len <= 40;
 }
+// 세부 링크: http/https만, 자격증명 포함 주소·공백·금칙문자 금지.
+function validDetailUrl(v) {
+  if (typeof v !== 'string' || v.length > 500 || FORBIDDEN_TEXT_RE.test(v)) return false;
+  try {
+    const url = new URL(v.trim());
+    return (url.protocol === 'https:' || url.protocol === 'http:') &&
+      !url.username && !url.password && url.hostname.includes('.');
+  } catch { return false; }
+}
 function validGroupName(v) {
   return typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= 30 &&
     !FORBIDDEN_TEXT_RE.test(v);
@@ -266,7 +278,7 @@ async function authUser(db, request) {
   if (token.length < 20 || token.length > 200) return null;
   const row = await db.prepare(
     `SELECT u.id, u.email, u.display_name, u.friend_code, u.status, u.last_active_at,
-       u.character_variant, u.character_color, u.activity_share, u.activity_text,
+       u.character_variant, u.character_color, u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url,
        u.custom_character_source, u.custom_character_id,
        ${CUSTOM_CHARACTER_JOIN_COLUMNS}, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id
@@ -293,6 +305,7 @@ async function authUser(db, request) {
 }
 function publicUser(row) {
   const share = row.activity_share === 1;
+  const detailShare = row.activity_detail_share === 1;
   return {
     id: row.id, email: row.email ?? null, name: row.display_name, displayName: row.display_name,
     friendCode: row.friend_code,
@@ -303,12 +316,26 @@ function publicUser(row) {
       ? row.custom_character : customCharacterFromRow(row),
     activityShare: share,
     activity: share ? (row.activity_text ?? null) : null,
+    // 본인에게는 눈 토글 선호를 그대로 돌려준다(상위가 꺼져 있어도 유지).
+    activityDetailShare: detailShare,
+    activityDetail: share && detailShare ? (row.activity_detail_text ?? null) : null,
+    activityDetailUrl: share && detailShare ? (row.activity_detail_url ?? null) : null,
   };
 }
-// 다른 사람에게 보여줄 활동: 공유를 켠 경우에만 텍스트를 내보낸다.
+// 다른 사람에게 보여줄 활동: 상위는 공유를 켠 경우에만, 세부는 눈까지
+// 뜬 경우에만 텍스트를 내보낸다. 상위가 꺼진 사람의 세부 선호 자체도
+// 드러내지 않는다(activityDetailShare는 실효값만).
 function sharedActivity(row) {
   const share = row.activity_share === 1;
-  return { activityShare: share, activity: share ? (row.activity_text ?? null) : null };
+  const detailShare = share && row.activity_detail_share === 1;
+  return {
+    activityShare: share,
+    activity: share ? (row.activity_text ?? null) : null,
+    activityDetailShare: detailShare,
+    activityDetail: detailShare ? (row.activity_detail_text ?? null) : null,
+    // 링크도 세부와 같은 게이트: 눈이 감기면 링크도 숨긴다.
+    activityDetailUrl: detailShare ? (row.activity_detail_url ?? null) : null,
+  };
 }
 async function newFriendCode(db) {
   for (let i = 0; i < 10; i++) {
@@ -800,7 +827,7 @@ async function listMyGroups(db, userId) {
   const marks = rows.map(() => '?').join(',');
   const members = (await db.prepare(
     `SELECT gm.group_id, gm.role, u.id, u.display_name, u.character_variant,
-       u.character_color, u.last_active_at, u.activity_share, u.activity_text,
+       u.character_color, u.last_active_at, u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url,
        u.custom_character_source, ${CUSTOM_CHARACTER_JOIN_COLUMNS}
      FROM group_members gm JOIN users u ON u.id = gm.user_id
      ${CUSTOM_CHARACTER_JOINS}
@@ -816,7 +843,7 @@ async function myGroup(db, groupId, userId) {
   if (!row) return null;
   const members = (await db.prepare(
     `SELECT gm.role, u.id, u.display_name, u.character_variant, u.character_color, u.last_active_at,
-       u.activity_share, u.activity_text, u.custom_character_source, ${CUSTOM_CHARACTER_JOIN_COLUMNS}
+       u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url, u.custom_character_source, ${CUSTOM_CHARACTER_JOIN_COLUMNS}
      FROM group_members gm JOIN users u ON u.id = gm.user_id
      ${CUSTOM_CHARACTER_JOINS}
      WHERE gm.group_id = ? ORDER BY gm.joined_at ASC, gm.rowid ASC`)
@@ -1428,7 +1455,7 @@ export async function handle(request, env) {
         .bind(codeHash).first();
       await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?').bind(codeHash).run();
       if (!row || row.expires_at < Date.now()) return fail(401, 'invalid_code', origin);
-      const user = await db.prepare('SELECT id, email, display_name, friend_code, character_variant, character_color, activity_share, activity_text, custom_character_source, custom_character_id FROM users WHERE id = ?')
+      const user = await db.prepare('SELECT id, email, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE id = ?')
         .bind(row.user_id).first();
       if (!user) return fail(401, 'invalid_code', origin);
       user.custom_character = await appliedCustomCharacter(db, user);
@@ -1472,7 +1499,7 @@ export async function handle(request, env) {
         return fail(429, 'login_locked', origin);
       }
       const user = await db.prepare(
-        'SELECT id, email, pw_hash, display_name, friend_code, status, character_variant, character_color, activity_share, activity_text, custom_character_source, custom_character_id FROM users WHERE email = ?')
+        'SELECT id, email, pw_hash, display_name, friend_code, status, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE email = ?')
         .bind(email).first();
       // 계정 존재 여부를 드러내지 않기 위해 없는 계정도 해시 검증을 수행
       const ok = user
@@ -1582,7 +1609,15 @@ export async function handle(request, env) {
     if (method === 'PUT' && path === '/me/activity') {
       const body = await readJsonBody(request);
       if (!body || typeof body.share !== 'boolean') return fail(400, 'invalid_input', origin);
+      // 세부(눈 토글) 필드는 선택이다. 구버전 클라이언트가 생략하면
+      // 눈 선호는 그대로 두고 세부 문구만 비운다(옛 세부 잔존 방지).
+      if (body.detailShare !== undefined && typeof body.detailShare !== 'boolean') {
+        return fail(400, 'invalid_input', origin);
+      }
+      const detailShare = body.detailShare ?? (me.activity_detail_share === 1);
       let text = null;
+      let detailText = null;
+      let detailUrl = null;
       if (body.share) {
         // activity 생략/null/빈 문자열이면 공유는 켜되 문구는 없음
         if (body.activity !== undefined && body.activity !== null &&
@@ -1590,12 +1625,36 @@ export async function handle(request, env) {
           if (!validActivityText(body.activity)) return fail(400, 'invalid_input', origin);
           text = body.activity.trim();
         }
+        if (body.detail !== undefined && body.detail !== null &&
+            !(typeof body.detail === 'string' && body.detail.trim() === '')) {
+          if (!validActivityText(body.detail)) return fail(400, 'invalid_input', origin);
+          // 눈이 감겨 있으면 세부 문구는 검증만 하고 저장하지 않는다.
+          if (detailShare) detailText = body.detail.trim();
+        }
+        if (body.detailUrl !== undefined && body.detailUrl !== null &&
+            !(typeof body.detailUrl === 'string' && body.detailUrl.trim() === '')) {
+          if (!validDetailUrl(body.detailUrl)) return fail(400, 'invalid_input', origin);
+          // 링크도 세부와 같은 게이트: 눈이 감기면 저장하지 않는다.
+          // 세부 문구가 없으면 링크만으로는 저장하지 않는다.
+          if (detailShare && detailText) detailUrl = body.detailUrl.trim();
+        }
       }
-      // share=false면 문구를 삭제한다(다시 켜도 옛 문구가 되살아나지 않음)
-      await db.prepare('UPDATE users SET activity_share = ?, activity_text = ? WHERE id = ?')
-        .bind(body.share ? 1 : 0, text, me.id).run();
-      const user = publicUser({ ...me, activity_share: body.share ? 1 : 0, activity_text: text });
-      return json(200, { ok: true, activityShare: body.share, activity: text, user }, origin);
+      // share=false면 상위·세부 문구를 모두 삭제한다(다시 켜도 옛 문구가
+      // 되살아나지 않음). 눈 선호(detailShare)는 다음에 켤 때를 위해 남긴다.
+      await db.prepare(
+        'UPDATE users SET activity_share = ?, activity_text = ?, activity_detail_share = ?, activity_detail_text = ?, activity_detail_url = ? WHERE id = ?')
+        .bind(body.share ? 1 : 0, text, detailShare ? 1 : 0, detailText, detailUrl, me.id).run();
+      const user = publicUser({
+        ...me,
+        activity_share: body.share ? 1 : 0, activity_text: text,
+        activity_detail_share: detailShare ? 1 : 0, activity_detail_text: detailText,
+        activity_detail_url: detailUrl,
+      });
+      return json(200, {
+        ok: true, activityShare: body.share, activity: text,
+        activityDetailShare: detailShare, activityDetail: detailText,
+        activityDetailUrl: detailUrl, user,
+      }, origin);
     }
 
     if (method === 'GET' && path === '/me/export') {
@@ -1663,7 +1722,7 @@ export async function handle(request, env) {
 
     if (method === 'GET' && path === '/friends') {
       const rows = await db.prepare(
-        `SELECT u.id, u.display_name, u.activity_share, u.activity_text, f.status,
+        `SELECT u.id, u.display_name, u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url, f.status,
            CASE WHEN f.requester_id = ? THEN 'outgoing' ELSE 'incoming' END AS direction,
            COALESCE(g.enabled, 0) AS i_share
          FROM friendships f JOIN users u
@@ -1672,11 +1731,21 @@ export async function handle(request, env) {
          WHERE f.requester_id = ? OR f.addressee_id = ?`)
         .bind(me.id, me.id, me.id, me.id, me.id).all();
       // 활동은 수락된 친구에게만. 대기 중(pending) 상대에게는 공유 여부도 숨긴다.
-      const friends = rows.results.map(({ activity_share, activity_text, ...r }) => ({
+      const friends = rows.results.map(({
+        activity_share, activity_text, activity_detail_share,
+        activity_detail_text, activity_detail_url, ...r
+      }) => ({
         ...r,
         ...(r.status === 'accepted'
-          ? sharedActivity({ activity_share, activity_text })
-          : { activityShare: false, activity: null }),
+          ? sharedActivity({
+            activity_share, activity_text, activity_detail_share,
+            activity_detail_text, activity_detail_url,
+          })
+          : {
+            activityShare: false, activity: null,
+            activityDetailShare: false, activityDetail: null,
+            activityDetailUrl: null,
+          }),
       }));
       return json(200, { friends }, origin);
     }

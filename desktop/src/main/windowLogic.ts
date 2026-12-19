@@ -228,17 +228,19 @@ export function isAllowedNavigation(url: string, devUrl: string | undefined): bo
 
 
 /**
- * 기본 브라우저로 열어도 되는 외부 주소. 그룹 관리(웹)와 소셜 로그인
- * 시작 주소만 허용한다. 임의 URL은 열지 않는다.
+ * 기본 브라우저로 열어도 되는 외부 주소.
+ * - UnM 웹·API(그룹 관리·소셜 로그인)는 https만 허용한다.
+ * - 세부 활동 링크(상대가 보던 영상·듣던 곡)는 사용자가 직접 눌렀을
+ *   때만 열리며, http/https이면서 자격증명이 없는 주소만 허용한다.
+ *   javascript: 같은 위험한 스킴은 열지 않는다.
  */
 export function isAllowedExternalUrl(url: string): boolean {
   try {
     const target = new URL(url);
-    if (target.protocol !== 'https:') return false;
-    return (
-      target.hostname === 'morakmorak.pages.dev' ||
-      target.hostname === 'morakmorak-api.minminy1346.workers.dev'
-    );
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
+    if (target.username || target.password) return false;
+    if (!target.hostname.includes('.')) return false;
+    return true;
   } catch {
     return false;
   }

@@ -50,7 +50,7 @@ class AttachmentMenuActivity : Activity() {
         if (destroyed || isFinishing) return
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(16), dp(8), dp(8))
+            setPadding(dp(8), dp(16), dp(8), dp(14))
             addView(TextView(this@AttachmentMenuActivity).apply {
                 text = meta.fileName
                 textSize = 16f
@@ -74,6 +74,7 @@ class AttachmentMenuActivity : Activity() {
             })
             AttachmentActionLogic.fileMenuActions(meta.mimeType)
                 .forEach { action -> addView(menuRow(meta, action)) }
+            with(UiTheme) { allowShadowOverflow() }
         }
         dialog = AlertDialog.Builder(
             this, android.R.style.Theme_Material_Light_Dialog_Alert,
@@ -109,6 +110,10 @@ class AttachmentMenuActivity : Activity() {
                 setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
             }
             elevation = dp(1).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(8), dp(4), dp(8), dp(4)) }
             addView(
                 LineIconView(this@AttachmentMenuActivity, icon, 0xFF33302B.toInt()),
                 LinearLayout.LayoutParams(dp(24), dp(24)),

@@ -87,6 +87,8 @@ export interface DesktopSettings {
   customCharacter: AppliedCustomCharacter | null;
   musicSharing: boolean;
   musicTitle: string;
+  /** 세부(곡) 링크. 비어 있으면 이름 검색 링크로 폴백한다. */
+  musicUrl: string;
   soundOn: boolean;
   /** 0~1 */
   soundVolume: number;
@@ -143,6 +145,7 @@ export function defaultDesktopSettings(): DesktopSettings {
     customCharacter: null,
     musicSharing: false,
     musicTitle: '',
+    musicUrl: '',
     soundOn: true,
     soundVolume: 0.5,
     charSize: 1,
@@ -245,6 +248,7 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     customCharacter: normalizeAppliedCustomCharacter(r.customCharacter),
     musicSharing: bool(r.musicSharing, d.musicSharing),
     musicTitle: str(r.musicTitle, d.musicTitle, 60),
+    musicUrl: str(r.musicUrl, d.musicUrl, 500),
     soundOn: bool(r.soundOn, d.soundOn),
     soundVolume: clampNum(r.soundVolume, 0, 1, d.soundVolume),
     charSize: clampNum(r.charSize, 1, 2, d.charSize),

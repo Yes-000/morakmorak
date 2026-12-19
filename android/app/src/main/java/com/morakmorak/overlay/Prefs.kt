@@ -307,11 +307,21 @@ object Prefs {
     fun setSoundVolume(ctx: Context, v: Int) =
         sp(ctx).edit().putInt("soundVolume", v.coerceIn(0, 100)).apply()
 
-    // ---------- 활동 / 음악 공유 (기본 OFF) ----------
+    // ---------- 활동 / 음악 공유 (기본 OFF, 세부는 기본 숨김) ----------
 
+    /** 상위 활동 공유(설정 탭 토글). 켜면 앱 이름이 기본으로 보인다. */
     fun shareActivity(ctx: Context): Boolean = sp(ctx).getBoolean("shareActivity", false)
     fun setShareActivity(ctx: Context, v: Boolean) =
         sp(ctx).edit().putBoolean("shareActivity", v).apply()
+
+    /**
+     * 세부 활동 보이기 눈 토글. 기본 숨김(눈 감음)이라 곡명 같은
+     * 세부는 뜬 경우에만 보이고 서버로 간다. 상위를 꺼도 선호는 남는다.
+     */
+    fun shareActivityDetail(ctx: Context): Boolean =
+        sp(ctx).getBoolean("shareActivityDetail", false)
+    fun setShareActivityDetail(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("shareActivityDetail", v).apply()
 
     fun activityText(ctx: Context): String = sp(ctx).getString("activityText", "") ?: ""
     fun setActivityText(ctx: Context, v: String) =
@@ -324,6 +334,11 @@ object Prefs {
     fun musicText(ctx: Context): String = sp(ctx).getString("musicText", "") ?: ""
     fun setMusicText(ctx: Context, v: String) =
         sp(ctx).edit().putString("musicText", v.trim().take(40)).apply()
+
+    /** 세부(곡) 링크. 비어 있으면 이름 검색 링크로 폴백한다. */
+    fun musicUrl(ctx: Context): String = sp(ctx).getString("musicUrl", "") ?: ""
+    fun setMusicUrl(ctx: Context, v: String) =
+        sp(ctx).edit().putString("musicUrl", v.trim().take(500)).apply()
 
     /**
      * 닉네임·활동 공유를 서버에 아직 못 보냈는지. 오프라인에서 바꾼 값은

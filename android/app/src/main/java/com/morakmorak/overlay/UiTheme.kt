@@ -3,6 +3,9 @@ package com.morakmorak.overlay
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.view.View
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -50,6 +53,25 @@ internal object UiTheme {
     const val ON_SELECTED: Int = 0xFFFFFCF7.toInt()
     const val INPUT_BG: Int = 0xFFFFFCF7.toInt()
     const val INPUT_BORDER: Int = 0xFFC4B49C.toInt()
+
+    /**
+     * 버튼·카드 elevation 그림자가 부모 경계에서 잘리지 않게 한다.
+     * 컨테이너들의 clip을 풀어 그림자가 이웃과의 간격·패딩 영역까지
+     * 그려지게 하되, 스크롤 뷰포트는 그대로 잘라 스크롤 내용이
+     * 탭바 위로 새어 나오지 않게 한다. 화면 가장자리(하단 탭바 등)는
+     * clip을 풀어도 창 밖이라 잘리므로 패딩으로 그림자 공간을 둔다.
+     */
+    fun View.allowShadowOverflow() {
+        if (this is ViewGroup && this !is ScrollView &&
+            this !is HorizontalScrollView
+        ) {
+            clipChildren = false
+            clipToPadding = false
+        }
+        if (this is ViewGroup) {
+            for (i in 0 until childCount) getChildAt(i).allowShadowOverflow()
+        }
+    }
 
     fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
     fun Context.dpf(v: Float): Float = v * resources.displayMetrics.density

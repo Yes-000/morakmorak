@@ -16,8 +16,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 그룹 멤버 한 명. characterColor는 ARGB 정수(0이면 종류 기본색).
- * 활동은 공유를 켠 멤버만 [activityShare]=true와 문구가 오고,
- * 꺼져 있으면 서버가 activity를 null로 내려준다.
+ * 활동은 2단계다: 상위는 공유를 켠 멤버만 [activityShare]=true와
+ * 문구가 오고, 세부는 눈까지 뜬 멤버만 [activityDetailShare]=true와
+ * 세부 문구가 온다(기본 숨김). 꺼져 있으면 서버가 null로 내려준다.
  */
 data class GroupMember(
     val id: String,
@@ -28,6 +29,9 @@ data class GroupMember(
     val presence: String,
     val activityShare: Boolean = false,
     val activity: String? = null,
+    val activityDetailShare: Boolean = false,
+    val activityDetail: String? = null,
+    val activityDetailUrl: String? = null,
     /** 적용 중인 자체 제작 캐릭터. 있으면 프리셋 대신 이 그림을 그린다. */
     val customCharacter: AppliedCustomCharacter? = null,
 )
@@ -306,6 +310,35 @@ object Auth {
                 json.optString("activity").trim().take(40)
                     .takeIf { it.isNotBlank() }
             } else null,
+            activityDetailShare = json.optBoolean(
+                "activityDetailShare",
+                json.optBoolean("activity_detail_share", false),
+            ),
+            // 세부는 상위+눈을 모두 켠 경우에만 받는다(기본 숨김 방어).
+            activityDetail = if (
+                json.optBoolean(
+                    "activityShare", json.optBoolean("activity_share", false),
+                ) && json.optBoolean(
+                    "activityDetailShare",
+                    json.optBoolean("activity_detail_share", false),
+                ) && !json.isNull("activityDetail")
+            ) {
+                json.optString("activityDetail").trim().take(40)
+                    .takeIf { it.isNotBlank() }
+            } else null,
+            // 링크도 세부와 같은 게이트: 눈이 감기면 받지 않는다.
+            activityDetailUrl = if (
+                json.optBoolean(
+                    "activityShare", json.optBoolean("activity_share", false),
+                ) && json.optBoolean(
+                    "activityDetailShare",
+                    json.optBoolean("activity_detail_share", false),
+                ) && !json.isNull("activityDetailUrl")
+            ) {
+                AutoActivityLogic.validDetailUrl(
+                    json.optString("activityDetailUrl"),
+                )
+            } else null,
             customCharacter = parseAppliedCustom(json.optJSONObject("customCharacter")),
         )
     }
@@ -350,6 +383,19 @@ object Auth {
                         "activity",
                         if (m.activityShare) m.activity ?: JSONObject.NULL
                         else JSONObject.NULL,
+                    )
+                    .put("activityDetailShare", m.activityDetailShare)
+                    .put(
+                        "activityDetail",
+                        if (m.activityShare && m.activityDetailShare) {
+                            m.activityDetail ?: JSONObject.NULL
+                        } else JSONObject.NULL,
+                    )
+                    .put(
+                        "activityDetailUrl",
+                        if (m.activityShare && m.activityDetailShare) {
+                            m.activityDetailUrl ?: JSONObject.NULL
+                        } else JSONObject.NULL,
                     )
                     .put(
                         "customCharacter",
@@ -548,16 +594,36 @@ object Auth {
     }
 
     /**
-     * 활동 공유 동기화: PUT /me/activity {share, activity?}.
-     * 꺼짐이면 activity를 null로 보내 서버에 남은 문구도 비운다.
+     * 활동 공유 동기화(2단계): PUT /me/activity.
+     * 상위를 켜면 상위 문구를, 눈까지 뜬 경우에만 세부 문구를 보낸다.
+     * 눈이 감겨 있으면 세부 문구는 보내지 않고 서버 세부도 비운다.
+     * 상위가 꺼짐이면 두 문구 모두 비우고 눈 선호만 남긴다.
      * 백그라운드 스레드에서 호출할 것.
      */
-    fun updateMyActivity(context: Context, share: Boolean, activity: String?) {
+    fun updateMyActivity(
+        context: Context,
+        share: Boolean,
+        activity: String?,
+        detailShare: Boolean = false,
+        detail: String? = null,
+        detailUrl: String? = null,
+    ) {
         val payload = JSONObject().put("share", share)
+            .put("detailShare", detailShare)
         if (share && !activity.isNullOrBlank()) {
             payload.put("activity", activity.trim().take(40))
         } else {
             payload.put("activity", JSONObject.NULL)
+        }
+        if (share && detailShare && !detail.isNullOrBlank()) {
+            payload.put("detail", detail.trim().take(40))
+            payload.put(
+                "detailUrl",
+                AutoActivityLogic.validDetailUrl(detailUrl) ?: JSONObject.NULL,
+            )
+        } else {
+            payload.put("detail", JSONObject.NULL)
+            payload.put("detailUrl", JSONObject.NULL)
         }
         call(context, "/me/activity", "PUT", payload)
     }

@@ -89,6 +89,8 @@ function loadSettings(): void {
     // 옛 설정의 allowAppName 같은 제거된 키는 버린다. 공유는 명시적으로 켠 경우에만 true.
     settings = {
       sharing: parsed.sharing === true,
+      // 세부 눈 토글도 명시적으로 뜬 경우에만 true(기본 숨김).
+      detailSharing: parsed.detailSharing === true,
       manualStatus: typeof parsed.manualStatus === 'string' ? parsed.manualStatus : null,
     };
   } catch {
@@ -527,6 +529,12 @@ function refreshTrayMenu(): void {
         type: 'checkbox',
         checked: settings.sharing,
         click: (item) => applySettings({ sharing: item.checked }),
+      },
+      {
+        label: '세부 활동 보이기 (곡명 등, 눈 토글)',
+        type: 'checkbox',
+        checked: settings.detailSharing,
+        click: (item) => applySettings({ detailSharing: item.checked }),
       },
       ...(screen.getAllDisplays().length > 1
         ? [

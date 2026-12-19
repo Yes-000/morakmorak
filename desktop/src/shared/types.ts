@@ -3,16 +3,23 @@
 
 export interface ActivitySettings {
   /**
-   * 활동 공유 기본 OFF. 켜면 지금 쓰는 앱 이름이 '카카오톡 하는 중'처럼
-   * 호버할 때만 보이고, 로그인한 경우 서버와 동기화된다. 끄면 서버 문구도 삭제된다.
+   * 상위 활동 공유 기본 OFF(설정 탭 토글). 켜면 지금 쓰는 앱 이름이
+   * '카카오톡 하는 중'처럼 호버할 때만 기본으로 보이고, 로그인한 경우
+   * 서버와 동기화된다. 끄면 서버 문구도 삭제된다.
    */
   sharing: boolean;
+  /**
+   * 세부 활동 보이기 눈 토글. 기본 숨김(눈 감음): 곡명·영상 제목 같은
+   * 세부는 감겨 있으면 보이지도, 서버로 보내지지도 않는다.
+   */
+  detailSharing: boolean;
   /** 감지 실패/꺼짐일 때 쓰는 수동 상태. null이면 표시 없음 */
   manualStatus: string | null;
 }
 
 export const DEFAULT_SETTINGS: ActivitySettings = {
   sharing: false,
+  detailSharing: false,
   manualStatus: null,
 };
 

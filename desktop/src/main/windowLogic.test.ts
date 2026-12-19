@@ -191,14 +191,17 @@ describe('탐색 가드', () => {
 });
 
 describe('외부 브라우저 허용 목록', () => {
-  it('UnM 웹·API https만 연다', () => {
+  it('UnM 웹·API와 세부 링크(http/https)만 연다', () => {
     expect(isAllowedExternalUrl('https://morakmorak.pages.dev/')).toBe(true);
     expect(
       isAllowedExternalUrl('https://morakmorak-api.minminy1346.workers.dev/auth/oauth/kakao/start'),
     ).toBe(true);
-    expect(isAllowedExternalUrl('http://morakmorak.pages.dev/')).toBe(false);
-    expect(isAllowedExternalUrl('https://example.com/')).toBe(false);
-    expect(isAllowedExternalUrl('https://morakmorak.pages.dev.evil.com/')).toBe(false);
+    // 세부 링크: 상대가 보던 영상 주소도 사용자가 누르면 열린다.
+    expect(isAllowedExternalUrl('https://www.youtube.com/watch?v=abc')).toBe(true);
+    expect(isAllowedExternalUrl('http://example.com/song')).toBe(true);
+    expect(isAllowedExternalUrl('javascript:alert(1)')).toBe(false);
+    expect(isAllowedExternalUrl('https://user:pw@example.com/')).toBe(false);
+    expect(isAllowedExternalUrl('file:///etc/passwd')).toBe(false);
     expect(isAllowedExternalUrl('not-a-url')).toBe(false);
   });
 });

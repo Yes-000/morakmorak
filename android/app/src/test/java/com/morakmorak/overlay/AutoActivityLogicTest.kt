@@ -218,6 +218,94 @@ fun main() {
         null,
     )
 
+    // --- 세부(눈 토글): 기본 숨김, 뜰 때만 세부 문구 ---
+    checkEq(
+        "눈 감으면 세부 안 보냄",
+        AutoActivityLogic.outgoingDetail(true, false, true, "밤편지"),
+        null,
+    )
+    checkEq(
+        "상위 꺼지면 세부 안 보냄",
+        AutoActivityLogic.outgoingDetail(false, true, true, "밤편지"),
+        null,
+    )
+    checkEq(
+        "음악 공유 꺼지면 세부 없음",
+        AutoActivityLogic.outgoingDetail(true, true, false, "밤편지"),
+        null,
+    )
+    checkEq(
+        "눈 뜨면 곡명이 세부",
+        AutoActivityLogic.outgoingDetail(true, true, true, "밤편지"),
+        "♪ 밤편지",
+    )
+    checkEq(
+        "세부 허용 없으면 상위만",
+        AutoActivityLogic.memberActivityText(
+            true, "YouTube 하는 중", false, "♪ 어떤 영상",
+        ),
+        "YouTube 하는 중",
+    )
+    checkEq(
+        "눈 뜨면 세부까지",
+        AutoActivityLogic.memberActivityText(
+            true, "YouTube 하는 중", true, "♪ 어떤 영상",
+        ),
+        "YouTube 하는 중 · ♪ 어떤 영상",
+    )
+    checkEq(
+        "상위 꺼지면 아무것도 없음",
+        AutoActivityLogic.memberActivityText(
+            false, "YouTube 하는 중", true, "♪ 어떤 영상",
+        ),
+        null,
+    )
+
+    // --- 세부 링크: 실제 링크 우선, 없으면 검색 폴백, 숨김이면 없음 ---
+    checkEq(
+        "실제 링크 사용",
+        AutoActivityLogic.detailLinkFor(
+            "♪ 밤편지", "https://example.com/song",
+        ),
+        "https://example.com/song",
+    )
+    check(
+        "링크 없으면 이름 검색 폴백",
+        AutoActivityLogic.detailLinkFor("♪ 밤편지", null)
+            ?.startsWith("https://www.youtube.com/results?search_query=") == true,
+    )
+    check(
+        "위험한 링크는 검색 폴백으로",
+        AutoActivityLogic.detailLinkFor("♪ 밤편지", "javascript:alert(1)")
+            ?.startsWith("https://www.youtube.com/results") == true,
+    )
+    checkEq(
+        "세부 없으면 링크도 없음",
+        AutoActivityLogic.detailLinkFor(null, "https://example.com/song"),
+        null,
+    )
+    checkEq(
+        "눈 감으면 링크도 숨김",
+        AutoActivityLogic.memberActivityLink(
+            true, false, "♪ 밤편지", "https://example.com/song",
+        ),
+        null,
+    )
+    checkEq(
+        "미디어 세션 유튜브 제목",
+        AutoActivityLogic.mediaDetailText(
+            "어떤 영상", "채널명", "com.google.android.youtube",
+        ),
+        "▶ 어떤 영상",
+    )
+    checkEq(
+        "미디어 세션 곡 제목+아티스트",
+        AutoActivityLogic.mediaDetailText(
+            "밤편지", "아이유", "com.spotify.music",
+        ),
+        "♪ 밤편지 — 아이유",
+    )
+
     println("checks=$checks failures=$failures")
     if (failures > 0) kotlin.system.exitProcess(1)
 }

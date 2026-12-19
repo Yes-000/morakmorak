@@ -16,8 +16,11 @@ CREATE TABLE IF NOT EXISTS users (
   character_color TEXT DEFAULT '#F3E5C8',   -- #RRGGBB
   custom_character_source TEXT,            -- 적용 중인 커스텀 캐릭터 출처: 'shared' | 'mine' | NULL(프리셋)
   custom_character_id TEXT,                -- shared_characters.id 또는 my_custom_characters.id (출처와 쌍)
-  activity_share INTEGER NOT NULL DEFAULT 0, -- 활동 공유 동의(기본 꺼짐). 1일 때만 activity_text 노출
-  activity_text TEXT,                      -- 최대 40자. 공유를 끄면 NULL로 삭제
+  activity_share INTEGER NOT NULL DEFAULT 0, -- 상위 활동 공유 동의(기본 꺼짐). 1일 때만 activity_text 노출
+  activity_text TEXT,                      -- 상위 활동(예: Chrome 하는 중) 최대 40자. 공유를 끄면 NULL로 삭제
+  activity_detail_share INTEGER NOT NULL DEFAULT 0, -- 세부 활동 보이기(눈 토글, 기본 숨김). 1일 때만 세부 노출·저장
+  activity_detail_text TEXT,               -- 세부 활동(곡명·영상 제목 등) 최대 40자. 숨김이면 저장하지 않고 NULL
+  activity_detail_url TEXT,                -- 세부 링크(http/https, 최대 500자). 세부와 같은 눈 토글 게이트
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS identities (

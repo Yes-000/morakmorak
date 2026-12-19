@@ -8,8 +8,9 @@ describe('activeMainTab', () => {
     expect(activeMainTab('characters')).toBe('characters');
     expect(activeMainTab('profile')).toBe('profile');
   });
-  it('설정 record 탭은 기록, 나머지 설정은 프로필로 읽는다', () => {
+  it('설정 record/group 카테고리는 기록/그룹, 나머지 설정은 프로필로 읽는다', () => {
     expect(activeMainTab('settings', 'record')).toBe('record');
+    expect(activeMainTab('settings', 'group')).toBe('group');
     expect(activeMainTab('settings', 'profile')).toBe('profile');
     expect(activeMainTab('settings', 'account')).toBe('profile');
     expect(activeMainTab('settings')).toBe('profile');

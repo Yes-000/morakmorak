@@ -4,7 +4,8 @@ import android.content.Context
 import java.util.concurrent.Executors
 
 /**
- * 활동 공유 서버 동기화(PUT /me/activity) 단일 통로.
+ * 활동 공유 서버 동기화(PUT /me/activity, 2단계) 단일 통로.
+ * 상위 문구와 세부(눈 토글) 상태를 한 묶음으로 맞춘다.
  *
  * 앱을 빠르게 오가면 동기화 요청이 겹칠 수 있어, 전용 스레드에서
  * 순서대로 보내고 마지막으로 요청된 값만 최종 상태가 되게 한다.
@@ -18,11 +19,20 @@ object ActivitySyncer {
     }
     private val lock = Any()
 
-    /** 마지막으로 서버 확인까지 끝난 (share, activity). 모르면 null. */
-    private var confirmed: Pair<Boolean, String?>? = null
+    /** 서버에 있어야 할 활동 상태 한 묶음(상위+세부). */
+    data class Desired(
+        val share: Boolean,
+        val activity: String?,
+        val detailShare: Boolean,
+        val detail: String?,
+        val detailUrl: String?,
+    )
+
+    /** 마지막으로 서버 확인까지 끝난 상태. 모르면 null. */
+    private var confirmed: Desired? = null
 
     /** 가장 최근에 요청된 값. 대기 중 요청은 이 값으로 합쳐진다. */
-    private var latestRequested: Pair<Boolean, String?>? = null
+    private var latestRequested: Desired? = null
     private var generation = 0L
 
     /**
@@ -35,16 +45,26 @@ object ActivitySyncer {
         context: Context,
         share: Boolean,
         activity: String?,
+        detailShare: Boolean = false,
+        detail: String? = null,
+        detailUrl: String? = null,
         force: Boolean = false,
         onFailure: (() -> Unit)? = null,
     ) {
         if (Auth.loadUser(context) == null) return
-        val desired = share to if (share) {
-            activity?.trim()?.takeIf { it.isNotBlank() }
+        fun clean(v: String?): String? =
+            v?.trim()?.takeIf { it.isNotBlank() }
                 ?.take(AutoActivityLogic.MAX_ACTIVITY_LENGTH)
-        } else {
-            null
-        }
+        val desired = Desired(
+            share = share,
+            activity = if (share) clean(activity) else null,
+            detailShare = detailShare,
+            // 눈이 감겨 있으면 세부 문구·링크는 서버로 보내지 않는다.
+            detail = if (share && detailShare) clean(detail) else null,
+            detailUrl = if (share && detailShare) {
+                AutoActivityLogic.validDetailUrl(detailUrl)
+            } else null,
+        )
         val appContext = context.applicationContext
         synchronized(lock) {
             if (!force && desired == confirmed && desired == latestRequested) {
@@ -66,7 +86,10 @@ object ActivitySyncer {
                     }
                 }
                 val ok = runCatching {
-                    Auth.updateMyActivity(appContext, desired.first, desired.second)
+                    Auth.updateMyActivity(
+                        appContext, desired.share, desired.activity,
+                        desired.detailShare, desired.detail, desired.detailUrl,
+                    )
                 }.isSuccess
                 synchronized(lock) {
                     if (ok) {

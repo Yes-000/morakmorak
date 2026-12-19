@@ -94,6 +94,8 @@ export type Action =
   | { type: 'addFriend'; payload: InvitePayload }
   | { type: 'toggleActivityShare' }
   | { type: 'setActivityShare'; share: boolean }
+  | { type: 'toggleActivityDetailShare' }
+  | { type: 'setActivityDetailShare'; share: boolean }
   | { type: 'toggleShareCount' }
   | { type: 'togglePacemaker' }
   | { type: 'togglePacemakerNameplate' }
@@ -140,6 +142,22 @@ export function reduce(state: AppState, action: Action): AppState {
         : {
             ...state,
             settings: { ...state.settings, activityShare: action.share },
+          };
+    case 'toggleActivityDetailShare':
+      // 눈 토글: 세부(곡명·영상 제목)만 보이고/숨긴다. 상위는 그대로다.
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          activityDetailShare: !state.settings.activityDetailShare,
+        },
+      };
+    case 'setActivityDetailShare':
+      return state.settings.activityDetailShare === action.share
+        ? state
+        : {
+            ...state,
+            settings: { ...state.settings, activityDetailShare: action.share },
           };
     case 'toggleShareCount':
       return {

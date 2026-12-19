@@ -27,7 +27,8 @@ export interface DayRecord {
 export interface Settings {
   swirl: boolean; // 머리 위 김 한 줄 표시 (기본 켜짐, 페이스메이커는 항상 없음)
   hide: boolean; // 가림 모드: 개수 행·발자국·칩 숨김, 페이스메이커 기본 숨김
-  activityShare: boolean; // 활동 공유 (기본 꺼짐)
+  activityShare: boolean; // 상위 활동 공유 (기본 꺼짐, 설정 탭 토글)
+  activityDetailShare: boolean; // 세부 활동 보이기 눈 토글 (기본 숨김=눈 감음)
   /**
    * 감연 캠페인 온/오프. 기본 OFF(신규). 켰을 때만 카운터·페이스메이커·
    * 기록 탭 감연 요소가 보인다. 꺼도 기록은 그대로 보존된다.
@@ -95,6 +96,7 @@ export function initialState(): AppState {
       swirl: true,
       hide: false,
       activityShare: false,
+      activityDetailShare: false,
       quitCampaign: false, // 신규 기본 OFF — 메신저가 기본이다
       mode: 'reduce',
       shareCount: false,
@@ -966,6 +968,7 @@ export function exportCode(state: AppState, now = Date.now()): string {
       quitModePref: state.settings.mode,
       swirl: state.settings.swirl,
       activityShare: state.settings.activityShare,
+      activityDetailShare: state.settings.activityDetailShare,
     },
   };
   return EXPORT_PREFIX + encodePayload(payload);
@@ -1094,6 +1097,10 @@ export function normalizeState(raw: unknown): AppState | null {
       swirl: bool(settingsRaw.swirl, base.settings.swirl),
       hide: bool(settingsRaw.hide, base.settings.hide),
       activityShare: bool(settingsRaw.activityShare, base.settings.activityShare),
+      activityDetailShare: bool(
+        settingsRaw.activityDetailShare,
+        base.settings.activityDetailShare,
+      ),
       quitCampaign,
       mode:
         legacyMode === 'reduce' || legacyMode === 'quit'
@@ -1183,6 +1190,7 @@ function parseProfileExtras(
     'hide',
     'swirl',
     'activityShare',
+    'activityDetailShare',
   ]) {
     if (key in profile) {
       if (typeof profile[key] !== 'boolean') return null;
@@ -1256,6 +1264,8 @@ function parseCommonSchema(
       swirl: b.swirl ?? current.settings.swirl,
       hide: b.hide ?? current.settings.hide,
       activityShare: b.activityShare ?? current.settings.activityShare,
+      activityDetailShare:
+        b.activityDetailShare ?? current.settings.activityDetailShare,
       // 캠페인 토글은 선택 필드. 없으면 가져온 mode로 판정한다
       // (다른 플랫폼 코드: reduce/quit=켜짐, messenger=꺼짐).
       quitCampaign: b.quitCampaign ?? quit.mode !== 'messenger',

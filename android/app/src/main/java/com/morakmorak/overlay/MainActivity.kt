@@ -45,7 +45,7 @@ class MainActivity : Activity() {
     // 낙관적 업데이트 중인 그룹 id. 같은 그룹에 중복 요청이 겹치지 않게
     // 토글·메뉴를 잠근다. 임시(생성 중) 그룹 id도 여기 들어간다.
     private val pendingGroupIds = mutableSetOf<String>()
-    // 하단 탭바 (홈/그룹/기록/프로필). 오버레이 설정의 그룹 카드에서
+    // 하단 탭바 (홈/그룹/캐릭터/기록/프로필). 오버레이 패널과 같은 순서다.
     // 들어오면 그룹 탭을 연다.
     private var currentTab = TAB_HOME
     private val tabScrolls = mutableListOf<ScrollView>()
@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private var logoutBtn: Button? = null
     // 활동 공유 토글·안내·사용정보 접근 버튼 (권한 상태 따라 다시 그림)
     private var activityShareSwitch: Switch? = null
+    private var activityDetailSwitch: Switch? = null
     private var activityShareNote: TextView? = null
     private var usageAccessBtn: Button? = null
     // 기록 탭
@@ -94,6 +95,16 @@ class MainActivity : Activity() {
     private var lastMinusAtMain = 0L
     // 프로필 탭 자체 캐릭터(도트 에디터·공유) 영역
     private val variantButtonsMain = mutableListOf<Pair<String, Button>>()
+    // 캐릭터 탭: 오버레이 패널 캐릭터 탭과 같은 항목·순서로 둔다.
+    private var charPreview: CharacterView? = null
+    private var charPreviewInfo: TextView? = null
+    private var sizePreviewChar: CharacterView? = null
+    private var charShowSwitch: Switch? = null
+    private val edgeButtonsMain = mutableListOf<Pair<Edge, Button>>()
+    private val colorButtonsMain = mutableListOf<Pair<Int, Button>>()
+    private val residentSwitchesMain = mutableListOf<Pair<String, Switch>>()
+    private val emojiButtonsMain = mutableListOf<Pair<String, Button>>()
+    private val awayButtonsMain = mutableListOf<Pair<Int, Button>>()
     private var customPreviewChar: CharacterView? = null
     private var customStatusText: TextView? = null
     private var customPresetBtn: Button? = null
@@ -122,6 +133,7 @@ class MainActivity : Activity() {
         when (index) {
             TAB_HOME -> paintHomeSummary()
             TAB_GROUP -> if (refreshGroup) refreshGroups()
+            TAB_CHARACTER -> paintCharacterTab()
             TAB_RECORD -> paintRecord()
             TAB_PROFILE -> paintProfileHeader()
         }
@@ -197,6 +209,20 @@ class MainActivity : Activity() {
                 activity = ActivityLogic.outgoingActivity(
                     share, autoText = null, manualText = Prefs.activityText(this),
                 ),
+                detailShare = Prefs.shareActivityDetail(this),
+                detail = if (share && Prefs.shareActivityDetail(this)) {
+                    MediaDetail.current(this)?.detailText
+                        ?: AutoActivityLogic.outgoingDetail(
+                            share = share,
+                            detailShare = true,
+                            shareMusic = Prefs.shareMusic(this),
+                            musicText = Prefs.musicText(this),
+                        )
+                } else null,
+                detailUrl = if (share && Prefs.shareActivityDetail(this)) {
+                    MediaDetail.current(this)?.detailUrl
+                        ?: AutoActivityLogic.validDetailUrl(Prefs.musicUrl(this))
+                } else null,
                 force = forceActivity,
                 onFailure = if (notifyFailure) {
                     {
@@ -213,7 +239,21 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 활동 공유 토글 변경: 저장하고 서버·오버레이에 바로 반영한다. */
+    /**
+     * 세부 보이기 눈 토글 변경: 기본 숨김. 상위 활동은 그대로 두고
+     * 세부만 보이고/숨긴다. 상위가 꺼져 있으면 선호만 저장한다.
+     */
+    private fun onActivityDetailToggled(detailShare: Boolean) {
+        Prefs.setShareActivityDetail(this, detailShare)
+        if (Prefs.shareActivity(this)) {
+            Prefs.setActivitySyncDirty(this, true)
+            syncProfileAndActivity(notifyFailure = true, forceActivity = true)
+        }
+        refreshOverlay()
+        paintActivityShare()
+    }
+
+    /** 상위 활동 공유 토글 변경: 저장하고 서버·오버레이에 바로 반영한다. */
     private fun onActivityShareToggled(share: Boolean) {
         Prefs.setShareActivity(this, share)
         Prefs.setActivitySyncDirty(this, true)
@@ -237,19 +277,32 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val detailShare = Prefs.shareActivityDetail(this)
+        activityDetailSwitch?.let { switch ->
+            if (switch.isChecked != detailShare) {
+                switch.setOnCheckedChangeListener(null)
+                switch.isChecked = detailShare
+                switch.setOnCheckedChangeListener { _, v ->
+                    onActivityDetailToggled(v)
+                }
+            }
+        }
         val granted = UsageAccess.hasAccess(this)
         usageAccessBtn?.visibility = if (granted) View.GONE else View.VISIBLE
         activityShareNote?.text = when {
             !share ->
                 "켜면 지금 쓰는 앱이 \"카카오톡 하는 중\"처럼 자동으로 떠요. " +
-                    "그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요." +
+                    "그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요. " +
+                    "곡명 같은 세부는 아래 눈 토글을 뜬 경우에만 보여요." +
                     if (granted) "" else " 자동 감지에는 사용정보 접근이 필요해요."
             !granted ->
                 "사용정보 접근이 꺼져 있어 지금 쓰는 앱을 알 수 없어요. " +
                     "켜면 모든 앱이 이름 그대로 자동으로 보여요."
             else ->
                 "지금 쓰는 앱이 자동으로 보여요. " +
-                    "그룹 멤버가 내 캐릭터를 눌렀을 때만 떠요."
+                    "그룹 멤버가 내 캐릭터를 눌렀을 때만 떠요." +
+                    if (detailShare) " 세부까지 보이는 중이에요."
+                    else " 세부는 눈을 감아 숨기는 중이에요."
         }
     }
 
@@ -362,6 +415,7 @@ class MainActivity : Activity() {
         }
         val homePage = pageLayout()
         val groupPage = pageLayout()
+        val characterPage = pageLayout()
         val recordPage = pageLayout()
         val profilePage = pageLayout()
         var root = homePage
@@ -912,6 +966,55 @@ class MainActivity : Activity() {
             setTextColor(0xFF6F675E.toInt())
             setPadding(0, dp(4), 0, 0)
         })
+        // 상태 메시지·이모지 (오버레이 패널 프로필 탭과 같은 순서)
+        root.addView(sectionTitle("상태 메시지"))
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val statusEdit = EditText(this).apply {
+            hint = "예: 옆자리 지키는 중"
+            setText(Prefs.statusMsg(this@MainActivity))
+            setSingleLine(true)
+        }
+        statusRow.addView(
+            statusEdit,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        statusRow.addView(Button(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(8), 0, 0, 0) }
+            text = "적용"
+            setOnClickListener {
+                Prefs.setStatusMsg(this@MainActivity, statusEdit.text.toString())
+                paintHomeSummary()
+                paintProfileHeader()
+                refreshOverlay()
+                toast("상태 메시지를 바꿨어요")
+            }
+        })
+        root.addView(statusRow)
+        root.addView(sectionTitle("상태 이모지"))
+        val emojiRow = ChipFlowLayout(this)
+        emojiButtonsMain.clear()
+        listOf("🌿", "😊", "☕", "🎧", "📚", "💪", "🌙", "🔥").forEach { emoji ->
+            val btn = Button(this).apply {
+                text = emoji
+                textSize = 17f
+                setOnClickListener {
+                    Prefs.setStatusEmoji(this@MainActivity, emoji)
+                    paintEmojiButtonsMain()
+                    refreshOverlay()
+                }
+            }
+            emojiButtonsMain.add(emoji to btn)
+            emojiRow.addView(btn)
+        }
+        paintEmojiButtonsMain()
+        root.addView(emojiRow)
+        root.addView(sectionTitle("활동 · 음악 공유"))
         // 활동 공유 토글(기본 꺼짐). 켜면 지금 쓰는 앱이 자동으로
         // "카카오톡 하는 중"처럼 뜨고, 끄면 서버 문구도 지워진다.
         val shareSwitch = Switch(this).apply {
@@ -921,6 +1024,14 @@ class MainActivity : Activity() {
         }
         activityShareSwitch = shareSwitch
         root.addView(shareSwitch)
+        // 세부 눈 토글(기본 숨김): 상위와 별개로 세부만 정한다.
+        val detailSwitch = Switch(this).apply {
+            text = "세부 활동 보이기 (눈 토글, 기본 숨김)"
+            isChecked = Prefs.shareActivityDetail(this@MainActivity)
+            setOnCheckedChangeListener { _, v -> onActivityDetailToggled(v) }
+        }
+        activityDetailSwitch = detailSwitch
+        root.addView(detailSwitch)
         val shareNote = TextView(this).apply {
             textSize = 12f
             setTextColor(0xFF6F675E.toInt())
@@ -938,9 +1049,235 @@ class MainActivity : Activity() {
         usageAccessBtn = usageBtn
         root.addView(usageBtn)
         paintActivityShare()
+        root.addView(Switch(this).apply {
+            text = "음악 공유"
+            isChecked = Prefs.shareMusic(this@MainActivity)
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setShareMusic(this@MainActivity, v)
+                refreshOverlay()
+            }
+        })
+        val musicRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val musicEdit = EditText(this).apply {
+            hint = "예: 잔잔한 피아노"
+            setText(Prefs.musicText(this@MainActivity))
+            setSingleLine(true)
+        }
+        musicRow.addView(
+            musicEdit,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        musicRow.addView(Button(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(8), 0, 0, 0) }
+            text = "적용"
+            setOnClickListener {
+                val v = musicEdit.text.toString()
+                Prefs.setMusicText(this@MainActivity, v)
+                if (v.isNotBlank()) Prefs.setShareMusic(this@MainActivity, true)
+                refreshOverlay()
+                toast("음악 문구를 바꿨어요")
+            }
+        })
+        root.addView(musicRow)
 
+        // 고급 설정: 오버레이 패널 프로필 탭과 같은 말풍선·소리 항목.
+        collapsible(root, "고급 설정 · 말풍선·소리") { section ->
+            section.addView(sectionTitle("말풍선"))
+            section.addView(pctSlider(
+                "말풍선 표시 시간", 50, 200, Prefs.bubbleDurationPct(this),
+                { if (it == 100) "보통" else "$it%" },
+            ) { v -> Prefs.setBubbleDurationPct(this, v) })
+            section.addView(pctSlider(
+                "말풍선 글자 크기", 80, 140, Prefs.bubbleSizePct(this),
+                { "$it%" },
+            ) { v ->
+                Prefs.setBubbleSizePct(this, v)
+                refreshOverlay()
+            })
+            section.addView(pctSlider(
+                "말풍선 투명도", 40, 100, Prefs.bubbleAlpha(this),
+                { "$it%" },
+            ) { v ->
+                Prefs.setBubbleAlpha(this, v)
+                refreshOverlay()
+            })
+            section.addView(sectionTitle("효과음"))
+            section.addView(Switch(this).apply {
+                text = "보내기·받기·던지기 소리"
+                isChecked = Prefs.soundOn(this@MainActivity)
+                setOnCheckedChangeListener { _, v ->
+                    Prefs.setSoundOn(this@MainActivity, v)
+                }
+            })
+            section.addView(pctSlider(
+                "효과음 볼륨", 0, 100, Prefs.soundVolume(this),
+                { "$it" },
+            ) { v -> Prefs.setSoundVolume(this, v) })
+        }
+        root.addView(rowAction(
+            "오버레이 설정",
+            "홈·그룹·캐릭터·기록·프로필 패널을 화면 위에 열어요",
+            LineIcon.SETTINGS,
+        ) { openOverlaySettings() })
+
+        // ---------- 캐릭터 탭 (오버레이 패널 캐릭터 탭과 같은 구성) ----------
+        root = characterPage
         root.addView(TextView(this).apply {
-            text = "내 캐릭터"
+            text = "캐릭터"
+            textSize = 22f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        })
+        // 실제 크기·투명도 미리보기 (오버레이 패널과 동일)
+        val previewRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val charPreviewView = CharacterView(this).apply {
+            bare = true
+            pose = Pose.IDLE
+            pixel = Prefs.pixelForLevel(Prefs.sizeLevel(this@MainActivity))
+            alpha = Prefs.opacity(this@MainActivity) / 100f
+            variant = Prefs.myVariant(this@MainActivity)
+            bodyColor = Prefs.myBodyColor(this@MainActivity)
+            customArt = Prefs.appliedCustom(this@MainActivity)?.art
+        }
+        charPreview = charPreviewView
+        previewRow.addView(
+            charPreviewView,
+            LinearLayout.LayoutParams(
+                charPreviewView.spriteWidth(), charPreviewView.spriteHeight(),
+            ),
+        )
+        val previewInfo = TextView(this).apply {
+            textSize = 14f
+            setTextColor(0xFF33302B.toInt())
+            setPadding(dp(12), 0, 0, 0)
+        }
+        charPreviewInfo = previewInfo
+        previewRow.addView(
+            previewInfo,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        root.addView(previewRow)
+        val showSwitch = Switch(this).apply {
+            text = "내 캐릭터 표시"
+            isChecked = "나" !in Prefs.hiddenChars(this@MainActivity)
+            setOnCheckedChangeListener { _, v ->
+                val hidden = Prefs.hiddenChars(this@MainActivity).toMutableSet()
+                if (v) hidden.remove("나") else hidden.add("나")
+                Prefs.setHiddenChars(this@MainActivity, hidden)
+                refreshOverlay()
+            }
+        }
+        charShowSwitch = showSwitch
+        root.addView(showSwitch)
+        root.addView(sectionTitle("캐릭터 위치"))
+        val edgeRowMain = ChipFlowLayout(this)
+        edgeButtonsMain.clear()
+        listOf(
+            Edge.BOTTOM to "하단", Edge.TOP to "상단",
+            Edge.LEFT to "좌측", Edge.RIGHT to "우측",
+        ).forEach { (edge, name) ->
+            val btn = Button(this).apply {
+                text = name
+                setOnClickListener {
+                    Prefs.setEdge(this@MainActivity, edge)
+                    paintEdgeButtonsMain()
+                    refreshOverlay()
+                }
+            }
+            edgeButtonsMain.add(edge to btn)
+            edgeRowMain.addView(btn)
+        }
+        paintEdgeButtonsMain()
+        root.addView(edgeRowMain)
+        root.addView(mutedText("끌어서 이동 · 길게 누르면 내 화면에서만 고정", 12f))
+
+        val sizeNames = listOf("아주 작게", "작게", "보통", "크게", "아주 크게")
+        val sizeLabel = TextView(this).apply {
+            text = "캐릭터 크기 · ${sizeNames[Prefs.sizeLevel(this@MainActivity)]}"
+            setPadding(0, dp(16), 0, 0)
+        }
+        root.addView(sizeLabel)
+        root.addView(SeekBar(this).apply {
+            max = 4
+            progress = Prefs.sizeLevel(this@MainActivity)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    Prefs.setSizeLevel(this@MainActivity, p)
+                    sizeLabel.text = "캐릭터 크기 · ${sizeNames[p]}"
+                    paintCharacterPreviews()
+                    refreshOverlay()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        // 실제 크기 미리보기: 크기·투명도 슬라이더를 움직이면 바로 바뀐다.
+        val sizePreviewRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val sizePreviewView = CharacterView(this).apply {
+            bare = true
+            pose = Pose.IDLE
+            pixel = Prefs.pixelForLevel(Prefs.sizeLevel(this@MainActivity))
+            alpha = Prefs.opacity(this@MainActivity) / 100f
+            variant = Prefs.myVariant(this@MainActivity)
+            bodyColor = Prefs.myBodyColor(this@MainActivity)
+            customArt = Prefs.appliedCustom(this@MainActivity)?.art
+        }
+        sizePreviewChar = sizePreviewView
+        sizePreviewRow.addView(
+            sizePreviewView,
+            LinearLayout.LayoutParams(
+                sizePreviewView.spriteWidth(), sizePreviewView.spriteHeight(),
+            ),
+        )
+        sizePreviewRow.addView(TextView(this).apply {
+            text = "실제 크기 미리보기"
+            textSize = 13f
+            setTextColor(0xFF6F675E.toInt())
+            setPadding(dp(12), 0, 0, 0)
+        })
+        root.addView(sizePreviewRow)
+        val opacityLabel = TextView(this).apply {
+            text = "캐릭터 투명도 · ${Prefs.opacity(this@MainActivity)}%"
+            setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(opacityLabel)
+        root.addView(SeekBar(this).apply {
+            max = 70
+            progress = Prefs.opacity(this@MainActivity) - 30
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    Prefs.setOpacity(this@MainActivity, p + 30)
+                    opacityLabel.text = "캐릭터 투명도 · ${p + 30}%"
+                    paintCharacterPreviews()
+                    refreshOverlay()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        root.addView(Switch(this).apply {
+            text = "이름표 표시"
+            isChecked = Prefs.nameplate(this@MainActivity)
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setNameplate(this@MainActivity, v)
+                refreshOverlay()
+            }
+        })
+        root.addView(TextView(this).apply {
+            text = "내 캐릭터 고르기"
             textSize = 17f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(16), 0, dp(4))
@@ -956,8 +1293,7 @@ class MainActivity : Activity() {
                     Prefs.setMyVariant(this@MainActivity, variant)
                     Prefs.setAppliedCustom(this@MainActivity, null)
                     syncMyCharacter()
-                    paintVariantButtonsMain()
-                    paintCustomSection()
+                    paintCharacterTab()
                     paintHomeSummary()
                     paintProfileHeader()
                     refreshOverlay()
@@ -969,8 +1305,33 @@ class MainActivity : Activity() {
         paintVariantButtonsMain()
         root.addView(variantRows)
 
+        root.addView(sectionTitle("몸통 색"))
+        val colorRowMain = ChipFlowLayout(this)
+        colorButtonsMain.clear()
+        (listOf(0 to "기본") + PixelData.characterColors.map { it.second to it.first })
+            .forEach { (color, name) ->
+                val btn = Button(this).apply {
+                    text = name
+                    setOnClickListener {
+                        // 몸통 색을 고르면 프리셋으로 돌아간다(자체 캐릭터 해제).
+                        Prefs.setMyBodyColor(this@MainActivity, color)
+                        Prefs.setAppliedCustom(this@MainActivity, null)
+                        syncMyCharacter()
+                        paintCharacterTab()
+                        paintHomeSummary()
+                        paintProfileHeader()
+                        refreshOverlay()
+                    }
+                }
+                colorButtonsMain.add(color to btn)
+                colorRowMain.addView(btn)
+            }
+        paintColorButtonsMain()
+        root.addView(colorRowMain)
+
         // 자체 캐릭터: 도트 에디터로 만들거나 공유 탭에서 골라 적용한다.
         // 적용 중이면 프리셋 칩 선택이 풀리고 이 그림이 내 캐릭터가 된다.
+        root.addView(sectionTitle("내 도트 캐릭터"))
         val customCard = cardBox(UiTheme.CARD_CREAM)
         customCard.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1076,58 +1437,53 @@ class MainActivity : Activity() {
         root.addView(customCard)
         paintCustomSection()
 
-        val sizeNames = listOf("아주 작게", "작게", "보통", "크게", "아주 크게")
-        val sizeLabel = TextView(this).apply {
-            text = "캐릭터 크기 · ${sizeNames[Prefs.sizeLevel(this@MainActivity)]}"
-            setPadding(0, dp(16), 0, 0)
-        }
-        root.addView(sizeLabel)
-        root.addView(SeekBar(this).apply {
-            max = 4
-            progress = Prefs.sizeLevel(this@MainActivity)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    Prefs.setSizeLevel(this@MainActivity, p)
-                    sizeLabel.text = "캐릭터 크기 · ${sizeNames[p]}"
-                    refreshOverlay()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-        val opacityLabel = TextView(this).apply {
-            text = "캐릭터 투명도 · ${Prefs.opacity(this@MainActivity)}%"
-            setPadding(0, dp(12), 0, 0)
-        }
-        root.addView(opacityLabel)
-        root.addView(SeekBar(this).apply {
-            max = 70
-            progress = Prefs.opacity(this@MainActivity) - 30
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    Prefs.setOpacity(this@MainActivity, p + 30)
-                    opacityLabel.text = "캐릭터 투명도 · ${p + 30}%"
-                    refreshOverlay()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-        root.addView(Switch(this).apply {
-            text = "이름표 표시"
-            isChecked = Prefs.nameplate(this@MainActivity)
-            setOnCheckedChangeListener { _, v ->
-                Prefs.setNameplate(this@MainActivity, v)
-                refreshOverlay()
+        root.addView(sectionTitle("상주 주민"))
+        root.addView(mutedText(
+            "주민은 실제 사람이 아니에요. 상대 탭=말랑공, 내 캐릭터 더블탭=커지기.", 12f,
+        ))
+        residentSwitchesMain.clear()
+        NowPackage.residents.forEach { resident ->
+            val headRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, 0)
             }
-        })
+            headRow.addView(
+                TextView(this).apply {
+                    text = "${resident.emoji} ${resident.name}\n${resident.personality}"
+                    textSize = 14f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(0xFF33302B.toInt())
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            val residentSwitch = Switch(this).apply {
+                text = "표시"
+                isChecked = resident.name !in Prefs.hiddenChars(this@MainActivity)
+                setOnCheckedChangeListener { _, v ->
+                    val hidden = Prefs.hiddenChars(this@MainActivity).toMutableSet()
+                    if (v) hidden.remove(resident.name) else hidden.add(resident.name)
+                    Prefs.setHiddenChars(this@MainActivity, hidden)
+                    refreshOverlay()
+                }
+            }
+            residentSwitchesMain.add(resident.name to residentSwitch)
+            headRow.addView(residentSwitch)
+            root.addView(headRow)
+        }
         root.addView(Switch(this).apply {
             text = "조용히 모드 (자동 말풍선·답장 끄기)"
             isChecked = Prefs.quiet(this@MainActivity)
-            setOnCheckedChangeListener { _, v -> Prefs.setQuiet(this@MainActivity, v) }
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setQuiet(this@MainActivity, v)
+                refreshOverlay()
+            }
         })
 
-        collapsible(root, "고급 · 손님 카드·사용법") { section ->
+        collapsible(root, "고급 · 순서·숨기기·손님 카드") { section ->
+        section.addView(mutedText(
+            "앞뒤 순서와 특정 앱에서 숨기기는 오버레이 패널 캐릭터 탭 고급에서 바꿔요.", 12f,
+        ))
         // 손님 캐릭터 카드 (설정 패널과 같은 저장소를 쓴다)
         section.addView(TextView(this).apply {
             text = "손님 캐릭터 카드"
@@ -1214,7 +1570,7 @@ class MainActivity : Activity() {
             })
         }
         section.addView(TextView(this).apply {
-            text = "사용법: 내 캐릭터 탭=채팅, 상대 탭=말랑공, 내 캐릭터 더블탭=커지기, 길게 누르기=고정. 설정 버튼에서 대화·캐릭터·설정을 바꿔요. 첨부 버튼으로 사진·영상·파일(2MB)을 보낼 수 있어요."
+            text = "사용법: 내 캐릭터 탭=채팅, 상대 탭=말랑공, 내 캐릭터 더블탭=커지기, 길게 누르기=고정. 하단 탭(홈·그룹·캐릭터·기록·프로필)에서 설정을 바꿔요. 첨부 버튼으로 사진·영상·파일(2MB)을 보낼 수 있어요."
             textSize = 13f
             setPadding(0, dp(20), 0, 0)
             gravity = Gravity.START
@@ -1222,11 +1578,11 @@ class MainActivity : Activity() {
         }
         buildRecordUi(recordPage)
 
-        // 셸: 탭 화면(스크롤) + 하단 탭바(홈/그룹/기록/프로필).
+        // 셸: 탭 화면(스크롤) + 하단 탭바(홈/그룹/캐릭터/기록/프로필).
         val frame = FrameLayout(this).apply {
             setBackgroundColor(UiTheme.BG)
         }
-        listOf(homePage, groupPage, recordPage, profilePage).forEach { page ->
+        listOf(homePage, groupPage, characterPage, recordPage, profilePage).forEach { page ->
             val scroll = ScrollView(this).apply {
                 setBackgroundColor(UiTheme.BG)
                 addView(page)
@@ -1244,11 +1600,15 @@ class MainActivity : Activity() {
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFCF7.toInt())
-            setPadding(dp(8), dp(4), dp(8), dp(6))
+            // 아래 패딩은 선택 탭 그림자(elevation 3dp)가 창 경계에서
+            // 잘리지 않을 만큼 둔다. 시스템 내비게이션 바 인셋은
+            // shell 인셋 리스너가 아래 패딩에 더한다.
+            setPadding(dp(8), dp(6), dp(8), dp(12))
         }
         listOf(
             LineIcon.HOME to "홈", LineIcon.USERS to "그룹",
-            LineIcon.NOTE to "기록", LineIcon.USER to "프로필",
+            LineIcon.CHARACTER to "캐릭터", LineIcon.NOTE to "기록",
+            LineIcon.USER to "프로필",
         ).forEachIndexed { index, (icon, label) ->
             val iconText = LineIconView(this, icon, 0xFF6F675E.toInt()).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
@@ -1261,7 +1621,8 @@ class MainActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(0, dp(3), 0, dp(3))
+                // 라벨 아래 여백을 둬 글자 밑부분이 박스 경계에 붙지 않는다.
+                setPadding(dp(2), dp(5), dp(2), dp(5))
                 isClickable = true
                 isFocusable = true
                 contentDescription = "$label 탭"
@@ -1295,6 +1656,19 @@ class MainActivity : Activity() {
             )
         })
         shell.addView(tabBar)
+        // 제스처/버튼 내비게이션 바가 탭바 아래를 덮지 않게 인셋만큼
+        // 탭바 아래 패딩을 늘린다(버튼 밑부분 잘림 방지).
+        shell.setOnApplyWindowInsetsListener { _, insets ->
+            val navBottom = if (Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(
+                    android.view.WindowInsets.Type.navigationBars(),
+                ).bottom
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+            }
+            tabBar.setPadding(dp(8), dp(6), dp(8), dp(12) + navBottom)
+            insets
+        }
         softenTree(shell)
         setContentView(shell)
         // 첫 진입 탭 표시. 그룹 목록은 buildGroupUi가 이미 불러오므로
@@ -1417,6 +1791,9 @@ class MainActivity : Activity() {
      * 다시 그려지는 영역은 renderGroups가 다시 호출한다.
      */
     private fun softenTree(view: View) {
+        // 버튼·카드 그림자가 부모 경계에서 잘리지 않게 clip을 푼다
+        // (스크롤 뷰포트는 유지). 동적 그룹 카드도 이 경로를 탄다.
+        with(UiTheme) { view.allowShadowOverflow() }
         // 세로로 쌓인 박스 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩
         // 확보한다(이웃과 합쳐 8dp 간격). 흐름 레이아웃 안의 칩은
         // 자체 간격이 있어 건드리지 않는다.
@@ -1424,8 +1801,8 @@ class MainActivity : Activity() {
             view.parent !is ChipFlowLayout
         ) {
             (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                lp.topMargin = maxOf(lp.topMargin, dp(4))
-                lp.bottomMargin = maxOf(lp.bottomMargin, dp(4))
+                lp.topMargin = maxOf(lp.topMargin, dp(5))
+                lp.bottomMargin = maxOf(lp.bottomMargin, dp(5))
             }
         }
         when (view) {
@@ -1587,6 +1964,127 @@ class MainActivity : Activity() {
         Prefs.appliedCustom(this)?.art?.name
             ?: PixelData.variantLabels[Prefs.myVariant(this)]
             ?: Prefs.myVariant(this)
+
+    /** 탭 안 구역 제목. 오버레이 패널 label과 같은 위계로 둔다. */
+    private fun sectionTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 15f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setTextColor(0xFF33302B.toInt())
+        setPadding(0, dp(16), 0, dp(4))
+    }
+
+    /** 제목 + 값 + 슬라이더 한 묶음(오버레이 sliderRow와 같은 모양). */
+    private fun pctSlider(
+        title: String,
+        min: Int,
+        max: Int,
+        value: Int,
+        format: (Int) -> String,
+        onChange: (Int) -> Unit,
+    ): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(
+            TextView(this).apply {
+                text = title
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(0xFF33302B.toInt())
+                setPadding(0, dp(8), 0, dp(4))
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        val valueText = TextView(this).apply {
+            text = format(value)
+            textSize = 13f
+            gravity = Gravity.END
+            setTextColor(0xFF6F675E.toInt())
+            setPadding(dp(8), dp(7), 0, dp(2))
+        }
+        head.addView(valueText)
+        box.addView(head)
+        box.addView(SeekBar(this).apply {
+            this.max = max - min
+            progress = value - min
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = p + min
+                    valueText.text = format(v)
+                    onChange(v)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+        return box
+    }
+
+    private fun paintEmojiButtonsMain() {
+        val cur = Prefs.statusEmoji(this)
+        emojiButtonsMain.forEach { (emoji, btn) -> styleChip(btn, emoji == cur) }
+    }
+
+    private fun paintEdgeButtonsMain() {
+        val cur = Prefs.edge(this)
+        edgeButtonsMain.forEach { (edge, btn) -> styleChip(btn, edge == cur) }
+    }
+
+    private fun paintColorButtonsMain() {
+        val cur = Prefs.myBodyColor(this)
+        val customApplied = Prefs.appliedCustom(this) != null
+        colorButtonsMain.forEach { (color, btn) ->
+            styleChip(btn, !customApplied && color == cur)
+        }
+    }
+
+    /**
+     * 캐릭터 탭 미리보기 두 곳(상단·실제 크기)을 현재 크기·투명도·
+     * 종류·색·자체 캐릭터로 다시 그린다. 오버레이 패널과 같은 실제
+     * 픽셀 크기를 쓴다.
+     */
+    private fun paintCharacterPreviews() {
+        val applied = Prefs.appliedCustom(this)
+        listOf(charPreview, sizePreviewChar).forEach { view ->
+            view ?: return@forEach
+            view.pixel = Prefs.pixelForLevel(Prefs.sizeLevel(this))
+            view.alpha = Prefs.opacity(this) / 100f
+            view.variant = Prefs.myVariant(this)
+            view.bodyColor = Prefs.myBodyColor(this)
+            view.customArt = applied?.art
+            view.layoutParams = LinearLayout.LayoutParams(
+                view.spriteWidth(), view.spriteHeight(),
+            )
+            view.invalidate()
+        }
+        val msg = Prefs.statusMsg(this)
+        charPreviewInfo?.text = "${Prefs.statusEmoji(this)} " +
+            "${Prefs.myName(this)} · " +
+            PresenceJudge.label(effectivePresenceMain()) +
+            (if (msg.isNotBlank()) "\n$msg" else "") +
+            "\n${myVariantLabel()} 캐릭터"
+    }
+
+    /** 캐릭터 탭 전체를 현재 저장값으로 맞춘다(탭 진입·변경 직후). */
+    private fun paintCharacterTab() {
+        paintCharacterPreviews()
+        paintVariantButtonsMain()
+        paintColorButtonsMain()
+        paintEdgeButtonsMain()
+        paintCustomSection()
+        charShowSwitch?.let { switch ->
+            val want = "나" !in Prefs.hiddenChars(this)
+            if (switch.isChecked != want) switch.isChecked = want
+        }
+        val hidden = Prefs.hiddenChars(this)
+        residentSwitchesMain.forEach { (name, switch) ->
+            val want = name !in hidden
+            if (switch.isChecked != want) switch.isChecked = want
+        }
+    }
 
     /** 프리셋 칩 선택 표시. 자체 캐릭터 적용 중이면 어느 칩도 선택되지 않는다. */
     private fun paintVariantButtonsMain() {
@@ -1781,7 +2279,7 @@ class MainActivity : Activity() {
             if (Prefs.campaignOn(this)) View.VISIBLE else View.GONE
         homeTodayText?.text = todaySummaryText()
         val me = Auth.loadUser(this)
-        homeGroupText?.text = when {
+        val homeText: CharSequence = when {
             me == null -> "로그인하면 친구 캐릭터가 옆자리에 떠요"
             currentGroups.isEmpty() ->
                 "아직 그룹이 없어요. 그룹을 만들거나 그룹코드로 가입해 보세요"
@@ -1791,23 +2289,62 @@ class MainActivity : Activity() {
                     "표시 중인 친구가 없어요. 그룹 탭에서 표시를 켜 보세요"
                 } else {
                     val online = members.count { it.member.presence == "online" }
-                    buildString {
-                        append("친구 ${members.size}명 · 활동중 ${online}명")
-                        members.forEach { display ->
-                            append(
-                                "\n· ${display.member.name} — " +
-                                    GroupLogic.presenceLabel(display.member.presence),
+                    val builder = android.text.SpannableStringBuilder()
+                    builder.append("친구 ${members.size}명 · 활동중 ${online}명")
+                    members.forEach { display ->
+                        builder.append(
+                            "\n· ${display.member.name} — " +
+                                GroupLogic.presenceLabel(display.member.presence),
+                        )
+                        // 상위는 공유를 켠 친구만, 세부는 눈까지 뜬
+                        // 친구만 지금 활동이 함께 보인다. 세부 링크가
+                        // 있으면 활동 문구를 눌러 그 링크로 이동한다.
+                        val activity = AutoActivityLogic.memberActivityText(
+                            display.member.activityShare,
+                            display.member.activity,
+                            display.member.activityDetailShare,
+                            display.member.activityDetail,
+                        )
+                        if (activity != null) {
+                            val link = AutoActivityLogic.memberActivityLink(
+                                display.member.activityShare,
+                                display.member.activityDetailShare,
+                                display.member.activityDetail,
+                                display.member.activityDetailUrl,
                             )
-                            // 공유를 켠 친구만 지금 활동이 함께 보인다.
-                            val activity = display.member.activity
-                                ?.takeIf {
-                                    display.member.activityShare && it.isNotBlank()
-                                }
-                            if (activity != null) append(" · $activity")
+                            val start = builder.length
+                            builder.append(
+                                if (link != null) " · $activity 🔗" else " · $activity",
+                            )
+                            if (link != null) {
+                                builder.setSpan(
+                                    object : android.text.style.ClickableSpan() {
+                                        override fun onClick(widget: View) {
+                                            runCatching {
+                                                startActivity(
+                                                    Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        Uri.parse(link),
+                                                    ),
+                                                )
+                                            }.onFailure {
+                                                toast("링크를 열지 못했어요")
+                                            }
+                                        }
+                                    },
+                                    start, builder.length,
+                                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                                )
+                            }
                         }
                     }
+                    builder
                 }
             }
+        }
+        homeGroupText?.apply {
+            text = homeText
+            movementMethod = android.text.method.LinkMovementMethod.getInstance()
         }
     }
 
@@ -1887,15 +2424,24 @@ class MainActivity : Activity() {
         }
         page.addView(presenceRow)
         page.addView(mutedText("자동이면 화면 사용에 따라 바뀌어요.", 12f).apply {
-            setPadding(0, dp(6), 0, dp(12))
+            setPadding(0, dp(6), 0, dp(4))
         })
-
-        // 오버레이 설정 패널 진입 (기존 패널을 그대로 연다)
-        page.addView(rowAction(
-            "오버레이 설정",
-            "캐릭터·채팅·기록 패널을 화면 위에 열어요",
-            LineIcon.SETTINGS,
-        ) { openOverlaySettings() })
+        page.addView(sectionTitle("자리비움까지 (자동)"))
+        val awayRow = ChipFlowLayout(this)
+        awayButtonsMain.clear()
+        listOf(0, 3, 5, 10, 30).forEach { minutes ->
+            val btn = Button(this).apply {
+                text = if (minutes == 0) "끔" else "${minutes}분"
+                setOnClickListener {
+                    Prefs.setAwayMinutes(this@MainActivity, minutes)
+                    paintProfileHeader()
+                    refreshOverlay()
+                }
+            }
+            awayButtonsMain.add(minutes to btn)
+            awayRow.addView(btn)
+        }
+        page.addView(awayRow)
     }
 
     private fun paintProfileHeader() {
@@ -1912,6 +2458,11 @@ class MainActivity : Activity() {
         profileTodayText?.text = todaySummaryText()
         val selectedKey = if (manual) Prefs.presence(this) else "auto"
         presenceButtons.forEach { (key, btn) -> styleChip(btn, key == selectedKey) }
+        val awayMin = Prefs.awayMinutes(this)
+        awayButtonsMain.forEach { (minutes, btn) ->
+            styleChip(btn, !manual && minutes == awayMin)
+            btn.alpha = if (manual) 0.55f else 1f
+        }
     }
 
     /** 오버레이 설정 패널 열기. 안 떠 있으면 캐릭터와 함께 띄운다. */
@@ -2041,8 +2592,8 @@ class MainActivity : Activity() {
         page.addView(campaignSub)
         paintCampaignUi()
 
-        // 캠페인 OFF(기본)에서는 기록 탭이 대화 기록이다.
-        // 감연 요소(+1/-1·개수·최근 7일)는 캠페인 ON일 때만 보인다.
+        // 기록 탭 구성은 오버레이 패널과 같다: 감연 캠페인, (ON이면)
+        // 오늘 기록·가림·최근 7일, 맨 아래 대화 기록(항상 보인다).
         val chatSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -2053,7 +2604,6 @@ class MainActivity : Activity() {
         recordChatText = chatText
         chatCard.addView(chatText)
         chatSection.addView(chatCard)
-        page.addView(chatSection)
 
         val quitSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2135,6 +2685,7 @@ class MainActivity : Activity() {
         quitSection.addView(recentCard)
 
         quitSection.addView(mutedText(OverlayService.QUIT_NOTICE, 12f))
+        page.addView(chatSection)
     }
 
     private fun paintRecord() {
@@ -2146,25 +2697,23 @@ class MainActivity : Activity() {
             QuitMode.QUIT -> "감연 캠페인 · 끊는 중이에요"
             QuitMode.MESSENGER -> "친구와 나눈 한마디예요"
         }
-        recordChatSection?.visibility = if (messenger) View.VISIBLE else View.GONE
+        recordChatSection?.visibility = View.VISIBLE
         recordQuitSection?.visibility = if (messenger) View.GONE else View.VISIBLE
-        if (messenger) {
-            val entries = Prefs.chatHistory(this).takeLast(50)
-            recordChatText?.text = if (entries.isEmpty()) {
-                "아직 대화가 없어요.\n내 캐릭터를 눌러 한마디를 보내 보세요."
-            } else {
-                val fmt = DateTimeFormatter.ofPattern("M/d HH:mm")
-                entries.joinToString("\n") { e ->
-                    val whenText = Instant.ofEpochMilli(e.time)
-                        .atZone(ZoneId.systemDefault()).format(fmt)
-                    val body = if (e.kind == "file") {
-                        "[파일] " + (e.attachment?.fileName ?: e.text)
-                    } else e.text
-                    "$whenText  ${e.name}: $body"
-                }
+        val entries = Prefs.chatHistory(this).takeLast(50)
+        recordChatText?.text = if (entries.isEmpty()) {
+            "아직 대화가 없어요.\n내 캐릭터를 눌러 한마디를 보내 보세요."
+        } else {
+            val fmt = DateTimeFormatter.ofPattern("M/d HH:mm")
+            entries.joinToString("\n") { e ->
+                val whenText = Instant.ofEpochMilli(e.time)
+                    .atZone(ZoneId.systemDefault()).format(fmt)
+                val body = if (e.kind == "file") {
+                    "[파일] " + (e.attachment?.fileName ?: e.text)
+                } else e.text
+                "$whenText  ${e.name}: $body"
             }
-            return
         }
+        if (messenger) return
         recordCoverSwitch?.isChecked = Prefs.coverMode(this)
         val cover = Prefs.coverMode(this)
         val now = System.currentTimeMillis()
@@ -2658,6 +3207,13 @@ class MainActivity : Activity() {
                         // 공유 여부만 맞춘다. 서버 활동 문구는 자동 감지
                         // 결과일 수 있어 수동 문구로 받아오지 않는다.
                         Prefs.setShareActivity(this, meMember.activityShare)
+                        // 세부 허용은 실효값(상위+눈)이라 상위가 켜진
+                        // 경우에만 눈 선호로 받아온다.
+                        if (meMember.activityShare) {
+                            Prefs.setShareActivityDetail(
+                                this, meMember.activityDetailShare,
+                            )
+                        }
                     }
                 }
                 runOnUiThread {
@@ -3156,8 +3712,8 @@ class MainActivity : Activity() {
         paintCampaignUi()
         paintHomeSummary()
         paintProfileHeader()
-        paintVariantButtonsMain()
-        paintCustomSection()
+        paintCharacterTab()
+        paintEmojiButtonsMain()
         paintRecord()
         // 사용정보 접근 설정에서 돌아왔을 수 있어 안내·버튼을 다시 그린다.
         paintActivityShare()
@@ -3215,11 +3771,12 @@ class MainActivity : Activity() {
     companion object {
         /** 오버레이 설정의 그룹 카드에서 그룹 탭으로 바로 이동할 때 쓴다. */
         const val EXTRA_OPEN_GROUP = "openGroup"
-        private const val STATE_TAB = "stateTab"
+        private const val STATE_TAB = "stateTab5"
         private const val TAB_HOME = 0
         private const val TAB_GROUP = 1
-        private const val TAB_RECORD = 2
-        private const val TAB_PROFILE = 3
+        private const val TAB_CHARACTER = 2
+        private const val TAB_RECORD = 3
+        private const val TAB_PROFILE = 4
         private const val TAG_STYLED = "morakStyled"
         /** 도트 에디터·캐릭터 공유 화면 요청 코드. */
         private const val REQUEST_CHARACTER = 42

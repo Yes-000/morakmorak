@@ -500,6 +500,14 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
   transition: transform 0.2s cubic-bezier(0.2, 1.2, 0.4, 1);
 }
 .switch.on .switch-knob { transform: translateX(21px); }
+/* 세부 활동 눈 토글: 뜬 눈=세부 보임, 감은 눈=세부 숨김(상위는 그대로) */
+.activity-eye-btn {
+  flex: none; width: 44px; height: 44px; border-radius: 50%;
+  background: var(--primary-soft); border: 0; color: var(--muted);
+  display: grid; place-items: center; cursor: pointer;
+}
+.activity-eye-btn[aria-pressed='true'] { color: var(--primary); }
+.activity-bubble-link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .segmented {
   display: flex; flex-wrap: wrap; gap: 3px;
   background: var(--panel-soft); border: 1px solid var(--line);
@@ -1422,12 +1430,12 @@ html[data-theme='dark'] .tabbar { box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.
 .home-me-name {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 16.5px; font-weight: 800; letter-spacing: -0.02em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: normal; overflow: visible; overflow-wrap: anywhere; word-break: keep-all;
 }
 .home-me-presence { font-size: 12px; font-weight: 700; color: var(--muted); }
 .home-me-status {
   font-size: 12.5px; color: var(--muted);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: normal; overflow: visible; overflow-wrap: anywhere; word-break: keep-all;
 }
 .home-today-card {
   flex: 1; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0;
@@ -1447,7 +1455,7 @@ html[data-theme='dark'] .tabbar { box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.
 .home-group-text { display: flex; flex-direction: column; gap: 0; flex: 1; min-width: 0; }
 .home-group-text strong {
   font-size: 14.5px; font-weight: 800;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: normal; overflow: visible; overflow-wrap: anywhere; word-break: keep-all;
 }
 .home-group-text span { font-size: 12.5px; color: var(--muted); }
 .home-card-arrow { display: grid; place-items: center; color: var(--muted); flex: none; }
@@ -1652,7 +1660,7 @@ details.advanced > summary {
 /* ── 설정 Sidey 구조 (SIDEY_IA) ──
    왼쪽 아이콘 레일 + 큰 제목 + 한 줄 설명 + 카드형 행.
    좁은 화면(<=359px)에서는 레일이 상단 가로 스크롤 카테고리가 된다.
-   하단 탭바(홈/그룹/기록/프로필)는 그대로 유지된다. */
+   하단 탭바(홈/그룹/캐릭터/기록/프로필)는 그대로 유지된다. */
 .settings-eyebrow {
   margin: 6px 0 0; font-size: 13px; font-weight: 800;
   letter-spacing: 0.04em; color: var(--muted);
@@ -3077,3 +3085,36 @@ html[data-theme='dark'] {
 }
 .group-member-avatar { width: 60px; height: 60px; padding-top: 6px; }
 .group-member-avatar { overflow: hidden; }
+
+/* ── 버튼 밑부분 잘림 방지 + 실제 크기 미리보기 (2026-12-19) ──
+   고정 높이 버튼은 글씨 줄 높이가 기기 폰트에서 커지면 밑이 잘린다.
+   높이는 min-height로만 두고, 줄 높이·아래 패딩에 여유를 준다.
+   하단 탭바 실제 높이에 맞춰 clearance 변수도 키운다. */
+:root { --tabbar-height: 70px; }
+.tabbar { padding: 7px 8px; }
+.tabbar-btn { padding: 6px 14px 7px; gap: 2px; line-height: 1.35; overflow: visible; }
+.tabbar-label { line-height: 1.35; padding-bottom: 1px; }
+button { overflow: visible; }
+.primary, .group-form-card .primary { height: auto; min-height: 56px; line-height: 1.4; padding-bottom: 12px; }
+.segment, .chip, .sub-btn, .text-btn, .settings-rail-btn, .studio-action-btn,
+.editor-tool-btn, .group-entry-card, .home-card, .profile-record-card {
+  line-height: 1.4;
+}
+.segment { padding-bottom: 9px; }
+.settings-rail-btn { padding-bottom: 8px; }
+.settings-rail-label { line-height: 1.35; padding-bottom: 1px; }
+/* 스크롤 끝 카드·버튼 그림자가 탭바/화면 밑에 잘리지 않게 여백 확보 */
+.screen { padding-bottom: 12px; }
+.settings-content { padding-bottom: 16px; }
+/* 크기·불투명도 카드 안 실제 크기 미리보기 */
+.size-preview {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 10px; min-height: 76px;
+  background: color-mix(in srgb, var(--primary-soft) 45%, var(--panel));
+  border: 1px solid var(--line); border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), var(--shadow-card);
+}
+.size-preview-label {
+  font-size: 13px; font-weight: 700; color: var(--muted);
+  line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all;
+}

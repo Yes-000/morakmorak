@@ -138,7 +138,9 @@ export function Friends(props: {
         </div>
         <p className="hint">
           {props.prefs.statusEmoji} {props.prefs.statusMessage || '옆자리를 지키는 중'}
-          {props.prefs.musicShare && props.prefs.musicTitle.trim()
+          {state.settings.activityShare &&
+          state.settings.activityDetailShare &&
+          props.prefs.musicShare && props.prefs.musicTitle.trim()
             ? ` · ♪ ${props.prefs.musicTitle.trim()}`
             : ''}
           {' '}—{' '}

@@ -693,22 +693,22 @@ fun main() {
 
     // --- 설정 탭 위계 판정 ---
     checkEq(
-        "캠페인 ON 탭 순서 오늘 기록 첫째",
+        "탭 순서 앱과 같은 홈/그룹/캐릭터/기록/프로필",
         OverlayLogic.settingsTabOrderKeys(messengerOnly = false),
-        listOf("RECORD", "HISTORY", "CHARACTER", "SETTINGS"),
+        listOf("HOME", "GROUP", "CHARACTER", "RECORD", "PROFILE"),
     )
     checkEq(
-        "캠페인 OFF면 기록 탭 자체가 없음",
+        "캠페인 OFF여도 기록 탭 있음(대화 기록 표시)",
         OverlayLogic.settingsTabOrderKeys(messengerOnly = true),
-        listOf("HISTORY", "CHARACTER", "SETTINGS"),
+        listOf("HOME", "GROUP", "CHARACTER", "RECORD", "PROFILE"),
     )
     checkEq(
-        "캠페인 ON 기본 탭 오늘 기록",
-        OverlayLogic.defaultSettingsTabKey(messengerOnly = false), "RECORD",
+        "기본 탭 홈",
+        OverlayLogic.defaultSettingsTabKey(messengerOnly = false), "HOME",
     )
     checkEq(
-        "캠페인 OFF 기본 탭 대화",
-        OverlayLogic.defaultSettingsTabKey(messengerOnly = true), "HISTORY",
+        "캠페인 OFF 기본 탭도 홈",
+        OverlayLogic.defaultSettingsTabKey(messengerOnly = true), "HOME",
     )
     val plusAt = ms(fri, 15, 0)
     check(

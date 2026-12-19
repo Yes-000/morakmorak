@@ -18,7 +18,12 @@ import { LineIcon, type LineIconName } from './LineIcon';
 import { CounterButtons, CountBars, Footprints } from './Counter';
 import { FileBubble } from './FileBubble';
 import { validateNickname } from './stageRules';
-import { buildActivityText } from './activitySync';
+import {
+  buildActivityDetail,
+  buildActivityText,
+  composeActivityText,
+  detailLinkFor,
+} from './activitySync';
 import {
   errorMessage,
   type AuthUser,
@@ -101,9 +106,15 @@ export interface SettingsProps {
   swirl: boolean;
   onToggleSwirl: () => void;
   activityShare: boolean;
-  /** 서버에 저장된 현재 활동 문구(자동 감지 기기가 보낸 문구일 수 있다). */
+  /** 세부 보이기 눈 토글(기본 숨김). 상위가 켜져 있어도 감으면 세부만 숨는다. */
+  activityDetailShare: boolean;
+  /** 서버에 저장된 현재 상위 활동 문구(자동 감지 기기가 보낸 문구일 수 있다). */
   serverActivity?: string | null;
+  /** 서버에 저장된 세부 문구(눈을 뜬 경우에만 온다). */
+  serverActivityDetail?: string | null;
+  serverActivityDetailUrl?: string | null;
   onToggleActivityShare: () => void;
+  onToggleActivityDetailShare: () => void;
   /** 로그인 여부(닉네임·활동 동기화 안내). */
   loggedIn: boolean;
   /** 닉네임 저장(검증+로컬 반영+로그인 시 서버 동기화). 성공 문구를 돌려준다. */
@@ -307,6 +318,7 @@ function SliderControl(props: {
 /**
  * 캐릭터 미리보기: 활동 알약(호버·탭할 때 보이는 모습) + 캐릭터 +
  * 이름표 알약(상태 점 + 활동 아이콘 + 닉네임 · 나).
+ * 캐릭터는 무대 실제 크기(기준 56px × 배율)와 불투명도 그대로다.
  * 내 프로필·표시 카테고리가 함께 쓴다.
  */
 function CharacterPreview(props: {
@@ -317,8 +329,31 @@ function CharacterPreview(props: {
   swirl: boolean;
   effectivePresence: Presence;
   activityShare: boolean;
+  activityDetailShare: boolean;
+  serverActivity?: string | null;
+  serverActivityDetail?: string | null;
+  serverActivityDetailUrl?: string | null;
 }) {
   const { prefs } = props;
+  // 미리보기 = 상대 시점 그대로. 서버 문구(다른 기기 자동 감지)가
+  // 있으면 그걸 보여준다.
+  const previewDetail = props.activityDetailShare
+    ? (props.serverActivity
+        ? (props.serverActivityDetail ?? null)
+        : buildActivityDetail(prefs))
+    : null;
+  const previewText = props.activityShare
+    ? (composeActivityText(
+        props.serverActivity ?? buildActivityText(prefs),
+        previewDetail,
+      ) ?? '활동 비공개')
+    : '활동 비공개';
+  const previewLink = props.activityShare
+    ? detailLinkFor(
+        previewDetail,
+        props.serverActivity ? props.serverActivityDetailUrl : prefs.musicUrl,
+      )
+    : null;
   const name = props.profileName.trim() || '나';
   return (
     <div
@@ -334,7 +369,7 @@ function CharacterPreview(props: {
         <Character
           bare
           label={name}
-          size={Math.round(64 * prefs.characterScale)}
+          size={Math.round(56 * prefs.characterScale)}
           bodyColor={props.cushionColor}
           variant={prefs.variant}
           custom={props.myCustom ?? null}
@@ -346,8 +381,21 @@ function CharacterPreview(props: {
           세로로만 쌓으면 양옆이 크게 비어 보였다. */}
       <span className="preview-plates">
         <span className="activity-pill preview-activity-pill">
-          {/* 실제로 서버로 보내는 한 줄 문구 그대로 미리 보여준다. */}
-          {props.activityShare ? buildActivityText(prefs) : '활동 비공개'}
+          {/* 상대에게 보이는 문구 그대로: 상위는 기본 표시, 세부는
+              눈을 뜬 경우에만 붙는다. 세부 링크가 있으면 눌러 확인한다. */}
+          {previewLink ? (
+            <a
+              className="activity-bubble-link"
+              href={previewLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="세부 링크 열기"
+            >
+              {previewText} 🔗
+            </a>
+          ) : (
+            previewText
+          )}
         </span>
         {prefs.showNameplate && (
           <span className="nameplate stage-nameplate">
@@ -356,6 +404,49 @@ function CharacterPreview(props: {
             {name} · 나
           </span>
         )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * 크기·불투명도 카드 안 실제 크기 미리보기. 상단 미리보기까지
+ * 스크롤하지 않아도 슬라이더 옆에서 무대와 같은 크기(56px 기준)와
+ * 불투명도로 바로 보인다.
+ */
+function SizePreview(props: {
+  prefs: Prefs;
+  profileName: string;
+  cushionColor: string;
+  myCustom?: AppliedCustomCharacter | null;
+  swirl: boolean;
+  effectivePresence: Presence;
+}) {
+  const { prefs } = props;
+  const targetPx = Math.round(56 * prefs.characterScale);
+  // 캐릭터는 도트 격자 정수 배율로만 그려진다(무대도 같다). 라벨은
+  // 목표값이 아니라 실제로 그려지는 폭을 적는다.
+  const grid = props.myCustom?.size ?? 28;
+  const px = grid * Math.max(1, Math.round(targetPx / grid));
+  return (
+    <div
+      className="size-preview"
+      aria-label={`실제 크기 미리보기 ${px}px, 불투명도 ${Math.round(prefs.stageOpacity * 100)}%`}
+    >
+      <span className="actor-body preview-actor" style={{ opacity: prefs.stageOpacity }}>
+        <Character
+          bare
+          label={props.profileName.trim() || '나'}
+          size={targetPx}
+          bodyColor={props.cushionColor}
+          variant={prefs.variant}
+          custom={props.myCustom ?? null}
+          swirl={props.swirl}
+          pose={props.effectivePresence === 'offline' ? 'sleep' : props.effectivePresence === 'away' ? 'doze' : 'idle'}
+        />
+      </span>
+      <span className="size-preview-label">
+        무대 실제 크기 {px}px · 불투명도 {Math.round(prefs.stageOpacity * 100)}%
       </span>
     </div>
   );
@@ -576,6 +667,21 @@ export function Settings(props: SettingsProps) {
       swirl={props.swirl}
       effectivePresence={props.effectivePresence}
       activityShare={props.activityShare}
+      activityDetailShare={props.activityDetailShare}
+      serverActivity={props.serverActivity}
+      serverActivityDetail={props.serverActivityDetail}
+      serverActivityDetailUrl={props.serverActivityDetailUrl}
+    />
+  );
+
+  const sizePreview = (
+    <SizePreview
+      prefs={prefs}
+      profileName={props.profileName}
+      cushionColor={props.cushionColor}
+      myCustom={props.myCustom}
+      swirl={props.swirl}
+      effectivePresence={props.effectivePresence}
     />
   );
 
@@ -702,24 +808,53 @@ export function Settings(props: SettingsProps) {
               </Block>
 
               <Toggle
-                icon="eye"
+                icon="activity"
                 label="현재 활동 공유"
                 desc={
                   props.activityShare
                     ? props.serverActivity &&
                       props.serverActivity !== buildActivityText(prefs)
-                      ? `켜짐 · 지금은 “${props.serverActivity}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
-                      : `켜짐 · “${buildActivityText(prefs)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
-                    : '꺼짐(기본) · 누구에게도 안 보여요.'
+                      ? `켜짐 · 지금은 “${composeActivityText(props.serverActivity, props.activityDetailShare ? props.serverActivityDetail : null)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
+                      : `켜짐 · “${composeActivityText(buildActivityText(prefs), props.activityDetailShare ? buildActivityDetail(prefs) : null)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
+                    : '꺼짐(기본) · 누구에게도 안 보여요. 켜면 앱 이름 같은 상위 활동이 기본으로 보여요.'
                 }
                 checked={props.activityShare}
                 onChange={props.onToggleActivityShare}
               />
 
+              <div className="card settings-card setting-row-card">
+                <RowHead
+                  icon={props.activityDetailShare ? 'eye' : 'eyeOff'}
+                  label="세부 활동 보이기"
+                  desc={
+                    props.activityDetailShare
+                      ? '눈 뜸 · 곡명·영상 제목 같은 세부까지 함께 보여요.'
+                      : '눈 감음(기본) · 세부만 숨고 앱 이름 같은 상위 활동은 그대로 보여요.'
+                  }
+                >
+                  <button
+                    type="button"
+                    className="icon-btn activity-eye-btn"
+                    aria-pressed={props.activityDetailShare}
+                    aria-label={
+                      props.activityDetailShare
+                        ? '세부 활동 숨기기'
+                        : '세부 활동 보이기'
+                    }
+                    onClick={props.onToggleActivityDetailShare}
+                  >
+                    <LineIcon
+                      name={props.activityDetailShare ? 'eye' : 'eyeOff'}
+                      size={22}
+                    />
+                  </button>
+                </RowHead>
+              </div>
+
               <Block
                 icon="music"
                 label="재생 중인 음악 공유"
-                desc="활동 문구 뒤에 곡을 붙여요(40자까지)."
+                desc="세부 활동이에요. 위 눈을 뜬 경우에만 곡명이 함께 보여요."
                 headControl={
                   <Switch
                     label="재생 중인 음악 공유"
@@ -739,6 +874,14 @@ export function Settings(props: SettingsProps) {
                       onChange={(e) => onPrefs({ musicTitle: e.target.value })}
                     />
                     <p className="char-count">{prefs.musicTitle.length}/40</p>
+                    <input
+                      className="text-input"
+                      value={prefs.musicUrl}
+                      maxLength={500}
+                      placeholder="곡 링크 (선택, 비우면 이름 검색으로 열려요)"
+                      aria-label="곡 링크"
+                      onChange={(e) => onPrefs({ musicUrl: e.target.value })}
+                    />
                   </>
                 )}
               </Block>
@@ -865,6 +1008,7 @@ export function Settings(props: SettingsProps) {
                   (종류·색·크기·투명도·이름표·김). 표시 탭에는
                   말풍선만 남긴다. */}
               <Block icon="expand" label="캐릭터 크기" desc="무대의 모든 캐릭터에 적용돼요.">
+                {sizePreview}
                 <SliderControl
                   label="전체 캐릭터 크기"
                   value={prefs.characterScale}
@@ -899,6 +1043,7 @@ export function Settings(props: SettingsProps) {
                 </div>
               </Block>
               <Block icon="opacity" label="캐릭터 불투명도" desc="캐릭터가 화면에 얼마나 또렷하게 보일지 정해요.">
+                {sizePreview}
                 <SliderControl
                   label="캐릭터 불투명도"
                   value={prefs.stageOpacity}

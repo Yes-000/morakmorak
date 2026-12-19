@@ -98,6 +98,7 @@ class CharacterShareActivity : Activity() {
         page.addView(shareBox)
         page.addView(myBox)
 
+        with(UiTheme) { page.allowShadowOverflow() }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             clipToPadding = false

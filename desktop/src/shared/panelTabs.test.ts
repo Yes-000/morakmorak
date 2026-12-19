@@ -8,13 +8,13 @@ import {
   settingsCategoryFromParam,
 } from './panelTabs';
 
-describe('패널 탭 홈/그룹/기록/프로필 (웹·Android와 동일)', () => {
+describe('패널 탭 홈/그룹/캐릭터/기록/프로필 (웹·Android와 동일)', () => {
   it('모든 모드에서 순서와 이름이 같다', () => {
     for (const mode of ['reduce', 'quit', 'messenger'] as const) {
       expect(panelTabsForMode(mode).map((t) => t.id))
-        .toEqual(['home', 'groups', 'records', 'profile']);
+        .toEqual(['home', 'groups', 'characters', 'records', 'profile']);
       expect(panelTabsForMode(mode).map((t) => t.label))
-        .toEqual(['홈', '그룹', '기록', '프로필']);
+        .toEqual(['홈', '그룹', '캐릭터', '기록', '프로필']);
     }
   });
 
@@ -28,6 +28,7 @@ describe('패널 탭 홈/그룹/기록/프로필 (웹·Android와 동일)', () =
     expect(panelTabFromParam('today', 'reduce')).toBe('home');
     expect(panelTabFromParam('friends', 'reduce')).toBe('groups');
     expect(panelTabFromParam('settings', 'reduce')).toBe('profile');
+    expect(panelTabFromParam('characters', 'reduce')).toBe('characters');
     expect(panelTabFromParam('records', 'reduce')).toBe('records');
     expect(panelTabFromParam('profile', 'messenger')).toBe('profile');
     expect(panelTabFromParam(null, 'quit')).toBe('home');
@@ -35,14 +36,16 @@ describe('패널 탭 홈/그룹/기록/프로필 (웹·Android와 동일)', () =
   });
 });
 
-describe('설정 카테고리 (성격별 다섯 카테고리)', () => {
-  it('순서와 이름이 다섯 카테고리와 같다', () => {
+describe('설정 카테고리 (웹 설정과 같은 순서·이름)', () => {
+  it('순서와 이름이 웹 설정 카테고리와 같다(바로 가기 키만 데스크톱 전용)', () => {
     const categories = settingsCategories();
     expect(categories.map((c) => c.id)).toEqual([
-      'profile', 'groups', 'records', 'general', 'account',
+      'profile', 'groups', 'records', 'general', 'display',
+      'layout', 'sound', 'shortcuts', 'account', 'info',
     ]);
     expect(categories.map((c) => c.label)).toEqual([
-      '내 프로필', '그룹', '기록', '일반', '계정',
+      '내 프로필', '그룹', '기록', '일반', '표시',
+      '화면 배치', '소리', '바로 가기 키', '계정', '정보',
     ]);
     // 없는 기능(선물/상점/의자/오브젝트/배경)은 카테고리로 만들지 않는다
     for (const c of categories) {
@@ -58,12 +61,12 @@ describe('설정 카테고리 (성격별 다섯 카테고리)', () => {
 
   it('?settings= 값과 개편 전 이름을 새 카테고리로 잇는다', () => {
     expect(settingsCategoryFromParam('groups')).toBe('groups');
-    // 개편 전 표시/화면 배치/소리/바로 가기 키/정보는 성격대로 잇는다
-    expect(settingsCategoryFromParam('display')).toBe('profile');
-    expect(settingsCategoryFromParam('layout')).toBe('general');
-    expect(settingsCategoryFromParam('sound')).toBe('general');
-    expect(settingsCategoryFromParam('shortcuts')).toBe('general');
-    expect(settingsCategoryFromParam('info')).toBe('general');
+    // 표시/화면 배치/소리/바로 가기 키/정보는 웹과 같은 카테고리다
+    expect(settingsCategoryFromParam('display')).toBe('display');
+    expect(settingsCategoryFromParam('layout')).toBe('layout');
+    expect(settingsCategoryFromParam('sound')).toBe('sound');
+    expect(settingsCategoryFromParam('shortcuts')).toBe('shortcuts');
+    expect(settingsCategoryFromParam('info')).toBe('info');
     expect(settingsCategoryFromParam('character')).toBe('profile');
     expect(settingsCategoryFromParam('group')).toBe('groups');
     expect(settingsCategoryFromParam('record')).toBe('records');

@@ -1,11 +1,15 @@
 package com.morakmorak.overlay
 
 /**
- * 현재 앱 자동 감지(활동 공유) 순수 규칙.
+ * 현재 앱 자동 감지(활동 공유) 순수 규칙. 활동은 2단계다.
  *
- * 활동 공유를 켠 경우에만 UsageStatsManager로 포그라운드 앱을 확인해
- * 설치된 앱 라벨 그대로 "○○ 하는 중"으로 만든다. 특정 앱 목록을
- * 하드코딩하지 않으며, UnM 자신·런처·시스템 UI만 제외한다.
+ * - 상위: 설정 탭 토글을 켠 경우에만 UsageStatsManager로 포그라운드
+ *   앱을 확인해 설치된 앱 라벨 그대로 "○○ 하는 중"으로 만든다.
+ *   켜면 기본으로 보인다. 특정 앱 목록을 하드코딩하지 않으며,
+ *   UnM 자신·런처·시스템 UI만 제외한다.
+ * - 세부: 곡명·영상 제목 같은 구체적인 내용. 눈 토글(기본 숨김)을
+ *   뜬 경우에만 보이고 서버로 보낸다. 감겨 있으면 세부 문구 자체를
+ *   만들지 않는다.
  * Android 의존성이 없어 단위 테스트로 검증한다.
  */
 object AutoActivityLogic {
@@ -134,5 +138,111 @@ object AutoActivityLogic {
         val auto = autoText?.trim()?.takeIf { it.isNotBlank() }
         val manual = manualText.trim().takeIf { it.isNotBlank() }
         return (auto ?: manual)?.take(MAX_ACTIVITY_LENGTH)
+    }
+
+    /**
+     * 서버에 보낼 세부 문구. 상위 공유와 눈 토글이 모두 켜지고 음악
+     * 공유까지 켠 경우에만 곡명을 세부로 만든다. 하나라도 꺼져 있으면
+     * null이라 세부 문구가 기기 밖으로 나가지 않는다.
+     */
+    fun outgoingDetail(
+        share: Boolean,
+        detailShare: Boolean,
+        shareMusic: Boolean,
+        musicText: String,
+    ): String? {
+        if (!share || !detailShare || !shareMusic) return null
+        val music = musicText.trim().replace(Regex("\\s+"), " ")
+            .takeIf { it.isNotBlank() } ?: return null
+        return "♪ $music".take(MAX_ACTIVITY_LENGTH).trimEnd()
+            .takeIf { it != "♪" }
+    }
+
+    /**
+     * 상대 화면·내 미리보기 한 줄. 세부 허용이 없으면 상위만,
+     * 상위가 없으면 세부만 보여준다.
+     */
+    fun composeActivity(activity: String?, detail: String?): String? {
+        val upper = activity?.trim()?.takeIf { it.isNotBlank() }
+        val lower = detail?.trim()?.takeIf { it.isNotBlank() }
+        return when {
+            upper != null && lower != null -> "$upper · $lower"
+            else -> upper ?: lower
+        }
+    }
+
+    /**
+     * 그룹 멤버 활동 표시 문구. 상위는 공유를 켠 경우에만, 세부는
+     * 눈까지 뜬 경우에만 붙인다(서버가 실어 보내도 허용 없으면 버림).
+     */
+    fun memberActivityText(
+        share: Boolean,
+        activity: String?,
+        detailShare: Boolean,
+        detail: String?,
+    ): String? {
+        if (!share) return null
+        return composeActivity(activity, if (detailShare) detail else null)
+    }
+
+    /** 세부 링크로 쓸 수 있는 주소인지. http/https만 허용한다. */
+    fun validDetailUrl(raw: String?): String? {
+        val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        if (value.length > 500 || value.any { it.isWhitespace() || it == '<' || it == '>' }) {
+            return null
+        }
+        val lower = value.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+        val host = value.substringAfter("://").substringBefore("/")
+            .substringBefore("?").substringBefore("#")
+        if (host.isBlank() || '@' in host || '.' !in host) return null
+        return value
+    }
+
+    /**
+     * 세부 이름을 눌렀을 때 열 링크. 실제 링크가 있으면 그걸, 없으면
+     * 이름 검색 링크 폴백. 세부가 없으면 링크도 없다(숨김 연동).
+     */
+    fun detailLinkFor(detail: String?, url: String?): String? {
+        val name = detail?.trim()
+            ?.removePrefix("♪")?.removePrefix("▶")?.trim()
+            ?.takeIf { it.isNotBlank() } ?: return null
+        return validDetailUrl(url)
+            ?: "https://www.youtube.com/results?search_query=" +
+                java.net.URLEncoder.encode(name, "UTF-8")
+    }
+
+    /** 멤버 세부 링크. 눈이 감겨 있으면 링크도 돌려주지 않는다. */
+    fun memberActivityLink(
+        share: Boolean,
+        detailShare: Boolean,
+        detail: String?,
+        detailUrl: String?,
+    ): String? {
+        if (!share || !detailShare) return null
+        return detailLinkFor(detail, detailUrl)
+    }
+
+    /**
+     * 미디어 세션 메타데이터를 세부 문구로 만든다. 유튜브 계열은 ▶,
+     * 그 외 음악 앱은 ♪를 붙이고 아티스트가 있으면 함께 적는다.
+     */
+    fun mediaDetailText(
+        title: String?,
+        artist: String?,
+        packageName: String,
+    ): String? {
+        val cleanTitle = title?.trim()?.replace(Regex("\\s+"), " ")
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val cleanArtist = artist?.trim()?.replace(Regex("\\s+"), " ")
+            ?.takeIf { it.isNotBlank() && it != cleanTitle }
+        val prefix = if ("youtube" in packageName.lowercase()) "▶" else "♪"
+        val body = if (cleanArtist != null && prefix == "♪") {
+            "$cleanTitle — $cleanArtist"
+        } else {
+            cleanTitle
+        }
+        return "$prefix $body".take(MAX_ACTIVITY_LENGTH).trimEnd()
+            .takeIf { it.length > 2 }
     }
 }

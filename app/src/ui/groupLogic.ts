@@ -2,6 +2,7 @@
 // 그룹 정원 5명(본인 외 초대 최대 4명), 무대 표시 그룹 최대 2개.
 import type { AttachmentMeta, ServerGroup, ServerGroupMember } from '../application/api';
 import { VARIANTS, type CharacterVariant, type Presence } from './prefs';
+import { composeActivityText, detailLinkFor } from './activitySync';
 import {
   normalizeAppliedCustomCharacter,
   type AppliedCustomCharacter,
@@ -23,18 +24,42 @@ export interface RealStageMember {
   groupName: string;
   /** 활동 공유를 켠 멤버의 현재 활동 문구. 꺼져 있으면 null(표시 금지). */
   activity: string | null;
+  /**
+   * 세부 이름을 눌렀을 때 열 링크. 세부가 숨겨져 있으면 null이라
+   * 링크도 함께 숨는다. 실제 링크가 없으면 이름 검색 링크 폴백.
+   */
+  activityLink: string | null;
 }
 
 /**
- * 멤버 활동 문구. 공유를 켠 경우에만 돌려주고, 꺼져 있으면 서버가
- * 문구를 실어 보내도 표시하지 않는다(기본 꺼짐·hover/tap 전용).
+ * 멤버 활동 문구(2단계). 상위는 공유를 켠 경우에만, 세부는 눈까지
+ * 뜬 경우에만 붙인다. 서버가 문구를 실어 보내도 허용이 없으면
+ * 표시하지 않는다(기본 꺼짐·세부 기본 숨김·hover/tap 전용).
  */
+function memberDetailAllowed(member: ServerGroupMember): boolean {
+  const share = member.activityShare ?? member.activity_share;
+  if (share !== true && share !== 1) return false;
+  const detailShare = member.activityDetailShare ?? member.activity_detail_share;
+  return detailShare === true || detailShare === 1;
+}
+
 export function memberActivity(member: ServerGroupMember): string | null {
   const share = member.activityShare ?? member.activity_share;
   const shared = share === true || share === 1;
   if (!shared) return null;
-  const activity = member.activity?.trim();
-  return activity ? activity : null;
+  return composeActivityText(
+    member.activity,
+    memberDetailAllowed(member) ? member.activityDetail : null,
+  );
+}
+
+/**
+ * 멤버 세부 링크. 눈이 감겨 있으면 서버가 링크를 실어 보내도
+ * 돌려주지 않는다(세부 숨김이면 링크도 숨김).
+ */
+export function memberActivityLink(member: ServerGroupMember): string | null {
+  if (!memberDetailAllowed(member)) return null;
+  return detailLinkFor(member.activityDetail, member.activityDetailUrl);
 }
 
 /** 무대에서 재생할 수신 이벤트(말풍선/공/커지기). */
@@ -125,6 +150,7 @@ export function visibleRealMembers(
         groupId: group.id,
         groupName: group.name,
         activity: memberActivity(member),
+        activityLink: memberActivityLink(member),
       });
     }
   }

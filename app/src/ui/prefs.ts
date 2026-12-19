@@ -40,6 +40,8 @@ export interface Prefs {
   presenceMode: PresenceMode;
   musicShare: boolean;
   musicTitle: string;
+  /** 세부(곡) 링크. 비어 있으면 이름 검색 링크로 폴백한다. */
+  musicUrl: string;
   bubbleSound: boolean;
   soundVolume: number; // 0..1
   characterScale: number; // 0.6..1.6
@@ -67,6 +69,7 @@ export const DEFAULT_PREFS: Prefs = {
   presenceMode: 'auto',
   musicShare: false,
   musicTitle: '',
+  musicUrl: '',
   bubbleSound: true,
   soundVolume: 0.6,
   characterScale: 1,

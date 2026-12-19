@@ -1,1 +1,1 @@
-{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "박스 요소를 글씨 크기에 맞게 줄이고 요소 사이 간격을 띄웠어요.", "versionCode": 42, "versionName": "0.14.13", "sha256": "442f411ff03790ec0d4b06aa7ca8c6c257069c42921b653918761e587df2fbbf"}
+{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "활동 표시를 상위/세부 2단계로 나누고 세부 링크를 눌러 볼 수 있어요. 앱과 설정 화면 구성을 홈·그룹·캐릭터·기록·프로필로 통일하고 버튼 잘림을 고쳤어요.", "versionCode": 44, "versionName": "0.14.15", "sha256": "b84efb458633baed24c69383fd76f647166f563ef76309e202130c5fa22d5858"}

@@ -31,8 +31,14 @@ export interface ServerGroupMember {
   /** 적용 중인 도트 캐릭터. 숨김·삭제됐으면 서버가 null로 내려 프리셋 폴백 */
   customCharacter?: AppliedCustomCharacter | null;
   presence?: string;
-  /** 상대가 활동 공유를 켠 경우에만 서버가 내려주는 '○○ 하는 중' 문구. 아니면 null */
+  /**
+   * 상대가 상위 활동 공유를 켠 경우에만 서버가 내려주는 '○○ 하는 중'
+   * 문구. 상대가 눈까지 뜬 경우에만 세부(곡명 등)가 뒤에 붙어 있다.
+   * 아니면 null.
+   */
   activity?: string | null;
+  /** 세부 이름 클릭 시 열 링크. 세부가 숨겨져 있으면 null. */
+  activityLink?: string | null;
 }
 
 export interface ServerGroup {
@@ -95,31 +101,122 @@ export async function putProfile(displayName: string): Promise<void> {
   }
 }
 
-/** 활동 공유 동기화: PUT /me/activity {share, activity?}. share=false면 서버 문구가 삭제된다. */
-export async function putActivity(share: boolean, activity?: string | null): Promise<void> {
+/**
+ * 세부 활동 문구. 데스크톱의 세부 원천은 직접 적은 곡명이다.
+ * 음악 공유를 끄거나 곡이 비어 있으면 세부 자체가 없다(null).
+ * 눈 토글(detailSharing)은 호출 쪽이 따로 판단한다.
+ */
+export function buildActivityDetail(
+  musicSharing: boolean,
+  musicTitle: string,
+): string | null {
+  const title = musicTitle.trim();
+  if (!musicSharing || !title) return null;
+  const detail = `♪ ${title}`
+    .replace(/[<>\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const capped = [...detail].slice(0, 40).join('').trimEnd();
+  return capped === '♪' ? null : capped;
+}
+
+/** 상대 화면·내 미리보기 한 줄: 세부 허용이 없으면 상위만 보여준다. */
+export function composeActivityText(
+  activity: string | null | undefined,
+  detail: string | null | undefined,
+): string | null {
+  const upper = activity?.trim();
+  const lower = detail?.trim();
+  if (upper && lower) return `${upper} · ${lower}`;
+  return upper || lower || null;
+}
+
+/** 세부 링크로 쓸 수 있는 주소인지. http/https만 허용한다. */
+export function validDetailUrl(raw: string | null | undefined): string | null {
+  const value = raw?.trim();
+  if (!value || value.length > 500) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (url.username || url.password || !url.hostname.includes('.')) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 세부 이름을 눌렀을 때 열 링크. 실제 링크가 있으면 그걸, 없으면
+ * 이름 검색 링크 폴백. 세부가 없으면 링크도 없다(숨김 연동).
+ */
+export function detailLinkFor(
+  detail: string | null | undefined,
+  url: string | null | undefined,
+): string | null {
+  const name = detail?.trim().replace(/^[♪▶]\s*/, '');
+  if (!name) return null;
+  return (
+    validDetailUrl(url) ??
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(name)}`
+  );
+}
+
+/**
+ * 활동 공유 동기화(2단계): PUT /me/activity.
+ * 상위를 켜면 상위 문구를, 눈까지 뜬 경우에만 세부 문구를 보낸다.
+ * 눈이 감겨 있으면 세부 문구는 보내지 않고 서버 세부도 비운다.
+ * share=false면 서버가 두 문구를 모두 삭제하고 눈 선호만 남긴다.
+ */
+export async function putActivity(
+  share: boolean,
+  activity?: string | null,
+  detailShare = false,
+  detail?: string | null,
+  detailUrl?: string | null,
+): Promise<void> {
   await call('/me/activity', {
     method: 'PUT',
-    body: share && activity ? { share, activity } : { share },
+    body: share
+      ? {
+          share,
+          ...(activity ? { activity } : {}),
+          detailShare,
+          detail: detailShare ? (detail ?? null) : null,
+          detailUrl: detailShare ? (detailUrl ?? null) : null,
+        }
+      : { share, detailShare },
   });
 }
 
 export interface ActivitySyncState {
   sharing: boolean;
   label: string | null;
+  detailSharing: boolean;
+  detail: string | null;
+  detailUrl: string | null;
 }
 
 /**
  * 서버에 PUT /me/activity를 보내야 하는지 정한다.
- * - 공유 켜짐: 문구가 바뀔 때 보낸다(처음 켠 경우 포함).
+ * - 공유 켜짐: 상위 문구·눈 토글·세부 중 하나라도 바뀌면 보낸다.
  * - 공유 켜짐 → 꺼짐 전환: 삭제 PUT을 한 번 보낸다.
  * - 처음부터 꺼짐(앱 시작 등): 보내지 않는다. 다른 기기에서 켠 공유를
- *   데스크톱 시작만으로 지우지 않기 위해서다.
+ *   데스크톱 시작만으로 지우지 않기 위해서다. 눈만 바꾼 경우도 상위가
+ *   꺼져 있으면 보내지 않는다(선호는 로컬에 남아 켤 때 함께 간다).
  */
 export function shouldSyncActivity(
   prev: ActivitySyncState | null,
   next: ActivitySyncState,
 ): boolean {
-  if (next.sharing) return prev === null || !prev.sharing || prev.label !== next.label;
+  if (next.sharing) {
+    return (
+      prev === null || !prev.sharing ||
+      prev.label !== next.label ||
+      prev.detailSharing !== next.detailSharing ||
+      prev.detail !== next.detail ||
+      prev.detailUrl !== next.detailUrl
+    );
+  }
   return prev !== null && prev.sharing;
 }
 
@@ -143,8 +240,30 @@ export function parseServerGroup(item: unknown): ServerGroup | null {
           characterColor: typeof m.characterColor === 'string' ? m.characterColor : undefined,
           customCharacter: normalizeAppliedCustomCharacter(m.customCharacter),
           presence: typeof m.presence === 'string' ? m.presence : undefined,
+          // 상위는 공유를 켠 경우에만, 세부는 눈까지 뜬 경우에만 붙인다.
+          // 서버가 이미 걸러 보내지만, 허용 필드가 없으면 세부도 버린다.
           activity:
-            typeof m.activity === 'string' && m.activity.trim() ? m.activity : null,
+            m.activityShare === true || m.activityShare === 1
+              ? composeActivityText(
+                  typeof m.activity === 'string' ? m.activity : null,
+                  (m.activityDetailShare === true || m.activityDetailShare === 1) &&
+                    typeof m.activityDetail === 'string'
+                    ? m.activityDetail
+                    : null,
+                )
+              : null,
+          // 링크도 세부와 같은 게이트: 눈이 감기면 링크도 숨긴다.
+          activityLink:
+            (m.activityShare === true || m.activityShare === 1) &&
+            (m.activityDetailShare === true || m.activityDetailShare === 1) &&
+            typeof m.activityDetail === 'string'
+              ? detailLinkFor(
+                  m.activityDetail,
+                  typeof m.activityDetailUrl === 'string'
+                    ? m.activityDetailUrl
+                    : null,
+                )
+              : null,
         }))
     : [];
   return {

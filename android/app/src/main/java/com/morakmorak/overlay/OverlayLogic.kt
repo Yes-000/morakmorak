@@ -108,18 +108,14 @@ object OverlayLogic {
     // ---------- PLAN_MAIN_FEEL: 위계 재배열 (기능 추가 없음) ----------
 
     /**
-     * 설정 탭 순서(키 이름). 기본은 메신저 중심이라 감연 캠페인이
-     * 꺼져 있으면 기록(감연) 탭 자체가 없고 대화가 첫 번째다.
-     * 캠페인을 켰을 때만 오늘 기록이 첫 번째로 나타난다.
+     * 설정 탭 순서(키 이름). 앱 하단 탭과 같은 홈/그룹/캐릭터/기록/
+     * 프로필로 고정한다. 감연 캠페인이 꺼져 있어도 기록 탭은 있고,
+     * 그 안에서 대화 기록이 보인다.
      */
     fun settingsTabOrderKeys(messengerOnly: Boolean): List<String> =
-        if (messengerOnly) {
-            listOf("HISTORY", "CHARACTER", "SETTINGS")
-        } else {
-            listOf("RECORD", "HISTORY", "CHARACTER", "SETTINGS")
-        }
+        listOf("HOME", "GROUP", "CHARACTER", "RECORD", "PROFILE")
 
-    /** 설정을 열 때 기본으로 뜰 탭 키. 캠페인 켜짐이면 오늘 기록, 아니면 대화. */
+    /** 설정을 열 때 기본으로 뜰 탭 키. 앱 첫 화면과 같은 홈이다. */
     fun defaultSettingsTabKey(messengerOnly: Boolean): String =
         settingsTabOrderKeys(messengerOnly).first()
 

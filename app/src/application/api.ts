@@ -28,8 +28,14 @@ export interface AuthUser {
   friendCode: string;
   /** 활동 공유 여부(서버 원본, 기본 꺼짐). 다른 기기 자동 감지가 켰을 수 있다. */
   activityShare?: boolean;
-  /** 공유를 켠 경우에만 현재 활동 문구, 아니면 null. */
+  /** 공유를 켠 경우에만 현재 상위 활동 문구, 아니면 null. */
   activity?: string | null;
+  /** 세부 활동 눈 토글 선호(서버 원본, 기본 숨김). 상위가 꺼져도 유지된다. */
+  activityDetailShare?: boolean;
+  /** 상위+눈을 모두 켠 경우에만 세부 문구, 아니면 null. */
+  activityDetail?: string | null;
+  /** 세부 링크. 세부와 같은 게이트라 눈이 감기면 null이다. */
+  activityDetailUrl?: string | null;
   /** 프리셋 캐릭터 종류/색(커스텀 적용 중이어도 폴백으로 유지된다). */
   characterVariant?: string;
   characterColor?: string;
@@ -46,6 +52,10 @@ export interface ServerFriend {
   /** 수락된 친구이고 상대가 활동 공유를 켠 경우에만 문구가 온다. */
   activityShare?: boolean;
   activity?: string | null;
+  /** 세부까지 허용한 경우에만 세부 문구가 온다(기본 숨김). */
+  activityDetailShare?: boolean;
+  activityDetail?: string | null;
+  activityDetailUrl?: string | null;
 }
 export interface AttachmentMeta {
   id: string;
@@ -130,8 +140,15 @@ export interface ServerGroupMember {
   /** 활동 공유 여부. 꺼져 있으면 activity는 null로 온다(서버 계약). */
   activityShare?: boolean | number | null;
   activity_share?: boolean | number | null;
-  /** 공유를 켠 경우에만 현재 활동 문구, 아니면 null. */
+  /** 공유를 켠 경우에만 현재 상위 활동 문구, 아니면 null. */
   activity?: string | null;
+  /** 세부 허용 실효값. 꺼져 있으면 activityDetail은 null로 온다. */
+  activityDetailShare?: boolean | number | null;
+  activity_detail_share?: boolean | number | null;
+  /** 상위+세부를 모두 허용한 경우에만 세부 문구, 아니면 null. */
+  activityDetail?: string | null;
+  /** 세부 링크. 눈이 감기면 null로 온다. */
+  activityDetailUrl?: string | null;
 }
 export interface ServerGroup {
   id: string;
@@ -420,13 +437,37 @@ export const api = {
     return name;
   },
   /**
-   * 활동 공유 동기화. 켜면 현재 활동 문구를 보내고, 끄면 share:false만
-   * 보내 서버가 숨기게 한다(문구는 보내지 않는다).
+   * 활동 공유 동기화(2단계). 상위를 켜면 상위 문구를, 눈까지 뜬
+   * 경우에만 세부 문구를 보낸다. 눈이 감겨 있으면 세부 문구는 아예
+   * 보내지 않고 detailShare:false로 서버 세부도 비운다. 상위를 끄면
+   * share:false와 눈 선호만 보내 문구는 서버가 삭제하게 한다.
    */
-  setActivity: (share: boolean, activity?: string) =>
-    call<{ ok: boolean; activityShare: boolean; activity: string | null }>('/me/activity', {
+  setActivity: (
+    share: boolean,
+    activity?: string,
+    detailShare = false,
+    detail?: string | null,
+    detailUrl?: string | null,
+  ) =>
+    call<{
+      ok: boolean;
+      activityShare: boolean;
+      activity: string | null;
+      activityDetailShare: boolean;
+      activityDetail: string | null;
+      activityDetailUrl: string | null;
+    }>('/me/activity', {
       method: 'PUT',
-      body: share ? { share: true, activity: activity ?? '' } : { share: false },
+      body: share
+        ? {
+            share: true,
+            activity: activity ?? '',
+            detailShare,
+            detail: detailShare ? (detail ?? null) : null,
+            // 링크도 세부와 같은 게이트: 눈이 감기면 보내지 않는다.
+            detailUrl: detailShare ? (detailUrl ?? null) : null,
+          }
+        : { share: false, detailShare },
     }),
   /**
    * 첨부 업로드: raw body + x-file-name/x-mime-type 헤더,

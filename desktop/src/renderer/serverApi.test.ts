@@ -1,37 +1,62 @@
 import { describe, expect, it } from 'vitest';
-import { parseServerGroup, shouldSyncActivity } from './serverApi';
+import {
+  buildActivityDetail,
+  composeActivityText,
+  detailLinkFor,
+  parseServerGroup,
+  shouldSyncActivity,
+} from './serverApi';
 
 describe('shouldSyncActivity', () => {
   it('처음부터 꺼져 있으면 서버에 보내지 않는다(다른 기기 공유를 지우지 않음)', () => {
-    expect(shouldSyncActivity(null, { sharing: false, label: null })).toBe(false);
+    expect(shouldSyncActivity(null, { sharing: false, label: null, detailSharing: false, detail: null, detailUrl: null })).toBe(false);
     expect(
-      shouldSyncActivity({ sharing: false, label: null }, { sharing: false, label: null }),
+      shouldSyncActivity({ sharing: false, label: null, detailSharing: false, detail: null, detailUrl: null }, { sharing: false, label: null, detailSharing: false, detail: null, detailUrl: null }),
     ).toBe(false);
   });
 
   it('공유를 켜면 보내고, 문구가 바뀔 때만 다시 보낸다', () => {
     expect(
-      shouldSyncActivity({ sharing: false, label: null }, { sharing: true, label: null }),
+      shouldSyncActivity({ sharing: false, label: null, detailSharing: false, detail: null, detailUrl: null }, { sharing: true, label: null, detailSharing: false, detail: null, detailUrl: null }),
     ).toBe(true);
     expect(
       shouldSyncActivity(
-        { sharing: true, label: 'Chrome 하는 중' },
-        { sharing: true, label: '카카오톡 하는 중' },
+        { sharing: true, label: 'Chrome 하는 중', detailSharing: false, detail: null, detailUrl: null },
+        { sharing: true, label: '카카오톡 하는 중', detailSharing: false, detail: null, detailUrl: null },
       ),
     ).toBe(true);
     expect(
       shouldSyncActivity(
-        { sharing: true, label: '카카오톡 하는 중' },
-        { sharing: true, label: '카카오톡 하는 중' },
+        { sharing: true, label: '카카오톡 하는 중', detailSharing: false, detail: null, detailUrl: null },
+        { sharing: true, label: '카카오톡 하는 중', detailSharing: false, detail: null, detailUrl: null },
       ),
     ).toBe(false);
+  });
+
+  it('눈 토글·세부만 바뀌어도 보내고, 상위가 꺼져 있으면 눈만으로는 안 보낸다', () => {
+    const on = {
+      sharing: true, label: 'YouTube 하는 중',
+      detailSharing: false, detail: null, detailUrl: null,
+    };
+    expect(shouldSyncActivity(on, {
+      ...on, detailSharing: true, detail: '♪ 어떤 영상',
+      detailUrl: 'https://www.youtube.com/watch?v=abc',
+    })).toBe(true);
+    expect(shouldSyncActivity(
+      { ...on, detailSharing: true, detail: '♪ 어떤 영상', detailUrl: null },
+      { ...on, detailSharing: true, detail: '♪ 다른 영상', detailUrl: null },
+    )).toBe(true);
+    expect(shouldSyncActivity(
+      { sharing: false, label: null, detailSharing: false, detail: null, detailUrl: null },
+      { sharing: false, label: null, detailSharing: true, detail: null, detailUrl: null },
+    )).toBe(false);
   });
 
   it('켜짐에서 꺼짐으로 바뀌면 삭제 PUT을 보낸다', () => {
     expect(
       shouldSyncActivity(
-        { sharing: true, label: '카카오톡 하는 중' },
-        { sharing: false, label: null },
+        { sharing: true, label: '카카오톡 하는 중', detailSharing: false, detail: null, detailUrl: null },
+        { sharing: false, label: null, detailSharing: false, detail: null, detailUrl: null },
       ),
     ).toBe(true);
   });
@@ -43,7 +68,10 @@ describe('parseServerGroup', () => {
       id: 'g1',
       name: '그룹',
       members: [
-        { id: 'u1', name: '친구', role: 'member', activity: '카카오톡 하는 중' },
+        {
+          id: 'u1', name: '친구', role: 'member',
+          activityShare: true, activity: '카카오톡 하는 중',
+        },
         { id: 'u2', name: '다른친구', role: 'member', activity: null },
         { id: 'u3', name: '셋째', role: 'member' },
       ],
@@ -51,6 +79,70 @@ describe('parseServerGroup', () => {
     expect(group?.members[0].activity).toBe('카카오톡 하는 중');
     expect(group?.members[1].activity).toBeNull();
     expect(group?.members[2].activity).toBeNull();
+  });
+
+  it('세부는 눈을 뜬 멤버만 상위 뒤에 붙는다', () => {
+    const group = parseServerGroup({
+      id: 'g1',
+      name: '그룹',
+      members: [
+        {
+          id: 'u1', name: '눈뜬친구', role: 'member',
+          activityShare: true, activity: 'YouTube 하는 중',
+          activityDetailShare: true, activityDetail: '♪ 어떤 영상',
+          activityDetailUrl: 'https://www.youtube.com/watch?v=abc',
+        },
+        {
+          id: 'u2', name: '눈감은친구', role: 'member',
+          activityShare: true, activity: 'YouTube 하는 중',
+          activityDetailShare: false, activityDetail: '♪ 어떤 영상',
+          activityDetailUrl: 'https://www.youtube.com/watch?v=abc',
+        },
+        {
+          id: 'u3', name: '비공개친구', role: 'member',
+          activityShare: false, activity: 'YouTube 하는 중',
+          activityDetailShare: true, activityDetail: '♪ 어떤 영상',
+        },
+      ],
+    });
+    expect(group?.members[0].activity).toBe('YouTube 하는 중 · ♪ 어떤 영상');
+    expect(group?.members[0].activityLink)
+      .toBe('https://www.youtube.com/watch?v=abc');
+    expect(group?.members[1].activity).toBe('YouTube 하는 중');
+    // 세부 숨김이면 링크도 숨는다.
+    expect(group?.members[1].activityLink).toBeNull();
+    expect(group?.members[2].activity).toBeNull();
+    expect(group?.members[2].activityLink).toBeNull();
+  });
+});
+
+describe('buildActivityDetail/composeActivityText', () => {
+  it('곡명은 세부로 분리되고 40자 상한을 지킨다', () => {
+    expect(buildActivityDetail(true, '아이유 — 밤편지')).toBe('♪ 아이유 — 밤편지');
+    expect(buildActivityDetail(false, '아이유 — 밤편지')).toBeNull();
+    expect(buildActivityDetail(true, '  ')).toBeNull();
+    expect([...(buildActivityDetail(true, '나'.repeat(60)) ?? '')].length)
+      .toBeLessThanOrEqual(40);
+  });
+
+  it('실제 링크가 없으면 이름 검색 링크로 폴백하고, 세부가 없으면 링크도 없다', () => {
+    expect(detailLinkFor('♪ 아이유 — 밤편지', 'https://example.com/song'))
+      .toBe('https://example.com/song');
+    expect(detailLinkFor('♪ 아이유 — 밤편지', null)).toBe(
+      'https://www.youtube.com/results?search_query=' +
+        encodeURIComponent('아이유 — 밤편지'),
+    );
+    expect(detailLinkFor('♪ 곡', 'javascript:alert(1)')).toContain(
+      'youtube.com/results',
+    );
+    expect(detailLinkFor(null, 'https://example.com/song')).toBeNull();
+  });
+
+  it('세부 허용이 없으면 상위만 보여준다', () => {
+    expect(composeActivityText('Chrome 하는 중', null)).toBe('Chrome 하는 중');
+    expect(composeActivityText('Chrome 하는 중', '♪ 곡명'))
+      .toBe('Chrome 하는 중 · ♪ 곡명');
+    expect(composeActivityText(null, null)).toBeNull();
   });
 });
 

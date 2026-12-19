@@ -1,23 +1,30 @@
-// 패널 탭은 웹/Android 하단 탭과 같은 홈/그룹/기록/프로필로 고정한다.
-// 감연 캠페인 온/오프와 무관하게 순서가 같아야 기기 간 이동이 헷갈리지
-// 않고, 기본 탭은 언제나 홈이다.
+// 패널 탭은 웹/Android 하단 탭과 같은 홈/그룹/캐릭터/기록/프로필로
+// 고정한다. 감연 캠페인 온/오프와 무관하게 순서가 같아야 기기 간
+// 이동이 헷갈리지 않고, 기본 탭은 언제나 홈이다. 캐릭터 탭은 도트
+// 에디터·공유판(CustomCharacterStudio)이다.
 //
-// 프로필 탭 안쪽 설정은 항목 성격대로 다섯 카테고리로 나눈다:
-// 캐릭터 관련(종류·색·크기·투명도·이름표·말풍선·위치)은 내 프로필,
-// 그룹은 그룹, 기록은 기록, 계정은 계정, 나머지는 일반(테마·화면·소리·
-// 바로 가기 키·정보를 소제목으로 묶는다). 데스크톱은 왼쪽 아이콘+라벨
-// 사이드바로 보여준다. 없는 기능(선물/상점/의자/오브젝트/배경)은 카테고리에도
-// 행에도 만들지 않는다.
+// 프로필 탭 안쪽 설정 카테고리도 웹 설정과 같은 순서·이름이다:
+// 내 프로필/그룹/기록/일반/표시/화면 배치/소리/바로 가기 키/계정/정보
+// (바로 가기 키만 데스크톱 전용). 항목 배치도 웹과 같다: 캐릭터
+// 종류·색·크기·투명도·이름표·김은 내 프로필, 말풍선은 표시, 캐릭터
+// 위치·모니터는 화면 배치, 소리는 소리, 단축키·제스처는 바로 가기 키,
+// 버전·연결·약관은 정보. 없는 기능(선물/상점/의자/오브젝트/배경)은
+// 카테고리에도 행에도 만들지 않는다.
 import type { QuitMode } from './quit';
 
-export type PanelTab = 'home' | 'groups' | 'records' | 'profile';
+export type PanelTab = 'home' | 'groups' | 'characters' | 'records' | 'profile';
 
 export type SettingsCategory =
   | 'profile'
   | 'groups'
   | 'records'
   | 'general'
-  | 'account';
+  | 'display'
+  | 'layout'
+  | 'sound'
+  | 'shortcuts'
+  | 'account'
+  | 'info';
 
 /**
  * UI 아이콘 이름. 이모지가 아니라 renderer/LineIcon의 선 아이콘 이름이다.
@@ -25,7 +32,7 @@ export type SettingsCategory =
  * LineIconName이 이 이름들을 모두 포함하는지 타입으로 맞춘다.
  */
 export type PanelIconName =
-  | 'home' | 'users' | 'list' | 'user' | 'note' | 'settings'
+  | 'home' | 'users' | 'palette' | 'list' | 'user' | 'note' | 'settings'
   | 'monitor' | 'layout' | 'volume' | 'keyboard' | 'key' | 'info';
 
 export interface TabDef<T extends string> {
@@ -42,19 +49,25 @@ export interface SettingsCategoryDef extends TabDef<SettingsCategory> {
 const PANEL_TABS: TabDef<PanelTab>[] = [
   { id: 'home', label: '홈', icon: 'home' },
   { id: 'groups', label: '그룹', icon: 'users' },
+  { id: 'characters', label: '캐릭터', icon: 'palette' },
   { id: 'records', label: '기록', icon: 'list' },
   { id: 'profile', label: '프로필', icon: 'user' },
 ];
 
 const SETTINGS_CATEGORIES: SettingsCategoryDef[] = [
-  { id: 'profile', label: '내 프로필', icon: 'user', description: '닉네임·상태·활동과 캐릭터 종류·색·크기·투명도를 정해요.' },
-  { id: 'groups', label: '그룹', icon: 'users', description: '그룹을 만들고, 그룹코드로 참여하고, 멤버와 표시를 확인해요.' },
-  { id: 'records', label: '기록', icon: 'note', description: '대화 기록을 확인해요. 감연 캠페인을 켜면 오늘 기록과 페이스도 보여요.' },
-  { id: 'general', label: '일반', icon: 'settings', description: '테마·화면·소리·바로 가기 키와 앱 정보를 정해요.' },
-  { id: 'account', label: '계정', icon: 'key', description: '로그인과 내 데이터, 계정 삭제를 관리해요.' },
+  { id: 'profile', label: '내 프로필', icon: 'user', description: '캐릭터 종류·색·크기·투명도와 닉네임, 상태를 정해요.' },
+  { id: 'groups', label: '그룹', icon: 'users', description: '함께 앉을 친구 그룹을 만들고 관리해요.' },
+  { id: 'records', label: '기록', icon: 'note', description: '대화 기록을 봐요. 감연 캠페인을 켜면 오늘 개수도 함께 봐요.' },
+  { id: 'general', label: '일반', icon: 'settings', description: '테마와 조용히 모드를 정해요.' },
+  { id: 'display', label: '표시', icon: 'monitor', description: '채팅 말풍선이 보이는 방식을 정해요.' },
+  { id: 'layout', label: '화면 배치', icon: 'layout', description: '캐릭터들이 어느 가장자리에 설지 정해요.' },
+  { id: 'sound', label: '소리', icon: 'volume', description: '말풍선 소리와 크기를 정해요.' },
+  { id: 'shortcuts', label: '바로 가기 키', icon: 'keyboard', description: '단축키와 캐릭터 제스처를 확인해요.' },
+  { id: 'account', label: '계정', icon: 'key', description: '로그인과 친구 공유, 데이터 관리를 해요.' },
+  { id: 'info', label: '정보', icon: 'info', description: '버전과 연결 상태, 약관을 확인해요.' },
 ];
 
-/** 패널(도크 포함) 탭 순서. 모드와 무관하게 홈/그룹/기록/프로필이다. */
+/** 패널(도크 포함) 탭 순서. 모드와 무관하게 홈/그룹/캐릭터/기록/프로필이다. */
 export function panelTabsForMode(_mode: QuitMode): TabDef<PanelTab>[] {
   return PANEL_TABS;
 }
@@ -73,6 +86,8 @@ export function panelTabFromParam(param: string | null, mode: QuitMode): PanelTa
     case 'groups':
     case 'friends':
       return 'groups';
+    case 'characters':
+      return 'characters';
     case 'records':
       return 'records';
     case 'profile':
@@ -83,7 +98,7 @@ export function panelTabFromParam(param: string | null, mode: QuitMode): PanelTa
   }
 }
 
-/** 설정 카테고리 순서. 모드와 무관하게 같다. */
+/** 설정 카테고리 순서. 웹 설정과 같고 모드와 무관하게 같다. */
 export function settingsCategories(): SettingsCategoryDef[] {
   return SETTINGS_CATEGORIES;
 }
@@ -97,17 +112,11 @@ export function defaultSettingsCategory(): SettingsCategory {
 export function settingsCategoryFromParam(param: string | null): SettingsCategory {
   switch (param) {
     case 'character':
-    case 'display':
       return 'profile';
     case 'group':
       return 'groups';
     case 'record':
       return 'records';
-    case 'layout':
-    case 'sound':
-    case 'shortcuts':
-    case 'info':
-      return 'general';
     default:
       return SETTINGS_CATEGORIES.some((c) => c.id === param)
         ? (param as SettingsCategory)

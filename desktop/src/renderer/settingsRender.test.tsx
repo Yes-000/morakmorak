@@ -231,7 +231,7 @@ describe('감연 캠페인 설정', () => {
 });
 
 describe('설정 항목 배치', () => {
-  const renderCategory = (initialCategory: 'profile' | 'general') =>
+  const renderCategory = (initialCategory: 'profile' | 'general' | 'display' | 'layout' | 'sound' | 'shortcuts' | 'info') =>
     renderToString(
       <SettingsPanel
         settings={defaultDesktopSettings()}
@@ -270,24 +270,30 @@ describe('설정 항목 배치', () => {
       />,
     );
 
-  it('캐릭터 크기·투명도·이름표·말풍선·위치는 내 프로필에 있다', () => {
-    const html = renderCategory('profile');
+  it('캐릭터 크기·투명도·이름표는 내 프로필에, 실제 크기 미리보기와 함께 있다', () => {
+    const html = renderCategory('profile').replace(/<!-- -->/g, '');
     for (const label of [
       '캐릭터 크기 · 투명도', '캐릭터 불투명도', '이름표 표시',
-      '머리 위 김', '말풍선', '캐릭터 위치',
+      '머리 위 김', '무대 실제 크기 56px', '캐릭터 탭 열기',
     ]) {
       expect(html, label).toContain(label);
     }
+    // 말풍선·위치는 웹과 같이 표시/화면 배치 카테고리다
+    expect(html).not.toContain('캐릭터 위치');
   });
 
-  it('화면·소리·바로 가기 키·정보는 일반 소제목 아래에 있다', () => {
-    const html = renderCategory('general');
-    for (const label of [
-      '테마', '화면 배치', '모니터', '소리', '효과음',
-      '바로 가기 키', '제스처', '정보', '개인정보처리방침',
-    ]) {
-      expect(html, label).toContain(label);
-    }
-    expect(html).not.toContain('캐릭터 크기 · 투명도');
+  it('말풍선은 표시, 위치·모니터는 화면 배치, 소리·단축키·정보는 각 카테고리에 있다', () => {
+    expect(renderCategory('display')).toContain('말풍선');
+    const layout = renderCategory('layout');
+    expect(layout).toContain('캐릭터 위치');
+    expect(layout).toContain('모니터');
+    expect(renderCategory('sound')).toContain('효과음');
+    const shortcuts = renderCategory('shortcuts');
+    expect(shortcuts).toContain('제스처');
+    expect(renderCategory('info')).toContain('개인정보처리방침');
+    const general = renderCategory('general');
+    expect(general).toContain('테마');
+    expect(general).not.toContain('캐릭터 크기 · 투명도');
+    expect(general).not.toContain('개인정보처리방침');
   });
 });

@@ -77,7 +77,9 @@ import {
 } from './groupLogic';
 import type { Presence } from './prefs';
 import {
+  buildActivityDetail,
   buildActivityText,
+  validDetailUrl,
   isActivityTextPatch,
   shouldPushActivity,
   type ActivityDirty,
@@ -256,6 +258,9 @@ export default function App() {
   // 바꾸거나 상태·음악 문구를 고친 경우에만 서버로 보낸다.
   const activityDirtyRef = useRef<ActivityDirty>(null);
   const [serverActivity, setServerActivity] = useState<string | null>(null);
+  const [serverActivityDetail, setServerActivityDetail] = useState<string | null>(null);
+  const [serverActivityDetailUrl, setServerActivityDetailUrl] =
+    useState<string | null>(null);
 
   function patchPrefs(patch: Partial<Prefs>) {
     if (isActivityTextPatch(patch) && activityDirtyRef.current !== 'toggle') {
@@ -452,10 +457,14 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [demo, authUser, refreshFriends]);
 
-  // 내 현재 활동 문구(상태 메시지 + 음악 공유 시 곡). 서버 상한(한 줄
-  // 40자)에 맞춰 만든다. 기본 꺼짐이고, 웹에서 직접 토글/문구를 바꾼
-  // 경우에만 서버로 보낸다(다른 기기 자동 감지 문구 보호).
+  // 내 현재 활동(2단계): 상위는 상태 메시지, 세부는 곡명이다. 세부
+  // 문구는 눈을 뜬 경우에만 서버로 보낸다. 기본 꺼짐/숨김이고, 웹에서
+  // 직접 토글/문구를 바꾼 경우에만 서버로 보낸다(자동 감지 문구 보호).
   const myActivityText = buildActivityText(prefs);
+  const myActivityDetail = buildActivityDetail(prefs);
+  const myActivityDetailUrl = myActivityDetail
+    ? validDetailUrl(prefs.musicUrl)
+    : null;
   const activitySyncedRef = useRef<string | null>(null);
   const activityKeyRef = useRef<string | null>(null);
 
@@ -467,25 +476,46 @@ export default function App() {
     if (demo || !authUser) {
       activityAdoptedForRef.current = null;
       setServerActivity(null);
+      setServerActivityDetail(null);
+      setServerActivityDetailUrl(null);
       return;
     }
     if (activityAdoptedForRef.current === authUser.id) return;
     activityAdoptedForRef.current = authUser.id;
-    const adopt = (share: boolean | undefined, activity: string | null | undefined) => {
+    const adopt = (
+      share: boolean | undefined,
+      activity: string | null | undefined,
+      detailShare: boolean | undefined,
+      detail: string | null | undefined,
+      detailUrl: string | null | undefined,
+    ) => {
       if (activityDirtyRef.current === 'toggle') return;
       if (typeof share === 'boolean') {
         dispatch({ type: 'setActivityShare', share });
         setServerActivity(share ? (activity ?? null) : null);
       }
+      if (typeof detailShare === 'boolean') {
+        dispatch({ type: 'setActivityDetailShare', share: detailShare });
+        setServerActivityDetail(detailShare ? (detail ?? null) : null);
+        setServerActivityDetailUrl(detailShare ? (detailUrl ?? null) : null);
+      }
     };
     // 로그인 응답에 실린 값으로 먼저 맞추고, 저장된 세션이면 /me로 새로 읽는다.
-    adopt(authUser.activityShare, authUser.activity);
+    adopt(
+      authUser.activityShare, authUser.activity,
+      authUser.activityDetailShare, authUser.activityDetail,
+      authUser.activityDetailUrl,
+    );
     let cancelled = false;
     api
       .me()
       .then((r) => {
         if (!cancelled && r.user?.id === authUser.id) {
-          adopt(r.user.activityShare, r.user.activity);
+          adopt(
+            r.user.activityShare, r.user.activity,
+            r.user.activityDetailShare, r.user.activityDetail,
+            r.user.activityDetailUrl,
+          );
         }
       })
       .catch(() => {
@@ -503,14 +533,19 @@ export default function App() {
       return;
     }
     const share = state.settings.activityShare;
+    const detailShare = state.settings.activityDetailShare;
     if (!shouldPushActivity(activityDirtyRef.current, share)) {
-      // 공유 꺼진 상태의 문구 수정은 보낼 것이 없으니 표시만 지운다.
+      // 공유 꺼진 상태의 문구·눈 수정은 보낼 것이 없으니 표시만 지운다.
+      // (눈 선호는 로컬에 남아 상위를 켤 때 함께 동기화된다.)
       if (activityDirtyRef.current === 'text' && !share) {
         activityDirtyRef.current = null;
       }
       return;
     }
-    const key = `${authUser.id}:${share ? myActivityText : 'off'}`;
+    const detail = share && detailShare ? myActivityDetail : null;
+    const detailUrl = detail ? myActivityDetailUrl : null;
+    const key = `${authUser.id}:${share ? myActivityText : 'off'}:` +
+      `${detailShare ? 'eye-open' : 'eye-closed'}:${detail ?? ''}:${detailUrl ?? ''}`;
     activityKeyRef.current = key;
     if (activitySyncedRef.current === key) {
       activityDirtyRef.current = null;
@@ -518,10 +553,18 @@ export default function App() {
     }
     const timer = window.setTimeout(() => {
       api
-        .setActivity(share, share ? myActivityText : undefined)
+        .setActivity(
+          share, share ? myActivityText : undefined, detailShare, detail, detailUrl,
+        )
         .then((r) => {
           activitySyncedRef.current = key;
           setServerActivity(r.activityShare ? r.activity : null);
+          setServerActivityDetail(
+            r.activityShare && r.activityDetailShare ? r.activityDetail : null,
+          );
+          setServerActivityDetailUrl(
+            r.activityShare && r.activityDetailShare ? r.activityDetailUrl : null,
+          );
           if (activityKeyRef.current === key) activityDirtyRef.current = null;
         })
         .catch(() => {
@@ -529,7 +572,11 @@ export default function App() {
         });
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [demo, authUser, state.settings.activityShare, myActivityText]);
+  }, [
+    demo, authUser, state.settings.activityShare,
+    state.settings.activityDetailShare, myActivityText, myActivityDetail,
+    myActivityDetailUrl,
+  ]);
 
   // 닉네임 동기화: 비로그인 때 바꾼 로컬 이름은 로그인 시 서버에 반영하고,
   // 로컬 이름이 비어 있으면 서버 이름을 이름표에 가져온다.
@@ -954,6 +1001,9 @@ export default function App() {
           onOpenRecord={() => openSettings('record')}
           onOpenGroups={openGroups}
           myCustom={appliedCustom}
+          serverActivity={serverActivity}
+          serverActivityDetail={serverActivityDetail}
+          serverActivityDetailUrl={serverActivityDetailUrl}
         />
       )}
 
@@ -1097,10 +1147,21 @@ export default function App() {
           swirl={state.settings.swirl}
           onToggleSwirl={() => dispatch({ type: 'toggleSwirl' })}
           activityShare={state.settings.activityShare}
+          activityDetailShare={state.settings.activityDetailShare}
           serverActivity={serverActivity}
+          serverActivityDetail={serverActivityDetail}
+          serverActivityDetailUrl={serverActivityDetailUrl}
           onToggleActivityShare={() => {
             activityDirtyRef.current = 'toggle';
             dispatch({ type: 'toggleActivityShare' });
+          }}
+          onToggleActivityDetailShare={() => {
+            // 눈 토글은 문구 변경과 같은 취급: 상위가 켜진 경우에만
+            // 서버로 보내고, 꺼져 있으면 로컬 선호만 바꾼다.
+            if (activityDirtyRef.current !== 'toggle') {
+              activityDirtyRef.current = 'text';
+            }
+            dispatch({ type: 'toggleActivityDetailShare' });
           }}
           loggedIn={Boolean(authUser)}
           onSaveNickname={handleSaveNickname}
@@ -1222,6 +1283,9 @@ function Home(props: {
   onOpenRecord: () => void;
   onOpenGroups: () => void;
   myCustom: AppliedCustomCharacter | null;
+  serverActivity: string | null;
+  serverActivityDetail: string | null;
+  serverActivityDetailUrl: string | null;
 }) {
   const { state, prefs } = props;
   const group = LOCAL_GROUPS.find((g) => g.id === prefs.activeGroupId) ?? LOCAL_GROUPS[0];
@@ -1253,6 +1317,10 @@ function Home(props: {
         effectivePresence={props.effectivePresence}
         swirl={state.settings.swirl}
         activityShare={state.settings.activityShare}
+        activityDetailShare={state.settings.activityDetailShare}
+        serverActivity={props.serverActivity}
+        serverActivityDetail={props.serverActivityDetail}
+        serverActivityDetailUrl={props.serverActivityDetailUrl}
         myLabel={state.profile.name.trim() || '나'}
         myColor={state.profile.cushionColor}
         myCustom={props.myCustom}

@@ -21,6 +21,7 @@ import {
   deleteServerGroup,
   joinServerGroup,
   leaveServerGroup,
+  openExternal,
   revokeGroupInvite,
   rotateGroupInvite,
   setServerGroupVisibility,
@@ -517,9 +518,20 @@ export function ServerGroups({
                             ) : null}
                           </span>
                           {m.activity ? (
-                            <span className="member-activity" role="status">
-                              {m.activity}
-                            </span>
+                            m.activityLink ? (
+                              <button
+                                type="button"
+                                className="member-activity member-activity-link"
+                                title="세부 링크 열기"
+                                onClick={() => openExternal(m.activityLink!)}
+                              >
+                                {m.activity} 🔗
+                              </button>
+                            ) : (
+                              <span className="member-activity" role="status">
+                                {m.activity}
+                              </span>
+                            )
                           ) : null}
                         </li>
                       );

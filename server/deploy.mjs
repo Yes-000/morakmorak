@@ -63,6 +63,11 @@ for (const sql of [
   // activity_share 기본 0이라 기존 사용자는 활동 공유 꺼짐 상태로 시작한다.
   'ALTER TABLE users ADD COLUMN activity_share INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE users ADD COLUMN activity_text TEXT',
+  // 활동 2단계(2026-12-19): 세부(곡명·영상 제목)는 눈 토글 기본 숨김(0).
+  // 기존 사용자는 세부 숨김 상태로 시작하고, 세부 문구는 비어 있다.
+  'ALTER TABLE users ADD COLUMN activity_detail_share INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN activity_detail_text TEXT',
+  'ALTER TABLE users ADD COLUMN activity_detail_url TEXT',
   // attachments 테이블은 뒤의 schema.sql이 만들므로 FK 없이 컬럼만 추가한다
   // (신규 DB는 schema.sql의 FK 있는 정의로 생성됨. 고아 id는 조회 JOIN이 걸러낸다).
   'ALTER TABLE events ADD COLUMN attachment_id TEXT',

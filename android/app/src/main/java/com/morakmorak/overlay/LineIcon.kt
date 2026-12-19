@@ -18,7 +18,7 @@ import android.view.View
  * 캐릭터 그림은 이 아이콘으로 바꾸지 않는다.
  */
 enum class LineIcon {
-    HOME, USERS, NOTE, USER, SETTINGS, CHAT, PLUS, CLOCK, EYE, EYE_OFF,
+    HOME, USERS, CHARACTER, NOTE, USER, SETTINGS, CHAT, PLUS, CLOCK, EYE, EYE_OFF,
     CHEVRON_RIGHT, CHEVRON_DOWN, CHEVRON_UP, CLOSE, MORE, GRIP,
     ARROW_UP, ARROW_DOWN, FILE, IMAGE, FILE_TEXT, VIDEO, PLAY,
     DOWNLOAD, COPY, SHARE, HEART, STAR, FLAG,
@@ -37,6 +37,13 @@ private fun lineIconPath(icon: LineIcon): Path {
         p.addRoundRect(RectF(left, top, right, bottom), r, r, Path.Direction.CW)
 
     when (icon) {
+        LineIcon.CHARACTER -> {
+            // 둥근 몸통 + 눈 두 점 + 발. 채우지 않고 선으로만 그린다.
+            roundRect(5f, 6f, 19f, 18f, 6f)
+            circle(9.5f, 12f, 0.6f); circle(14.5f, 12f, 0.6f)
+            move(9f, 21f); line(9f, 18.5f)
+            move(15f, 21f); line(15f, 18.5f)
+        }
         LineIcon.HOME -> {
             move(4f, 11f); line(12f, 4f); line(20f, 11f)
             move(6.5f, 9.5f); line(6.5f, 20f); line(17.5f, 20f); line(17.5f, 9.5f)

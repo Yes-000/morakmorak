@@ -955,6 +955,141 @@ test('활동 공유: 기본 꺼짐, 켜면 그룹/친구에게 보이고 끄면 
   assert.equal((await memberOf()).activity, null);
 });
 
+test('활동 2단계: 세부는 눈 토글 기본 숨김, 뜰 때만 보이고 감으면 문구 삭제', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  await befriend(env, a, b);
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  const memberOf = async () =>
+    (await myGroups(env, b))[0].members.find((m) => m.id === a.user.id);
+  const friendOf = async () =>
+    (await (await handle(req('/friends', { token: b.token }), env)).json())
+      .friends.find((f) => f.id === a.user.id);
+  const put = (body) => handle(req('/me/activity', { method: 'PUT', token: a.token, body }), env);
+  const row = () => env._sqlite.prepare(
+    'SELECT activity_share, activity_text, activity_detail_share, activity_detail_text FROM users WHERE id = ?')
+    .get(a.user.id);
+
+  // 기본: 세부 숨김. 상위를 켜고 세부를 같이 보내도 눈이 감겨 있으면
+  // 세부 문구는 저장되지도, 보이지도 않는다.
+  let res = await put({ share: true, activity: 'YouTube 하는 중', detail: '♪ 어떤 영상' });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activity, 'YouTube 하는 중');
+  assert.equal((await memberOf()).activityDetailShare, false);
+  assert.equal((await memberOf()).activityDetail, null);
+  assert.equal((await friendOf()).activityDetail, null);
+  assert.deepEqual({ ...row() }, {
+    activity_share: 1, activity_text: 'YouTube 하는 중',
+    activity_detail_share: 0, activity_detail_text: null,
+  });
+
+  // 눈을 뜨면 세부까지 보인다(그룹·친구 모두).
+  res = await put({
+    share: true, activity: 'YouTube 하는 중', detailShare: true, detail: '♪ 어떤 영상',
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.clone().json().then((j) => [j.activityDetailShare, j.activityDetail]),
+    [true, '♪ 어떤 영상']);
+  assert.equal((await memberOf()).activityDetail, '♪ 어떤 영상');
+  assert.equal((await friendOf()).activityDetail, '♪ 어떤 영상');
+
+  // 구버전 클라이언트(세부 필드 없음)가 상위만 갱신하면 눈 선호는
+  // 유지되지만 옛 세부 문구는 비워진다.
+  res = await put({ share: true, activity: 'Chrome 하는 중' });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activity, 'Chrome 하는 중');
+  assert.equal((await memberOf()).activityDetail, null);
+  assert.equal(row().activity_detail_share, 1);
+  assert.equal(row().activity_detail_text, null);
+
+  // 세부 다시 채운 뒤 눈을 감으면 상위는 그대로, 세부만 숨고 삭제된다.
+  await put({ share: true, activity: 'Chrome 하는 중', detailShare: true, detail: '♪ 곡명' });
+  res = await put({ share: true, activity: 'Chrome 하는 중', detailShare: false, detail: '♪ 곡명' });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activity, 'Chrome 하는 중');
+  assert.equal((await memberOf()).activityDetail, null);
+  assert.equal(row().activity_detail_text, null);
+
+  // 세부 검증: 타입 오류·41자·꺾쇠 거부. 눈이 감겨 있어도 형식은 검증한다.
+  for (const bad of [
+    { share: true, activity: 'Chrome 하는 중', detailShare: 'yes' },
+    { share: true, activity: 'Chrome 하는 중', detailShare: true, detail: '가'.repeat(41) },
+    { share: true, activity: 'Chrome 하는 중', detailShare: false, detail: '<b>곡</b>' },
+  ]) {
+    assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+  }
+
+  // 상위를 끄면 상위·세부 문구 모두 삭제, 눈 선호는 남는다.
+  await put({ share: true, activity: 'Chrome 하는 중', detailShare: true, detail: '♪ 곡명' });
+  res = await put({ share: false });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activity, null);
+  assert.equal((await memberOf()).activityDetail, null);
+  assert.equal((await memberOf()).activityDetailShare, false); // 실효값만 노출
+  assert.deepEqual({ ...row() }, {
+    activity_share: 0, activity_text: null,
+    activity_detail_share: 1, activity_detail_text: null,
+  });
+  // 본인 조회에서는 눈 선호가 그대로 보인다.
+  const me = await (await handle(req('/me', { token: a.token }), env)).json();
+  assert.equal(me.user.activityShare, false);
+  assert.equal(me.user.activityDetailShare, true);
+  assert.equal(me.user.activityDetail, null);
+});
+
+test('세부 링크: 눈을 뜬 경우에만 저장·노출, 감으면 링크도 숨김+삭제', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  await befriend(env, a, b);
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  const memberOf = async () =>
+    (await myGroups(env, b))[0].members.find((m) => m.id === a.user.id);
+  const put = (body) => handle(req('/me/activity', { method: 'PUT', token: a.token, body }), env);
+  const url = 'https://www.youtube.com/watch?v=abc123';
+
+  // 눈 감음: 링크를 보내도 저장·노출되지 않는다.
+  let res = await put({
+    share: true, activity: 'YouTube 하는 중', detail: '♪ 어떤 영상', detailUrl: url,
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activityDetailUrl, null);
+
+  // 눈 뜸: 세부와 링크가 함께 보인다.
+  res = await put({
+    share: true, activity: 'YouTube 하는 중',
+    detailShare: true, detail: '♪ 어떤 영상', detailUrl: url,
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activityDetail, '♪ 어떤 영상');
+  assert.equal((await memberOf()).activityDetailUrl, url);
+
+  // 위험한 링크는 거부한다.
+  for (const bad of ['javascript:alert(1)', 'https://user:pw@example.com/x',
+    'not-a-url', 'https://example.com/' + 'a'.repeat(500)]) {
+    assert.equal((await put({
+      share: true, activity: 'YouTube 하는 중',
+      detailShare: true, detail: '♪ 어떤 영상', detailUrl: bad,
+    })).status, 400, bad);
+  }
+
+  // 눈을 감으면 링크도 숨고 DB에서도 지워진다. 상위는 그대로다.
+  res = await put({
+    share: true, activity: 'YouTube 하는 중', detailShare: false,
+    detail: '♪ 어떤 영상', detailUrl: url,
+  });
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activity, 'YouTube 하는 중');
+  assert.equal((await memberOf()).activityDetailUrl, null);
+  const row = env._sqlite.prepare(
+    'SELECT activity_detail_text, activity_detail_url FROM users WHERE id = ?')
+    .get(a.user.id);
+  assert.deepEqual({ ...row }, { activity_detail_text: null, activity_detail_url: null });
+});
+
 test('첨부 직접 전송: 업로드→파일 이벤트→메타 조회→수신자 다운로드, 비수신자 404', async () => {
   const env = makeEnv();
   const a = (await register(env, 'a@example.com', '에이')).json;

@@ -4,6 +4,7 @@ import { PacemakerSpec, Stage, ProjectileSignal } from './Stage';
 import { ChatBar } from './ChatBar';
 import { LineIcon } from './LineIcon';
 import { SettingsPanel } from './SettingsPanel';
+import { CustomCharacterStudio } from './CustomCharacterStudio';
 import { ServerGroups } from './ServerGroups';
 import { playSound } from './sound';
 import type { ActivitySettings, MyActivity } from '../shared/types';
@@ -129,6 +130,8 @@ import { checkNickname } from '../shared/nickname';
 import {
   AUTH_CHANGED_EVENT,
   SERVER_GROUP_KEY,
+  buildActivityDetail,
+  validDetailUrl,
   downloadAttachment,
   fetchMyAppliedCharacter,
   fetchServerGroups,
@@ -163,7 +166,7 @@ const LEGACY_KEY = 'morakmorak-desktop:v1';
 const UI_KEY = 'morakmorak-desktop:ui:v1';
 const CHAT_KEY = 'morakmorak-desktop:chat:v1';
 
-/** 패널 탭. 웹/Android와 같은 홈/그룹/기록/프로필(shared/panelTabs.ts) */
+/** 패널 탭. 웹/Android와 같은 홈/그룹/캐릭터/기록/프로필(shared/panelTabs.ts) */
 type Tab = PanelTab;
 
 type StageRole = 'resident' | 'guest' | 'friend';
@@ -768,12 +771,15 @@ export function App() {
   }, []);
   const resolvedTheme = resolveTheme(ui.themeMode, systemDark);
 
-  // 활동 공유 서버 동기화: 기본 꺼짐. 공유를 켠 경우에만 문구를
-  // PUT /me/activity {share, activity?}로 보내고, 끄는 순간 삭제 PUT을
-  // 한 번 보낸다. 처음부터 꺼져 있으면 보내지 않아 다른 기기에서 켠
-  // 공유를 지우지 않는다. 표시는 호버 때만이다.
+  // 활동 공유 서버 동기화(2단계): 상위 기본 꺼짐, 세부 눈 토글 기본
+  // 숨김. 상위를 켠 경우에만 문구를 보내고, 세부는 눈까지 뜬 경우에만
+  // 함께 보낸다. 끄는 순간 삭제 PUT을 한 번 보내고, 처음부터 꺼져
+  // 있으면 보내지 않아 다른 기기에서 켠 공유를 지우지 않는다.
   const activitySharing = activity.settings.sharing;
   const activityLabel = activity.label;
+  const activityDetailSharing = activity.settings.detailSharing;
+  const activityDetail = buildActivityDetail(ui.musicSharing, ui.musicTitle);
+  const activityDetailUrl = activityDetail ? validDetailUrl(ui.musicUrl) : null;
   const activitySyncedRef = useRef<ActivitySyncState | null>(null);
   const [authTick, setAuthTick] = useState(0);
   useEffect(() => {
@@ -790,6 +796,10 @@ export function App() {
     const next: ActivitySyncState = {
       sharing: activitySharing,
       label: activitySharing ? activityLabel : null,
+      detailSharing: activityDetailSharing,
+      detail: activitySharing && activityDetailSharing ? activityDetail : null,
+      detailUrl:
+        activitySharing && activityDetailSharing ? activityDetailUrl : null,
     };
     if (!shouldSyncActivity(activitySyncedRef.current, next)) {
       activitySyncedRef.current = next;
@@ -797,13 +807,18 @@ export function App() {
     }
     const t = window.setTimeout(() => {
       activitySyncedRef.current = next;
-      void putActivity(next.sharing, next.label).catch(() => {
+      void putActivity(
+        next.sharing, next.label, next.detailSharing, next.detail, next.detailUrl,
+      ).catch(() => {
         // 실패하면 다음 문구 변화 때 다시 보낼 수 있게 되돌린다.
         if (activitySyncedRef.current === next) activitySyncedRef.current = null;
       });
     }, 600);
     return () => window.clearTimeout(t);
-  }, [ephemeral, activitySharing, activityLabel, authTick]);
+  }, [
+    ephemeral, activitySharing, activityLabel,
+    activityDetailSharing, activityDetail, activityDetailUrl, authTick,
+  ]);
 
   const saveNickname = useCallback(
     async (raw: string): Promise<{ ok: boolean; message: string }> => {
@@ -1489,7 +1504,10 @@ export function App() {
       const parts: string[] = [];
       if (ui.statusMessage) parts.push(`${ui.statusEmoji} ${ui.statusMessage}`);
       if (activity.label) parts.push(activity.label);
-      if (ui.musicSharing && ui.musicTitle) parts.push(`🎵 ${ui.musicTitle}`);
+      // 곡명은 세부 활동이라 눈을 뜬 경우에만 미리보기에도 붙는다.
+      if (activity.settings.detailSharing && ui.musicSharing && ui.musicTitle) {
+        parts.push(`🎵 ${ui.musicTitle}`);
+      }
       return parts.length > 0 ? parts.join(' · ') : null;
     }
     const friend = stageFriends.find((f) => f.id === id);
@@ -2110,7 +2128,7 @@ export function App() {
     >
       {panelOpen && (
         <section
-          className={tab === 'profile' && !onboardingStep ? 'panel panel-wide' : 'panel'}
+          className={(tab === 'profile' || tab === 'characters') && !onboardingStep ? 'panel panel-wide' : 'panel'}
           data-interactive="true"
           aria-label="UnM 패널"
         >
@@ -2647,6 +2665,25 @@ export function App() {
                 </div>
               )}
 
+              {tab === 'characters' && (
+                <div className="section characters-section">
+                  <h2>캐릭터</h2>
+                  <p className="note">
+                    직접 도트를 찍어 내 캐릭터로 쓰거나, 공유판에서 마음에 드는
+                    캐릭터를 골라요. 크기와 투명도는 프로필 설정에서 실제
+                    크기로 미리 보며 정해요.
+                  </p>
+                  <CustomCharacterStudio
+                    applied={ui.customCharacter}
+                    onAppliedChange={handleCustomCharacterChange}
+                    onNeedLogin={() => {
+                      setTab('profile');
+                      setAccountFocusNonce((n) => n + 1);
+                    }}
+                  />
+                </div>
+              )}
+
               {tab === 'profile' && (
                 <SettingsPanel
                   settings={ui}
@@ -2714,6 +2751,7 @@ export function App() {
                   onServerGroupsChange={handleServerGroupsChange}
                   onRefreshServerGroups={() => void refreshServerGroups()}
                   onCustomCharacterChange={handleCustomCharacterChange}
+                  onOpenCharacters={() => setTab('characters')}
                   localFileUrls={localFileUrls}
                   onDownloadFile={(entry) => void downloadFile(entry)}
                 />
