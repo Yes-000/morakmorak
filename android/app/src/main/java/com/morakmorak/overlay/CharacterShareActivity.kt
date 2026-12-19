@@ -98,10 +98,10 @@ class CharacterShareActivity : Activity() {
         page.addView(shareBox)
         page.addView(myBox)
 
-        with(UiTheme) { page.allowShadowOverflow() }
+        with(UiTheme) { page.clipToBoundsDeep() }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
-            clipToPadding = false
+            clipToPadding = true
             setBackgroundColor(UiTheme.BG)
             addView(page)
         })

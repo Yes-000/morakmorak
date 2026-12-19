@@ -56,20 +56,26 @@ internal object UiTheme {
 
     /**
      * 버튼·카드 elevation 그림자가 부모 경계에서 잘리지 않게 한다.
-     * 컨테이너들의 clip을 풀어 그림자가 이웃과의 간격·패딩 영역까지
-     * 그려지게 하되, 스크롤 뷰포트는 그대로 잘라 스크롤 내용이
-     * 탭바 위로 새어 나오지 않게 한다. 화면 가장자리(하단 탭바 등)는
-     * clip을 풀어도 창 밖이라 잘리므로 패딩으로 그림자 공간을 둔다.
+     * 단, 스크롤 뷰포트 안쪽은 절대 풀지 않는다: 스크롤 안 컨테이너의
+     * clip을 풀면 elevation 있는 자식이 뷰포트를 벗어나 헤더·탭바·
+     * 패널 밖까지 그려진다(실기기 스크린샷으로 확인된 깨짐).
+     * 스크롤 안 그림자는 패딩·마진 공간 안에서만 보인다.
      */
     fun View.allowShadowOverflow() {
-        if (this is ViewGroup && this !is ScrollView &&
-            this !is HorizontalScrollView
-        ) {
+        if (this is ScrollView || this is HorizontalScrollView) return
+        if (this is ViewGroup) {
             clipChildren = false
             clipToPadding = false
-        }
-        if (this is ViewGroup) {
             for (i in 0 until childCount) getChildAt(i).allowShadowOverflow()
+        }
+    }
+
+    /** 패널처럼 경계 밖으로 아무것도 나가면 안 되는 트리의 clip을 되돌린다. */
+    fun View.clipToBoundsDeep() {
+        if (this is ViewGroup) {
+            clipChildren = true
+            clipToPadding = true
+            for (i in 0 until childCount) getChildAt(i).clipToBoundsDeep()
         }
     }
 

@@ -1,1 +1,1 @@
-{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "활동 표시를 상위/세부 2단계로 나누고 세부 링크를 눌러 볼 수 있어요. 앱과 설정 화면 구성을 홈·그룹·캐릭터·기록·프로필로 통일하고 버튼 잘림을 고쳤어요.", "versionCode": 44, "versionName": "0.14.15", "sha256": "b84efb458633baed24c69383fd76f647166f563ef76309e202130c5fa22d5858"}
+{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "설정 패널에서 스크롤 내용이 헤더·탭바·패널 밖으로 새어 나오던 깨짐을 고쳤어요.", "versionCode": 45, "versionName": "0.14.16", "sha256": "fb613a3d405bb5068b864256b50031fa0859843a7ed6184897b06f93fbdb3dc8"}

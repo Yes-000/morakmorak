@@ -1584,6 +1584,8 @@ class MainActivity : Activity() {
         }
         listOf(homePage, groupPage, characterPage, recordPage, profilePage).forEach { page ->
             val scroll = ScrollView(this).apply {
+                clipChildren = true
+                clipToPadding = true
                 setBackgroundColor(UiTheme.BG)
                 addView(page)
                 visibility = View.GONE
@@ -1604,6 +1606,9 @@ class MainActivity : Activity() {
             // 잘리지 않을 만큼 둔다. 시스템 내비게이션 바 인셋은
             // shell 인셋 리스너가 아래 패딩에 더한다.
             setPadding(dp(8), dp(6), dp(8), dp(12))
+            elevation = dp(6).toFloat()
+            clipChildren = true
+            clipToPadding = true
         }
         listOf(
             LineIcon.HOME to "홈", LineIcon.USERS to "그룹",
@@ -1791,9 +1796,8 @@ class MainActivity : Activity() {
      * 다시 그려지는 영역은 renderGroups가 다시 호출한다.
      */
     private fun softenTree(view: View) {
-        // 버튼·카드 그림자가 부모 경계에서 잘리지 않게 clip을 푼다
-        // (스크롤 뷰포트는 유지). 동적 그룹 카드도 이 경로를 탄다.
-        with(UiTheme) { view.allowShadowOverflow() }
+        // 스크롤 안쪽 clip을 풀면 내용이 헤더·탭바 밖으로 새어 나온다.
+        with(UiTheme) { view.clipToBoundsDeep() }
         // 세로로 쌓인 박스 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩
         // 확보한다(이웃과 합쳐 8dp 간격). 흐름 레이아웃 안의 칩은
         // 자체 간격이 있어 건드리지 않는다.

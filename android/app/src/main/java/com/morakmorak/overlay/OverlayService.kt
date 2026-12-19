@@ -4132,9 +4132,9 @@ class OverlayService : Service() {
      * 요소에는 적용하지 않는다.
      */
     private fun wrapSettingsText(view: View) {
-        // 버튼·카드 그림자가 부모 경계에서 잘리지 않게 clip을 푼다
-        // (스크롤 뷰포트는 유지).
-        with(UiTheme) { view.allowShadowOverflow() }
+        // 스크롤 안쪽 clip을 풀면 elevation 자식이 헤더·탭바·패널 밖으로
+        // 새어 나온다. 그림자는 패딩·마진 안에서만 보이게 clip을 유지한다.
+        with(UiTheme) { view.clipToBoundsDeep() }
         // 쌓인 박스 요소 사이 간격 확보(흐름 레이아웃 안은 자체 간격).
         if ((view is Button || view is Switch || view is EditText) &&
             view.parent !is ChipFlowLayout
@@ -4399,6 +4399,8 @@ class OverlayService : Service() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(3), dp(10), dp(3))
+            clipChildren = true
+            clipToPadding = true
             with(UiTheme) {
                 asCard(UiTheme.CARD_LAVENDER, radiusDp = 16, elevationDp = 4f)
             }
@@ -4456,6 +4458,8 @@ class OverlayService : Service() {
                 )
             }
         }.apply {
+            clipChildren = true
+            clipToPadding = true
             isVerticalScrollBarEnabled = true
             scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -5014,6 +5018,20 @@ class OverlayService : Service() {
                 setStroke(dp(1), UiTheme.CARD_BORDER)
             }
             elevation = dp(8).toFloat()
+            // 내용이 둥근 모서리·패널 경계 밖으로 나가면 안 된다.
+            clipChildren = true
+            clipToPadding = true
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(
+                    view: View,
+                    outline: android.graphics.Outline,
+                ) {
+                    outline.setRoundRect(
+                        0, 0, view.width, view.height, dp(20).toFloat(),
+                    )
+                }
+            }
             onOutside = { closeSettings() }
             onAnyTouchDown = { markInteraction() }
         }
@@ -5022,6 +5040,12 @@ class OverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(2), dp(6), 0)
+            // 고정 영역: 불투명 배경 + 스크롤 내용보다 위(z)로 둬
+            // 스크롤 내용이 비치거나 겹쳐 보이지 않게 한다.
+            setBackgroundColor(UiTheme.PANEL)
+            elevation = dp(6).toFloat()
+            clipChildren = true
+            clipToPadding = true
         }
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5049,6 +5073,10 @@ class OverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(2), dp(12), dp(8))
             visibility = View.GONE
+            setBackgroundColor(UiTheme.PANEL)
+            elevation = dp(6).toFloat()
+            clipChildren = true
+            clipToPadding = true
         }
         settingsStickyBar = stickyBar
         panel.addView(stickyBar)
@@ -5057,10 +5085,16 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             // 아래 패딩은 마지막 버튼·카드 그림자가 잘리지 않을 만큼 둔다.
             setPadding(dp(12), dp(4), dp(12), dp(18))
+            clipChildren = true
+            clipToPadding = true
         }
         val scroll = ScrollView(this).apply {
             // 높이 0 + weight로 남은 공간만 차지해야 뷰포트가 패널 안에 들어간다.
             // MATCH_PARENT면 헤더·탭 높이만큼 아래로 밀려 내용 끝이 화면 밖으로 잘린다.
+            // 뷰포트가 곧 클리핑 경계다: 헤더·탭바·패널 밖으로 내용 금지.
+            clipChildren = true
+            clipToPadding = true
+            setBackgroundColor(UiTheme.PANEL)
             isFillViewport = true
             isVerticalScrollBarEnabled = true
             scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
@@ -5096,10 +5130,13 @@ class OverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFCF7.toInt())
             setPadding(dp(8), dp(6), dp(8), dp(12))
+            elevation = dp(6).toFloat()
+            clipChildren = true
+            clipToPadding = true
         }
         settingsTabRow = tabRow
         panel.addView(tabRow)
-        with(UiTheme) { panel.allowShadowOverflow() }
+        // 패널 전체 clip 유지(allowShadowOverflow 금지: 내용 탈출 원인).
 
         val panelW = minOf(dp(360), screenW - dp(16))
         val panelH = minOf(dp(640), (screenH * 0.88f).toInt())
@@ -5178,7 +5215,7 @@ class OverlayService : Service() {
                 ).apply { setMargins(dp(4), 0, dp(4), 0) },
             )
         }
-        with(UiTheme) { tabRow.allowShadowOverflow() }
+        with(UiTheme) { tabRow.clipToBoundsDeep() }
     }
 
     private fun rebuildSettingsContent() {

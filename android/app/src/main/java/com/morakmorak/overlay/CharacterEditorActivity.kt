@@ -298,10 +298,10 @@ class CharacterEditorActivity : Activity() {
             12f,
         ).apply { setPadding(0, dp(4), 0, 0) })
 
-        with(UiTheme) { page.allowShadowOverflow() }
+        with(UiTheme) { page.clipToBoundsDeep() }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
-            clipToPadding = false
+            clipToPadding = true
             setBackgroundColor(UiTheme.BG)
             addView(page)
         })
