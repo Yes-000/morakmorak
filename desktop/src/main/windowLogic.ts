@@ -209,3 +209,37 @@ export class HideController {
     return this.hidden;
   }
 }
+
+/**
+ * 렌더러 탐색 허용 판정. 무대 창은 자기 화면(개발 서버 또는 패키징된
+ * file) 밖으로 나가지 않는다. 외부 링크·임의 URL 탐색은 막는다.
+ */
+export function isAllowedNavigation(url: string, devUrl: string | undefined): boolean {
+  try {
+    const target = new URL(url);
+    if (devUrl) {
+      return target.origin === new URL(devUrl).origin;
+    }
+    return target.protocol === 'file:';
+  } catch {
+    return false;
+  }
+}
+
+
+/**
+ * 기본 브라우저로 열어도 되는 외부 주소. 그룹 관리(웹)와 소셜 로그인
+ * 시작 주소만 허용한다. 임의 URL은 열지 않는다.
+ */
+export function isAllowedExternalUrl(url: string): boolean {
+  try {
+    const target = new URL(url);
+    if (target.protocol !== 'https:') return false;
+    return (
+      target.hostname === 'morakmorak.pages.dev' ||
+      target.hostname === 'morakmorak-api.minminy1346.workers.dev'
+    );
+  } catch {
+    return false;
+  }
+}

@@ -1,98 +1,172 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BubbleContent, Character, Presence } from './Character';
-import { Stage, ProjectileSignal } from './Stage';
+import { PacemakerSpec, Stage, ProjectileSignal } from './Stage';
 import { ChatBar } from './ChatBar';
+import { LineIcon } from './LineIcon';
 import { SettingsPanel } from './SettingsPanel';
+import { ServerGroups } from './ServerGroups';
 import { playSound } from './sound';
 import type { ActivitySettings, MyActivity } from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import {
-  CountMode,
-  DayRecord,
   LocalData,
-  dateKey,
   decodeExport,
-  defaultSettings,
-  emptyDay,
+  defaultLocalData,
   encodeExport,
-  grantStitch,
   mergeImport,
-  weeklySummary,
+  normalizeLocalData,
 } from '../shared/data';
 import {
-  COUNT_MODE_HELP,
-  COUNT_MODE_LABEL,
+  COUNTER_COOLDOWN_MS,
+  QUIT_MODE_LABEL,
+  QuitMode,
+  addOne,
+  canRemoveOne,
+  computePace,
+  PacePosture,
+  dateKey,
+  dayFraction,
+  desaturateColor,
+  effectiveQuitMode,
+  formatElapsed,
+  nextPacePosture,
+  paceLine,
+  pacePlacementForPosture,
+  pressGate,
+  pacemakerBubble,
+  recentDays,
+  recordedAverage,
+  removeOne,
+  replayFrames,
+  sampleReplayDays,
+  seedDays,
+  shadowFootprint,
+  sinceLastMs,
+  todayCount,
+} from '../shared/quit';
+import {
+  PLUS_ONE_RESIDENT_QUIET_MS,
+  RESIDENTS,
+  RESIDENT_ACTION_TICK_MS,
+  RESIDENT_AMBIENT_MIN_MS,
+  RESIDENT_AMBIENT_SPREAD_MS,
+  ResidentPose,
+  SIT_BESIDE_FIRST_MS,
+  SIT_BESIDE_INTERVAL_MS,
+  ballMissed,
+  bumpIntimacy,
+  canResidentAct,
+  isResidentBubbleQuiet,
+  residentLine,
+  residentRoutine,
+  seasonalColor,
+  seededResidentOrder,
+  shouldReturnBall,
+  sitBesideChance,
+} from '../shared/residents';
+import {
+  GuestCard,
+  decodeGuestCard,
+  encodeGuestCard,
+  guestArrivalLabel,
+  guestStayFromCard,
+  isGuestStayActive,
+} from '../shared/guest';
+import { snapshotPlan } from '../shared/snapshot';
+import { downloadSnapshot, drawSnapshotCard } from './snapshot';
+import {
   INVITE_PRESETS,
-  SealPayload,
   buildInvite,
-  buildSeal,
-  isSealOpenable,
   parseInvite,
-  parseSeal,
   registerFriend,
-  sealOpenAt,
 } from '../shared/social';
-import { seasonPattern } from '../shared/season';
 import {
   ONBOARDING_COPY,
   OnboardingStep,
-  nextOnboardingStep,
   shouldShowOnboarding,
 } from '../shared/onboarding';
 import {
   ChatEntry,
   bubbleDurationMs,
-  demoReply,
+  residentReply,
   parseChatHistory,
   pruneChatHistory,
 } from '../shared/chat';
 import {
+  CHARACTER_COLORS,
+  CHARACTER_KINDS,
   CharacterKind,
   DesktopSettings,
   activeGroup,
   defaultDesktopSettings,
   normalizeDesktopSettings,
+  resolveTheme,
   stageMemberIds,
 } from '../shared/desktopSettings';
+import { saveWithFallbacks } from '../shared/storage';
+import {
+  PanelTab,
+  defaultPanelTab,
+  panelTabFromParam,
+  panelTabsForMode,
+  settingsCategoryFromParam,
+} from '../shared/panelTabs';
+import {
+  PRESENCE_LABEL,
+  effectiveIdleMs,
+  judgeAutoPresence,
+  resolveEffectivePresence,
+} from '../shared/presence';
+import {
+  SINGLE_CLICK_WINDOW_MS,
+  characterClickAction,
+  characterDoubleClickAction,
+  createInteractionEvent,
+  enqueueInteraction,
+} from '../shared/interaction';
+import { checkAttachment } from '../shared/attachment';
+import { checkNickname } from '../shared/nickname';
+import {
+  AUTH_CHANGED_EVENT,
+  SERVER_GROUP_KEY,
+  downloadAttachment,
+  fetchMyAppliedCharacter,
+  fetchServerGroups,
+  isLoggedIn,
+  putActivity,
+  putPresetCharacter,
+  putProfile,
+  shouldSyncActivity,
+  type ActivitySyncState,
+  sendGroupFileEvent,
+  sendGroupGrow,
+  uploadAttachment,
+  type ServerGroup,
+} from './serverApi';
+import type { AppliedCustomCharacter } from '../shared/customCharacter';
 
-// 데모 친구 활동·음악·상태는 스크립트 시드다. 실제 앱/웹사이트를 감지하지 않는다(§5.8).
-const DEMO_FRIENDS = [
-  {
-    id: 'seoyeon', name: '서연', color: '#C9D8B6', kind: 'sprout' as CharacterKind,
-    statusEmoji: '🌿', status: '천천히 가는 중', activity: 'Chrome 하는 중',
-    music: '🎵 잔나비 — 주저하는 연인들을 위해',
-    chatter: ['옆자리 지킬게요', '물 한 모금 어때요?', '천천히 가도 돼요'],
-  },
-  {
-    id: 'jiho', name: '지호', color: '#BFD3DD', kind: 'cloud' as CharacterKind,
-    statusEmoji: '📚', status: '마감 전 집중', activity: '문서 작업 중',
-    music: '🎵 로파이 플레이리스트',
-    chatter: ['조금만 더 하면 돼요', '어깨 한번 펴볼까요?', '오늘도 옆에 있어요'],
-  },
-  {
-    id: 'minjun', name: '민준', color: '#EBC7A8', kind: 'tteok' as CharacterKind,
-    statusEmoji: '🎧', status: '노래 듣는 중', activity: '음악 듣는 중',
-    music: '🎵 아이유 — 밤편지',
-    chatter: ['노래 한 곡 같이 들을까요?', '리듬 타는 중이에요', '쉬엄쉬엄 가요'],
-  },
-] as const;
+// 상주 주민은 원래 무대에 사는 캐릭터다. 실시간 상태·활동·개수를
+// 흉내 내지 않고 이름·성격·일과로 짧게 반응한다(shared/residents.ts).
+// 등록 친구·손님은 주민과 함께 무대에 선다.
 
-const FRIEND_COLORS = ['#C9D8B6', '#BFD3DD', '#EBC7A8', '#DCCBE8'];
-const FRIEND_KINDS: CharacterKind[] = ['sprout', 'cloud', 'tteok', 'cushion'];
-const CELL_PRESETS = [
-  '점심 후 한 개비, 물 먼저 마시고 3분 앉아 있기',
-  '출근길 첫 한 개비, 물 한 모금 마시고 3분 걷기',
-  '커피와 함께 피우는 한 개비, 커피만 먼저 마시고 3분 앉아 있기',
-  '퇴근 후 한 개비, 샤워 먼저 하고 3분 앉아 있기',
+const FRIEND_COLORS = [
+  '#C9D8B6', '#BFD3DD', '#EBC7A8', '#DCCBE8',
+  '#fcd878', '#9fd8c9', '#f6a08c', '#d9b48f',
+];
+const FRIEND_KINDS: CharacterKind[] = [
+  'sprout', 'cloud', 'tteok', 'cushion', 'bun', 'pudding', 'potato', 'chestnut', 'fishbread', 'hotteok', 'yakgwa', 'macaron', 'donut', 'cupcake', 'jelly', 'cottoncandy',
 ];
 
 const STORAGE_KEY = 'morakmorak-desktop:v2';
 const LEGACY_KEY = 'morakmorak-desktop:v1';
-/** 데스크톱 전용 설정·채팅 기록은 기존 데이터/연동 규격과 분리된 키에 둔다 */
+/** 데스크톱 전용 설정·채팅 기록은 로컬 데이터와 분리된 키에 둔다 */
 const UI_KEY = 'morakmorak-desktop:ui:v1';
 const CHAT_KEY = 'morakmorak-desktop:chat:v1';
 
-type Tab = 'today' | 'friends' | 'records' | 'settings';
+/** 패널 탭. 웹/Android와 같은 홈/그룹/기록/프로필(shared/panelTabs.ts) */
+type Tab = PanelTab;
+
+type StageRole = 'resident' | 'guest' | 'friend';
 
 interface StageFriend {
   id: string;
@@ -104,56 +178,24 @@ interface StageFriend {
   activity: string | null;
   music: string | null;
   chatter: readonly string[];
-  demo: boolean;
+  role: StageRole;
+  /** 성격·일과(주민) / 도착 라벨(손님) */
+  sub: string | null;
+  signature?: ResidentPose;
 }
 
 function loadData(): LocalData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LocalData;
-      return {
-        days: parsed.days ?? {},
-        stitches: parsed.stitches ?? 0,
-        settings: { ...defaultSettings(), ...parsed.settings },
-        onboarded: parsed.onboarded ?? false,
-        tomorrowCell: parsed.tomorrowCell ?? null,
-        entrustedLine: parsed.entrustedLine ?? null,
-        pendingLine: parsed.pendingLine ?? null,
-        receivedCards: parsed.receivedCards ?? [],
-        invitePrompt: parsed.invitePrompt,
-      };
-    }
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (legacy) {
-      const old = JSON.parse(legacy) as {
-        date: string;
-        cell: string;
-        count: number | null;
-        postponed: number;
-      };
-      const settings = defaultSettings();
-      if (old.cell) settings.cell = old.cell;
-      return {
-        days: {
-          [old.date]: {
-            count: old.count,
-            postponed: old.postponed ?? 0,
-            uncounted: 0,
-            stitch: false,
-            slot: old.cell,
-            updatedAt: new Date().toISOString(),
-          },
-        },
-        stitches: 0,
-        settings,
-        onboarded: true,
-      };
+    if (raw) return normalizeLocalData(JSON.parse(raw));
+    if (localStorage.getItem(LEGACY_KEY)) {
+      // 구버전 사용자: 온보딩은 다시 거치지 않고 캐릭터 메신저로 시작한다
+      return { ...defaultLocalData(), onboarded: true };
     }
   } catch {
     /* 무시하고 새로 시작 */
   }
-  return { days: {}, stitches: 0, settings: defaultSettings(), onboarded: false };
+  return defaultLocalData();
 }
 
 function loadUiSettings(): DesktopSettings {
@@ -176,34 +218,20 @@ function loadChatHistory(): ChatEntry[] {
   return [];
 }
 
-/** 스크린샷·개발 확인용 시드(?seed=1). 저장하지 않는다. */
+/**
+ * seed 장면(?seed=1). 저장하지 않는다. 기록은 지금 시각에
+ * 상대적으로 만들어 언제 열어도 "요즘 이쯤 5개비 · 오늘 3개비"
+ * 장면이 성립한다. 심사 가이드·시계는 웹 전용이라 여기 없다.
+ */
 function seedData(): LocalData {
-  const now = new Date();
-  const days: Record<string, DayRecord> = {};
-  const sample: [number, number | null, number][] = [
-    [6, 7, 1], [5, 6, 2], [4, null, 0], [3, 5, 3], [2, 6, 2], [1, 4, 3], [0, 2, 2],
-  ];
-  for (const [ago, count, postponed] of sample) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago);
-    days[dateKey(d)] = {
-      count,
-      postponed,
-      uncounted: ago === 1 ? 1 : 0,
-      stitch: true,
-      slot: CELL_PRESETS[0],
-      updatedAt: d.toISOString(),
-    };
-  }
   return {
-    days,
-    stitches: 11,
-    settings: {
-      cell: CELL_PRESETS[0],
-      myName: '은상',
-      countModes: { 'seed-jiho': 'sealed' },
-      friends: [{ id: 'seed-jiho', name: '지호', msg: INVITE_PRESETS[1] }],
-      cushionColor: '#F3E5C8',
-    },
+    ...defaultLocalData(),
+    days: seedDays(new Date()),
+    mode: 'reduce',
+    quitCampaignOn: true,
+    // seed 장면도 공유 기본 OFF로 시작한다(개수 칩은 켜야 보인다).
+    shareCount: false,
+    myName: '은상',
     onboarded: true,
   };
 }
@@ -212,15 +240,9 @@ function seedChat(): ChatEntry[] {
   const now = Date.now();
   return [
     { id: 'seed-1', fromId: 'seoyeon', fromName: '서연', kind: 'text', text: '옆에 앉아 있어요', at: now - 5 * 60_000 },
-    { id: 'seed-2', fromId: 'me', fromName: '은상', kind: 'text', text: '지금 흔들려요, 3분만 같이 앉아줄래요?', at: now - 60_000 },
-    { id: 'seed-3', fromId: 'seoyeon', fromName: '서연', kind: 'text', text: '3분만 같이 앉아 있어요', at: now - 30_000 },
+    { id: 'seed-2', fromId: 'me', fromName: '은상', kind: 'text', text: '오늘은 천천히 걸을래요', at: now - 60_000 },
+    { id: 'seed-3', fromId: 'seoyeon', fromName: '서연', kind: 'text', text: '옆에서 같이 걸을게요', at: now - 30_000 },
   ];
-}
-
-/** 데모 친구 상태는 1분마다 돌아가며 걷기/졸기/잠자기를 모두 보여준다(데모 연출). */
-function friendPresence(index: number, phase: number): Presence {
-  const order: Presence[] = ['online', 'away', 'offline'];
-  return order[(index + phase) % 3];
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -238,51 +260,58 @@ function newEntry(partial: Omit<ChatEntry, 'id' | 'at'>): ChatEntry {
   return { ...partial, id: `${Date.now()}-${entrySeq}`, at: Date.now() };
 }
 
-const DOCK_TABS: { tab: Tab; label: string; paths: string[] }[] = [
-  { tab: 'today', label: '오늘', paths: ['M3 11.5 12 4l9 7.5', 'M5.5 10v9.5h13V10', 'M9.5 19.5v-5h5v5'] },
-  {
-    tab: 'friends',
-    label: '친구·그룹',
-    paths: [
-      'M15.5 20v-1.6a3.9 3.9 0 0 0-3.9-3.9H6.4a3.9 3.9 0 0 0-3.9 3.9V20',
-      'M9 11a3.6 3.6 0 1 0 0-7.2A3.6 3.6 0 0 0 9 11z',
-      'M21.5 20v-1.6a3.9 3.9 0 0 0-2.9-3.8',
-      'M15.6 4.1a3.6 3.6 0 0 1 0 6.8',
-    ],
-  },
-  { tab: 'records', label: '기록·데이터', paths: ['M8.5 6.5H20', 'M8.5 12H20', 'M8.5 17.5H20', 'M4 6.5h.01', 'M4 12h.01', 'M4 17.5h.01'] },
-  {
-    tab: 'settings',
-    label: '설정',
-    paths: ['M4 7.5h9', 'M17.5 7.5H20', 'M4 16.5h3', 'M11.5 16.5H20', 'M15.2 5.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z', 'M9.2 14.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z'],
-  },
-];
-
-function DockIcon({ paths }: { paths: string[] }) {
+/**
+ * 간격 발자국: +1 시각들을 하루 시간축 위 점으로 찍는다.
+ * nowMs가 있으면 마지막 점부터 지금 위치까지 벌어지는 중인 간격을 보여준다.
+ */
+function Footprints({
+  times,
+  nowMs,
+  shadowFraction = null,
+}: {
+  times: number[];
+  nowMs: number | null;
+  /** 그림자 발자국 위치(미니 패널에서만). 숫자·문구 없음 */
+  shadowFraction?: number | null;
+}) {
+  const nowFraction = nowMs === null ? null : dayFraction(nowMs);
+  const lastFraction = times.length > 0 ? dayFraction(times[times.length - 1]) : null;
   return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {paths.map((d) => (
-        <path key={d} d={d} />
+    <div className="footprints" aria-hidden="true">
+      <span className="footprint-track" />
+      {nowFraction !== null && lastFraction !== null && nowFraction > lastFraction && (
+        <span
+          className="footprint-gap"
+          style={{ left: `${lastFraction * 100}%`, width: `${(nowFraction - lastFraction) * 100}%` }}
+        />
+      )}
+      {shadowFraction !== null && (
+        <span className="shadow-footprint" style={{ left: `${shadowFraction * 100}%` }} />
+      )}
+      {times.map((t, i) => (
+        <span key={`${t}-${i}`} className="footprint-dot" style={{ left: `${dayFraction(t) * 100}%` }} />
       ))}
-    </svg>
+      {nowFraction !== null && (
+        <span className="footprint-now" style={{ left: `${nowFraction * 100}%` }} />
+      )}
+    </div>
   );
 }
 
 export function App() {
   const params = useMemo(() => new URLSearchParams(location.search), []);
   const isSeed = params.get('seed') === '1';
-  const isDemo = params.get('demo') === '1';
-  const ephemeral = isSeed || isDemo; // 스크린샷 시드는 저장하지 않는다
+  const ephemeral = isSeed; // seed 장면은 저장하지 않는다
   const onboardingParam = params.get('onboarding');
   const forceOnboarding = onboardingParam !== null;
 
-  const [data, setData] = useState<LocalData>(() => (isSeed ? seedData() : loadData()));
+  const [data, setData] = useState<LocalData>(() => (ephemeral ? seedData() : loadData()));
   const [ui, setUi] = useState<DesktopSettings>(() => {
     const base = ephemeral ? defaultDesktopSettings() : loadUiSettings();
-    if (params.get('dark') === '1') base.darkMode = true;
+    if (params.get('dark') === '1') { base.themeMode = 'dark'; base.darkMode = true; }
     if (params.get('edge') === 'top') base.stageEdge = 'top';
-    if (isSeed) {
+    if (params.get('conceal') === '1') base.conceal = true;
+    if (ephemeral) {
       base.musicSharing = true;
       base.musicTitle = '아이유 — 밤편지';
     }
@@ -293,44 +322,127 @@ export function App() {
   );
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(() => {
     if (!shouldShowOnboarding(ephemeral ? true : loadData().onboarded, forceOnboarding)) return null;
-    return onboardingParam === 'hover' || onboardingParam === 'sharing' ? onboardingParam : 'cell';
+    return 'character';
   });
   const [panelOpen, setPanelOpen] = useState(
     () => params.get('panel') === '1' || onboardingStep !== null,
   );
-  const [tab, setTab] = useState<Tab>(() => {
-    const t = params.get('tab');
-    return t === 'friends' || t === 'records' || t === 'settings' ? t : 'today';
+  const [tab, setTab] = useState<Tab>(() => panelTabFromParam(params.get('tab'), 'messenger'));
+  const [miniOpen, setMiniOpen] = useState(() => params.get('mini') === '1');
+  const [miniPanelPos, setMiniPanelPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('morakmorak:mini-panel-pos') ?? 'null') as
+        | { x: number; y: number }
+        | null;
+      return raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) ? raw : null;
+    } catch {
+      return null;
+    }
   });
+  const miniPanelRef = useRef<HTMLElement | null>(null);
+  const miniPanelDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [pacemakerHovered, setPacemakerHovered] = useState(false);
+  const [pacemakerBubbleUntil, setPacemakerBubbleUntil] = useState(0);
+  // 캐릭터 위치 버튼을 누를 때마다 증가: 고정 해제 + 가장자리로 모이기 신호
+  const [gatherNonce, setGatherNonce] = useState(0);
   const hoverTimer = useRef<number | null>(null);
-  const [phase, setPhase] = useState(0);
+  const [phase, setPhase] = useState(0); // 분 단위 갱신(주민 일과·손님 만료)
+  // 자정 리셋·간격 표시·페이스 재계산을 위한 현재 시각
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nod, setNod] = useState(false);
+  const [plusCooling, setPlusCooling] = useState(false);
+  const [minusCooling, setMinusCooling] = useState(false);
+  const lastPlusAtRef = useRef(0);
+  const lastMinusAtRef = useRef(0);
+  const [introLine, setIntroLine] = useState(false);
+  const [sitBeside, setSitBeside] = useState<{ friendId: string; seq: number } | null>(null);
+  const [pacePosture, setPacePosture] = useState<PacePosture>('beside');
+  const [poses, setPoses] = useState<Record<string, ResidentPose>>({});
+  const lastResidentActionRef = useRef<Record<string, number>>({});
+  const [guestMessage, setGuestMessage] = useState('옆자리에 잠깐 앉아 갈게요');
+  const [guestCardCode, setGuestCardCode] = useState('');
+  const [guestInput, setGuestInput] = useState('');
+  const [pendingGuest, setPendingGuest] = useState<GuestCard | null>(null);
+  const [guestFeedback, setGuestFeedback] = useState<string | null>(null);
+  const [snapshotIncludeCount, setSnapshotIncludeCount] = useState(false);
+  const [snapshotIncludePacemaker, setSnapshotIncludePacemaker] = useState(false);
+  const [replaySource, setReplaySource] = useState<'sample' | 'mine'>('sample');
+  const [replayIndex, setReplayIndex] = useState(13);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [barsRange, setBarsRange] = useState<7 | 30>(7);
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  // 서버 그룹(목록·파일/grow 전송 대상). 만들기·가입·나가기·삭제·표시·
+  // 그룹코드는 ServerGroups가 이 창 안에서 끝낸다. 서버 채팅 수신은
+  // 데스크톱에 아직 없다.
+  const [serverGroups, setServerGroups] = useState<ServerGroup[]>([]);
+  const [serverGroupsState, setServerGroupsState] = useState<
+    'logged-out' | 'loading' | 'ready' | 'error'
+  >('logged-out');
+  const [serverGroupId, setServerGroupId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SERVER_GROUP_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [accountFocusNonce, setAccountFocusNonce] = useState(0);
+  // 이 세션에서 바로 다운로드할 수 있는 로컬 첨부(entry id -> object URL).
+  // 기록 저장에는 넣지 않는다.
+  const [localFileUrls, setLocalFileUrls] = useState<Record<string, string>>({});
 
   // 말풍선 상태: 내 채팅 / 친구 답장·반응 / 입력 중 / 일상 말풍선
   const [myBubble, setMyBubble] = useState<BubbleContent | null>(() =>
-    isDemo ? { kind: 'text', text: '지금 흔들려요, 3분만 같이 앉아줄래요?' } : null,
+    isSeed ? { kind: 'text', text: '오늘은 천천히 걸을래요' } : null,
   );
   const [friendBubble, setFriendBubble] = useState<{ id: string; content: BubbleContent } | null>(
-    () => (isDemo ? { id: 'seoyeon', content: { kind: 'text', text: '3분만 같이 앉아 있어요' } } : null),
+    () => (isSeed ? { id: 'seoyeon', content: { kind: 'text', text: '옆에 앉아 있어요' } } : null),
   );
-  const [typingId, setTypingId] = useState<string | null>(null);
   const [ambientBubble, setAmbientBubble] = useState<{ id: string; text: string } | null>(null);
-  const [greetingId, setGreetingId] = useState<string | null>(null);
+  const [growingId, setGrowingId] = useState<string | null>(null);
   const [hitId, setHitId] = useState<string | null>(null);
   const [projectile, setProjectile] = useState<ProjectileSignal | null>(null);
   const projectileSeq = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(params.get('history') === '1');
   const [chatPopoverOpen, setChatPopoverOpen] = useState(false);
   const [chatFocused, setChatFocused] = useState(false);
-  const [idleAway, setIdleAway] = useState(false);
+  // 상태 자동 판정: 이 창 상호작용 + 시스템 전체 무입력(powerMonitor) 중 최근 활동 기준.
+  const [autoPresence, setAutoPresence] = useState<Presence>('online');
+  const autoPresenceRef = useRef<Presence>('online');
   const lastActiveRef = useRef(Date.now());
+  const systemIdleRef = useRef<{ seconds: number; receivedAtMs: number } | null>(null);
+  const awayMinutesRef = useRef(ui.awayMinutes);
+  awayMinutesRef.current = ui.awayMinutes;
+  const refreshAutoPresence = useCallback(() => {
+    const idleMs = effectiveIdleMs({
+      nowMs: Date.now(),
+      lastInteractionAtMs: lastActiveRef.current,
+      systemIdleSeconds: systemIdleRef.current?.seconds ?? null,
+      systemIdleReceivedAtMs: systemIdleRef.current?.receivedAtMs ?? null,
+    });
+    const next = judgeAutoPresence(idleMs, awayMinutesRef.current);
+    if (next !== autoPresenceRef.current) {
+      autoPresenceRef.current = next;
+      setAutoPresence(next);
+    }
+  }, []);
   const timersRef = useRef<number[]>([]);
+  const stageFriendsRef = useRef<StageFriend[]>([]);
+  const intimacyRef = useRef<Record<string, number>>({});
+  const quietRef = useRef(false);
+  const modeRef = useRef<QuitMode>('messenger');
+  // +1 직후 주민 자율 말풍선 정적 종료 시각 (G)
+  const residentQuietUntilRef = useRef(0);
 
-  const [timerLeft, setTimerLeft] = useState<number | null>(null);
-  const [stitchNote, setStitchNote] = useState<string | null>(null);
   const [activity, setActivity] = useState<MyActivity>({
     label: null,
-    previewCategory: null,
+    previewLabel: null,
     settings: { ...DEFAULT_SETTINGS },
   });
 
@@ -338,61 +450,144 @@ export function App() {
   const [inviteLink, setInviteLink] = useState('');
   const [inviteInput, setInviteInput] = useState('');
   const [inviteFeedback, setInviteFeedback] = useState<string | null>(null);
-  const [sealLink, setSealLink] = useState<{ friendName: string; link: string } | null>(null);
-  const [sealInput, setSealInput] = useState('');
-  const [receivedSeal, setReceivedSeal] = useState<SealPayload | null>(null);
-  const [sealOpened, setSealOpened] = useState(false);
-  const [sealFeedback, setSealFeedback] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [importInput, setImportInput] = useState('');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
-  const today = dateKey(new Date());
-  const todayRecord: DayRecord = data.days[today] ?? emptyDay(new Date());
-  const weekly = useMemo(
-    () => weeklySummary(data.days, today, data.settings.cell),
-    [data.days, today, data.settings.cell],
+  const now = useMemo(() => new Date(nowMs), [nowMs]);
+  const today = dateKey(now);
+  const count = todayCount(data.days, now);
+  const todayTimes = data.days[today] ?? [];
+  const pace = useMemo(() => computePace(data.days, now), [data.days, now]);
+  // 기본은 캐릭터 메신저. 감연 요소는 캠페인을 켰을 때만 나타난다.
+  const effectiveMode = effectiveQuitMode(data.mode, data.quitCampaignOn);
+  const quitActive = data.quitCampaignOn;
+  /** 가림 모드에서는 개수 행·발자국·칩을 숨긴다 */
+  const showQuit = quitActive && !ui.conceal;
+  // 기록이 3일 쌓이기 전에는 요즘의 나 캐릭터·이름표를 아예 표시하지 않는다.
+  const pacemakerVisible =
+    quitActive &&
+    data.pacemakerOn &&
+    pace.status === 'ready' &&
+    !pace.retired &&
+    (!ui.conceal || data.pacemakerInConceal);
+  const shadow = useMemo(
+    () => (showQuit ? shadowFootprint(data.days, now) : null),
+    [showQuit, data.days, now],
   );
-  const pattern = seasonPattern(data.stitches);
+  // 자세 히스테리시스: 이전 자세를 기억해 경계에서 떨지 않는다
+  useEffect(() => {
+    if (pace.status !== 'ready') return;
+    setPacePosture((prev) => nextPacePosture(prev, pace.baseline, count));
+  }, [pace, count]);
   const group = activeGroup(ui);
-  const hasRegistered = !isDemo && data.settings.friends.length > 0;
+  const hasRegistered = !ephemeral && data.friends.length > 0;
+  const guestStay = isGuestStayActive(ui.guest, now) ? ui.guest : null;
 
   const allFriends: StageFriend[] = useMemo(() => {
-    if (hasRegistered) {
-      return data.settings.friends.map((f, i) => ({
-        id: f.id,
-        name: f.name,
-        color: f.cushionColor ?? FRIEND_COLORS[i % FRIEND_COLORS.length],
-        kind: FRIEND_KINDS[i % FRIEND_KINDS.length],
-        statusEmoji: '🌿',
-        status: f.msg ?? null,
-        activity: null, // 실제 친구 활동은 서버가 없어 표시하지 않는다
+    const residents: StageFriend[] = RESIDENTS.map((r) => {
+      const routine = residentRoutine(r, now);
+      return {
+        id: r.id,
+        name: r.name,
+        color: seasonalColor(r.color, now),
+        kind: r.kind,
+        statusEmoji: r.statusEmoji,
+        status: routine.label,
+        activity: null, // 주민은 실제 활동을 흉내 내지 않는다
         music: null,
-        chatter: [],
-        demo: false,
-      }));
-    }
-    return DEMO_FRIENDS.map((f) => ({ ...f, demo: true }));
-  }, [data.settings.friends, hasRegistered]);
+        chatter: r.chatter,
+        role: 'resident' as const,
+        sub: `${r.personality} · ${r.routineLabel}`,
+        signature: r.signature,
+      };
+    });
+    const registered: StageFriend[] = hasRegistered
+      ? data.friends.map((f, i) => ({
+          id: f.id,
+          name: f.name,
+          color: f.cushionColor ?? FRIEND_COLORS[i % FRIEND_COLORS.length],
+          kind: FRIEND_KINDS[i % FRIEND_KINDS.length],
+          statusEmoji: '🌿',
+          status: f.msg ?? null,
+          activity: null, // 실제 친구 활동 수신은 데스크톱에 없어 표시하지 않는다
+          music: null,
+          chatter: [],
+          role: 'friend' as const,
+          sub: null,
+        }))
+      : [];
+    const guest: StageFriend[] = guestStay
+      ? [
+          {
+            id: 'guest',
+            name: guestStay.name,
+            color: guestStay.color,
+            kind: guestStay.kind,
+            statusEmoji: '🧺',
+            status: guestStay.message || null,
+            activity: null, // 손님 카드는 실시간이 아니다
+            music: null,
+            chatter: [],
+            role: 'guest' as const,
+            sub: guestArrivalLabel(guestStay),
+          },
+        ]
+      : [];
+    return [...residents, ...registered, ...guest];
+    // now는 분 단위로 바뀌어 일과·계절 색이 따라간다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.friends, hasRegistered, guestStay?.arrivedAt, phase]);
 
   const stageFriends: StageFriend[] = useMemo(() => {
     const ids = stageMemberIds(ui, allFriends.map((f) => f.id), hasRegistered);
-    return ids
+    const members = ids
       .map((id) => allFriends.find((f) => f.id === id))
       .filter((f): f is StageFriend => Boolean(f));
-  }, [ui, allFriends, hasRegistered]);
+    // 손님은 그룹과 무관하게 머무는 동안 무대에 선다
+    const guest = allFriends.find((f) => f.role === 'guest');
+    // 실제 멤버가 무대에 보이면 테스트용 상주 주민은 숨긴다.
+    const visible = members.some((f) => f.role !== 'resident')
+      ? members.filter((f) => f.role !== 'resident')
+      : members;
+    const withGuest =
+      guest && !visible.some((f) => f.id === guest.id) ? [...visible, guest] : visible;
+    // 날짜 seed 배치: 주민 순서만 그날 순서로 섞는다(수집 요소 아님)
+    const residents = seededResidentOrder(
+      withGuest.filter((f) => f.role === 'resident'),
+      now,
+    );
+    let ri = 0;
+    return withGuest.map((f) => (f.role === 'resident' ? residents[ri++] : f));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui, allFriends, hasRegistered, phase]);
 
   const presenceOf = useCallback(
-    (friend: StageFriend, index: number): Presence =>
-      friend.demo ? friendPresence(index, phase) : 'offline',
+    (friend: StageFriend): Presence => {
+      if (friend.role === 'resident') {
+        const resident = RESIDENTS.find((r) => r.id === friend.id);
+        return resident ? residentRoutine(resident, new Date()).presence : 'online';
+      }
+      if (friend.role === 'guest') return 'online';
+      return 'offline'; // 등록 친구 실시간 상태 수신은 데스크톱에 없어 보이지 않는다
+    },
+    // phase가 바뀌면 일과가 다시 판정된다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [phase],
   );
 
-  const myPresence: Presence =
-    ui.manualPresence === 'online' && idleAway ? 'away' : ui.manualPresence;
+  const myPresence: Presence = resolveEffectivePresence({
+    mode: ui.presenceMode,
+    manualPresence: ui.manualPresence,
+    autoPresence,
+  });
 
   const later = useCallback((fn: () => void, ms: number) => {
-    const t = window.setTimeout(fn, ms);
+    const t = window.setTimeout(() => {
+      // 완료된 타이머는 배열에서 제거해 무한히 쌓이지 않게 한다.
+      timersRef.current = timersRef.current.filter((x) => x !== t);
+      fn();
+    }, ms);
     timersRef.current.push(t);
   }, []);
   useEffect(() => () => timersRef.current.forEach((t) => window.clearTimeout(t)), []);
@@ -405,8 +600,7 @@ export function App() {
   );
 
   const bubbleMs = useCallback(
-    (text: string) =>
-      Math.round(bubbleDurationMs(text) * (ui.bubbleSeconds / 6)),
+    (text: string) => Math.round(bubbleDurationMs(text) * (ui.bubbleSeconds / 6)),
     [ui.bubbleSeconds],
   );
 
@@ -414,22 +608,35 @@ export function App() {
     setChatHistory((prev) => pruneChatHistory([...prev, entry], Date.now()));
   }, []);
 
+  stageFriendsRef.current = stageFriends;
+  intimacyRef.current = ui.intimacy;
+  quietRef.current = ui.quiet;
+  modeRef.current = effectiveMode;
+
   // ---------- 저장 ----------
+  // setItem 예외(용량 초과 등)가 상태 변경마다 throw되지 않게 감싼다.
+  // 채팅은 사진 dataURL을 뺀 축소본, 그래도 안 되면 사진 항목을 뺀
+  // 기록으로 재시도한다(웹 saveChat과 같은 방식).
   useEffect(() => {
-    if (!ephemeral) localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    if (!ephemeral) saveWithFallbacks(localStorage, STORAGE_KEY, [JSON.stringify(data)]);
   }, [data, ephemeral]);
   useEffect(() => {
-    if (!ephemeral) localStorage.setItem(UI_KEY, JSON.stringify(ui));
+    if (!ephemeral) saveWithFallbacks(localStorage, UI_KEY, [JSON.stringify(ui)]);
   }, [ui, ephemeral]);
   useEffect(() => {
-    if (!ephemeral) localStorage.setItem(CHAT_KEY, JSON.stringify(chatHistory));
+    if (ephemeral) return;
+    saveWithFallbacks(localStorage, CHAT_KEY, [
+      JSON.stringify(chatHistory),
+      JSON.stringify(chatHistory.map((e) => (e.photo ? { ...e, photo: undefined } : e))),
+      JSON.stringify(chatHistory.filter((e) => e.kind !== 'photo')),
+    ]);
   }, [chatHistory, ephemeral]);
 
   // ---------- 메인 프로세스 연동 ----------
   useEffect(() => {
-    // 패널이나 채팅 팝오버(기록/이모지)가 열리면 창을 위로 늘린다
-    window.morak?.setPanelOpen(panelOpen || chatPopoverOpen);
-  }, [panelOpen, chatPopoverOpen]);
+    // 패널·미니 패널·채팅 팝오버가 열리면 창을 위로 늘린다(투명 영역은 클릭 통과)
+    window.morak?.setPanelOpen(panelOpen || chatPopoverOpen || miniOpen);
+  }, [panelOpen, chatPopoverOpen, miniOpen]);
   useEffect(() => {
     window.morak?.setStageEdge(ui.stageEdge);
   }, [ui.stageEdge]);
@@ -441,7 +648,11 @@ export function App() {
   }, [ui.launchAtLogin]);
 
   useEffect(() => {
-    const onToggle = () => setPanelOpen((o) => !o);
+    const onToggle = () =>
+      setPanelOpen((o) => {
+        if (!o) setTab(defaultPanelTab(modeRef.current));
+        return !o;
+      });
     const onHistory = () => setHistoryOpen((o) => !o);
     const onGroup = (e: Event) => {
       const index = (e as CustomEvent<number>).detail;
@@ -451,10 +662,10 @@ export function App() {
       });
     };
     const onKey = (e: KeyboardEvent) => {
-      // 전역 단축키가 충돌로 등록되지 않은 환경에서도 창 포커스 시 동작하게
       if (e.ctrlKey && e.altKey && ['1', '2', '3'].includes(e.key)) {
         onGroup(new CustomEvent('morak:switch-group', { detail: Number(e.key) - 1 }));
       }
+      if (e.key === 'Escape') setMiniOpen(false);
     };
     window.addEventListener('morak:toggle-panel', onToggle);
     window.addEventListener('morak:toggle-history', onHistory);
@@ -468,55 +679,325 @@ export function App() {
     };
   }, []);
 
+  // 미니 패널 바깥 클릭 닫힘. 투명 오버레이 밖(다른 앱) 클릭은 창에 닿지 않으므로
+  // 그 경우 내 캐릭터를 다시 누르거나 Esc로 닫는다.
+  useEffect(() => {
+    if (!miniOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.closest('.mini-panel, .chat-wrap, .character, .dock')) return;
+      setMiniOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [miniOpen]);
+
   useEffect(() => {
     if (!window.morak) return;
     void window.morak.getActivity().then(setActivity);
     return window.morak.onActivity(setActivity);
   }, []);
 
+  const refreshServerGroups = useCallback(async () => {
+    if (ephemeral || !isLoggedIn()) {
+      setServerGroups([]);
+      setServerGroupsState('logged-out');
+      return;
+    }
+    setServerGroupsState('loading');
+    try {
+      const groups = await fetchServerGroups();
+      setServerGroups(groups);
+      setServerGroupsState('ready');
+      setServerGroupId((prev) => {
+        const next = groups.some((g) => g.id === prev) ? prev : (groups[0]?.id ?? '');
+        try {
+          if (next) localStorage.setItem(SERVER_GROUP_KEY, next);
+        } catch {
+          /* 저장 실패 무시 */
+        }
+        return next;
+      });
+    } catch {
+      setServerGroupsState('error');
+    }
+  }, [ephemeral]);
+
+  useEffect(() => {
+    void refreshServerGroups();
+    const onAuth = () => void refreshServerGroups();
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
+  }, [refreshServerGroups]);
+
+  // 그룹 만들기/가입/삭제 등 낙관적 업데이트 결과를 목록과 선택에 반영한다.
+  const handleServerGroupsChange = useCallback((groups: ServerGroup[]) => {
+    setServerGroups(groups);
+    setServerGroupsState('ready');
+    setServerGroupId((prev) => {
+      const next = groups.some((g) => g.id === prev && !g.id.startsWith('temp-'))
+        ? prev
+        : (groups.find((g) => !g.id.startsWith('temp-'))?.id ?? '');
+      try {
+        if (next) localStorage.setItem(SERVER_GROUP_KEY, next);
+        else localStorage.removeItem(SERVER_GROUP_KEY);
+      } catch {
+        /* 저장 실패 무시 */
+      }
+      return next;
+    });
+  }, []);
+  const handleSelectServerGroup = useCallback((id: string) => {
+    setServerGroupId(id);
+    try {
+      localStorage.setItem(SERVER_GROUP_KEY, id);
+    } catch {
+      /* 저장 실패 무시 */
+    }
+  }, []);
+
+  // 테마: 시스템이면 OS 설정을 따르고, 바뀌면 바로 반영한다.
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const resolvedTheme = resolveTheme(ui.themeMode, systemDark);
+
+  // 활동 공유 서버 동기화: 기본 꺼짐. 공유를 켠 경우에만 문구를
+  // PUT /me/activity {share, activity?}로 보내고, 끄는 순간 삭제 PUT을
+  // 한 번 보낸다. 처음부터 꺼져 있으면 보내지 않아 다른 기기에서 켠
+  // 공유를 지우지 않는다. 표시는 호버 때만이다.
+  const activitySharing = activity.settings.sharing;
+  const activityLabel = activity.label;
+  const activitySyncedRef = useRef<ActivitySyncState | null>(null);
+  const [authTick, setAuthTick] = useState(0);
+  useEffect(() => {
+    const onAuth = () => {
+      // 로그인/로그아웃 뒤에는 현재 공유 상태를 다시 동기화한다.
+      activitySyncedRef.current = null;
+      setAuthTick((n) => n + 1);
+    };
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
+  }, []);
+  useEffect(() => {
+    if (ephemeral || !isLoggedIn()) return;
+    const next: ActivitySyncState = {
+      sharing: activitySharing,
+      label: activitySharing ? activityLabel : null,
+    };
+    if (!shouldSyncActivity(activitySyncedRef.current, next)) {
+      activitySyncedRef.current = next;
+      return;
+    }
+    const t = window.setTimeout(() => {
+      activitySyncedRef.current = next;
+      void putActivity(next.sharing, next.label).catch(() => {
+        // 실패하면 다음 문구 변화 때 다시 보낼 수 있게 되돌린다.
+        if (activitySyncedRef.current === next) activitySyncedRef.current = null;
+      });
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [ephemeral, activitySharing, activityLabel, authTick]);
+
+  const saveNickname = useCallback(
+    async (raw: string): Promise<{ ok: boolean; message: string }> => {
+      const check = checkNickname(raw);
+      if (!check.ok) return { ok: false, message: check.message };
+      setData((d) => ({ ...d, myName: check.value }));
+      if (!isLoggedIn()) {
+        return {
+          ok: true,
+          message: '닉네임을 저장했어요. 이름표에 바로 반영돼요. 로그인하면 서버와도 동기화돼요.',
+        };
+      }
+      try {
+        await putProfile(check.value);
+        return { ok: true, message: '닉네임을 저장하고 서버 프로필과 동기화했어요.' };
+      } catch {
+        return {
+          ok: true,
+          message: '닉네임은 이 기기에 저장했어요. 서버 동기화는 실패해서 나중에 다시 저장해 주세요.',
+        };
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const t = setInterval(() => setPhase((p) => p + 1), 60_000);
     return () => clearInterval(t);
   }, []);
 
-  // 자리 비움 자동 전환: 입력이 없으면 쉬는 중으로
+  // 자정 리셋·페이스 재계산·간격 표시 갱신. 알림은 만들지 않는다.
   useEffect(() => {
-    const t = setInterval(() => {
-      setIdleAway(
-        ui.awayMinutes > 0 && Date.now() - lastActiveRef.current > ui.awayMinutes * 60_000,
+    const t = setInterval(() => setNowMs(Date.now()), 10_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // 주민·손님이 가끔 내 옆에 와서 잠깐 앉는다. 친밀할수록 자주.
+  // 조용히·가림 모드에서는 정지하고, 알림·숫자는 없다.
+  useEffect(() => {
+    if (ui.conceal || ui.quiet) return;
+    let seq = 0;
+    const fire = () => {
+      const candidates = stageFriendsRef.current.filter(
+        (f) => f.role !== 'friend' && presenceOf(f) === 'online',
       );
-    }, 15_000);
+      if (candidates.length === 0) return;
+      const friend = candidates[Math.floor(Math.random() * candidates.length)];
+      if (Math.random() > sitBesideChance(intimacyRef.current[friend.id] ?? 0)) return;
+      seq += 1;
+      setSitBeside({ friendId: friend.id, seq });
+      setPoses((prev) => ({ ...prev, [friend.id]: 'sit' }));
+      window.setTimeout(
+        () =>
+          setPoses((prev) => {
+            if (prev[friend.id] !== 'sit') return prev;
+            const next = { ...prev };
+            delete next[friend.id];
+            return next;
+          }),
+        7000,
+      );
+    };
+    const first = window.setTimeout(fire, ephemeral ? 9_000 : SIT_BESIDE_FIRST_MS);
+    const interval = window.setInterval(fire, SIT_BESIDE_INTERVAL_MS);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(interval);
+    };
+  }, [ephemeral, ui.conceal, ui.quiet, presenceOf]);
+
+  // 손님 24시간 만료 정리
+  useEffect(() => {
+    if (ui.guest && !isGuestStayActive(ui.guest, now)) {
+      setUi((prev) => ({ ...prev, guest: null }));
+    }
+  }, [ui.guest, now]);
+
+  // 주민 고유행동·빼꼼: 빈도 상한(90초/주민, F 하향), 조용히 모드 완전 정지
+  useEffect(() => {
+    if (ui.quiet || ui.conceal) return;
+    const timer = window.setInterval(() => {
+      const candidates = stageFriendsRef.current.filter((f) => f.role === 'resident');
+      if (candidates.length === 0) return;
+      const friend = candidates[Math.floor(Math.random() * candidates.length)];
+      const nowMsAction = Date.now();
+      if (
+        !canResidentAct({
+          quiet: quietRef.current,
+          nowMs: nowMsAction,
+          lastActionAtMs: lastResidentActionRef.current[friend.id] ?? 0,
+          presence: presenceOf(friend),
+        })
+      ) {
+        return;
+      }
+      lastResidentActionRef.current[friend.id] = nowMsAction;
+      const pose: ResidentPose =
+        Math.random() < 0.3 ? 'peek' : (friend.signature ?? 'stretch');
+      setPoses((prev) => ({ ...prev, [friend.id]: pose }));
+      window.setTimeout(
+        () =>
+          setPoses((prev) => {
+            if (prev[friend.id] !== pose) return prev;
+            const next = { ...prev };
+            delete next[friend.id];
+            return next;
+          }),
+        2600,
+      );
+    }, RESIDENT_ACTION_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [ui.quiet, ui.conceal, presenceOf]);
+
+  // 상태 자동 판정 갱신
+  useEffect(() => {
+    refreshAutoPresence();
+    const t = setInterval(refreshAutoPresence, 10_000);
     return () => clearInterval(t);
-  }, [ui.awayMinutes]);
+  }, [refreshAutoPresence, ui.awayMinutes]);
 
   useEffect(() => {
-    if (timerLeft === null || timerLeft <= 0) return;
-    const t = setTimeout(() => setTimerLeft(timerLeft - 1), 1000);
-    return () => clearTimeout(t);
-  }, [timerLeft]);
+    const markActive = () => {
+      lastActiveRef.current = Date.now();
+      if (autoPresenceRef.current !== 'online') refreshAutoPresence();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') markActive();
+    };
+    window.addEventListener('pointerdown', markActive, true);
+    window.addEventListener('pointermove', markActive, true);
+    window.addEventListener('keydown', markActive, true);
+    window.addEventListener('wheel', markActive, { capture: true, passive: true });
+    window.addEventListener('focus', markActive);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pointerdown', markActive, true);
+      window.removeEventListener('pointermove', markActive, true);
+      window.removeEventListener('keydown', markActive, true);
+      window.removeEventListener('wheel', markActive, true);
+      window.removeEventListener('focus', markActive);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshAutoPresence]);
 
-  // 데모 친구 일상 말풍선 (조용히 모드에서는 쉬어요)
+  useEffect(() => {
+    if (!window.morak) return;
+    const apply = (seconds: number | null) => {
+      if (seconds === null) return;
+      systemIdleRef.current = { seconds, receivedAtMs: Date.now() };
+      refreshAutoPresence();
+    };
+    void window.morak.getSystemIdleSeconds().then(apply).catch(() => undefined);
+    return window.morak.onSystemIdleSeconds(apply);
+  }, [refreshAutoPresence]);
+
+  // 주민 일상 한마디: 시간대·요일·계절·친밀감 맥락 (조용히 모드에서는 쉬어요, F 빈도 하향)
   const bubbleBusyRef = useRef(false);
   bubbleBusyRef.current =
-    friendBubble !== null || typingId !== null || hovered !== null || ui.quiet;
+    friendBubble !== null || hovered !== null || ui.quiet;
   useEffect(() => {
     let clearTimer: number | undefined;
-    const timer = window.setTimeout(
-      () => {
-        if (bubbleBusyRef.current) return;
-        const candidates = stageFriends.filter(
-          (f, i) => f.demo && f.chatter.length > 0 && presenceOf(f, i) === 'online',
-        );
-        if (candidates.length === 0) return;
-        const friend = candidates[Math.floor(Math.random() * candidates.length)];
-        const text = friend.chatter[Math.floor(Math.random() * friend.chatter.length)];
-        setAmbientBubble({ id: friend.id, text });
-        clearTimer = window.setTimeout(() => setAmbientBubble(null), bubbleMs(text));
-      },
-      16_000 + Math.random() * 14_000,
-    );
+    let timer: number | undefined;
+    const schedule = (delayMs: number) => {
+      timer = window.setTimeout(fire, delayMs);
+    };
+    const fire = () => {
+      // +1 직후 정적 구간(G)이면 그만큼 미뤄 다시 시도한다.
+      if (isResidentBubbleQuiet(residentQuietUntilRef.current, Date.now())) {
+        schedule(residentQuietUntilRef.current - Date.now() + 500);
+        return;
+      }
+      if (bubbleBusyRef.current) return;
+      const candidates = stageFriends.filter(
+        (f) => f.role === 'resident' && presenceOf(f) === 'online',
+      );
+      if (candidates.length === 0) return;
+      const friend = candidates[Math.floor(Math.random() * candidates.length)];
+      const resident = RESIDENTS.find((r) => r.id === friend.id);
+      const text = resident
+        ? residentLine(resident, new Date(), intimacyRef.current[friend.id] ?? 0)
+        : friend.chatter[0];
+      setAmbientBubble({ id: friend.id, text });
+      clearTimer = window.setTimeout(() => setAmbientBubble(null), bubbleMs(text));
+    };
+    schedule(RESIDENT_AMBIENT_MIN_MS + Math.random() * RESIDENT_AMBIENT_SPREAD_MS);
     return () => {
-      window.clearTimeout(timer);
+      if (timer) window.clearTimeout(timer);
       if (clearTimer) window.clearTimeout(clearTimer);
     };
   }, [stageFriends, phase, ambientBubble, presenceOf, bubbleMs]);
@@ -538,49 +1019,183 @@ export function App() {
         const settings = { ...a.settings, ...patch };
         return {
           settings,
-          previewCategory: null,
+          previewLabel: null,
           label: settings.sharing ? settings.manualStatus : null,
         };
       });
     }
   }, []);
 
-  const patchUi = useCallback((patch: Partial<DesktopSettings>) => {
-    setUi((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const patchToday = useCallback(
-    (patch: Partial<DayRecord>) => {
-      setData((d) => {
-        const day = d.days[today] ?? emptyDay(new Date());
-        return {
-          ...d,
-          days: {
-            ...d.days,
-            [today]: { ...day, ...patch, slot: d.settings.cell, updatedAt: new Date().toISOString() },
-          },
-        };
-      });
+  const patchUi = useCallback(
+    (patch: Partial<DesktopSettings>) => {
+      // 위치 버튼은 같은 가장자리를 다시 눌러도 고정을 풀고 모이게 한다.
+      // 페이스메이커도 내 캐릭터를 따라 함께 이동한다.
+      if (patch.stageEdge !== undefined) setGatherNonce((n) => n + 1);
+      // 프리셋 종류를 고르면 도트 캐릭터 적용이 해제된다(서버도 함께).
+      const presetPick =
+        patch.characterKind !== undefined && patch.customCharacter === undefined;
+      setUi((prev) => ({
+        ...prev,
+        ...patch,
+        ...(presetPick ? { customCharacter: null } : {}),
+      }));
+      if (presetPick && !ephemeral && isLoggedIn()) {
+        void putPresetCharacter(patch.characterKind!, data.cushionColor).catch(
+          () => undefined,
+        );
+      }
     },
-    [today],
+    [data.cushionColor, ephemeral],
   );
 
-  const startTimer = () => {
-    if (timerLeft !== null && timerLeft > 0) {
-      setTimerLeft(null);
-      return;
-    }
-    setTimerLeft(180);
-    setData((d) => {
-      const result = grantStitch(d, today, new Date());
-      setStitchNote(
-        result.granted
-          ? '오늘 한 땀이 방석에 수놓아졌어요. 피워도 사라지지 않아요.'
-          : '오늘 한 땀은 여기까지 쌓였어요.',
-      );
-      return result.data;
-    });
+  // 프리셋 색을 고르면 도트 적용 해제 + 서버 프리셋 동기화.
+  const choosePresetColor = useCallback(
+    (color: string) => {
+      setData((d) => ({ ...d, cushionColor: color }));
+      setUi((prev) => ({ ...prev, customCharacter: null }));
+      if (!ephemeral && isLoggedIn()) {
+        void putPresetCharacter(ui.characterKind, color).catch(() => undefined);
+      }
+    },
+    [ephemeral, ui.characterKind],
+  );
+
+  // 도트 캐릭터 적용/해제 반영(서버 PUT은 스튜디오가 이미 했다).
+  const handleCustomCharacterChange = useCallback(
+    (applied: AppliedCustomCharacter | null) => {
+      setUi((prev) => ({ ...prev, customCharacter: applied }));
+    },
+    [],
+  );
+
+  // 로그인 상태에서는 서버 적용 캐릭터가 원본이다. 다른 기기에서 바꿨거나
+  // 공유 캐릭터가 숨김·삭제됐으면(null) 여기서 프리셋으로 폴백한다.
+  useEffect(() => {
+    if (ephemeral) return;
+    let alive = true;
+    const sync = () => {
+      if (!isLoggedIn()) return;
+      void fetchMyAppliedCharacter()
+        .then((applied) => {
+          if (alive) {
+            setUi((prev) =>
+              JSON.stringify(prev.customCharacter) === JSON.stringify(applied)
+                ? prev
+                : { ...prev, customCharacter: applied },
+            );
+          }
+        })
+        .catch(() => undefined);
+    };
+    sync();
+    window.addEventListener(AUTH_CHANGED_EVENT, sync);
+    return () => {
+      alive = false;
+      window.removeEventListener(AUTH_CHANGED_EVENT, sync);
+    };
+  }, [ephemeral]);
+
+  // ---------- 카운터 +1/-1 ----------
+  const plusOne = useCallback(() => {
+    // 캠페인 OFF에서는 기록하지 않는다. 버튼 비활성과 시각 게이트도 함께 건다.
+    if (!quitActive || plusCooling || !pressGate(lastPlusAtRef.current, Date.now())) return;
+    lastPlusAtRef.current = Date.now();
+    setPlusCooling(true);
+    later(() => setPlusCooling(false), COUNTER_COOLDOWN_MS);
+    setData((d) => ({ ...d, days: addOne(d.days, new Date()) }));
+    setNowMs(Date.now());
+    // +1 직후 몇 초간 주민 자율 말풍선을 멈춰 거리 이동 장면을 비운다(G).
+    residentQuietUntilRef.current = Date.now() + PLUS_ONE_RESIDENT_QUIET_MS;
+    setAmbientBubble(null);
+    // 끄덕임 + 김 흔들림 한 번. 말풍선·실망 연출은 없다. 패널은 열린 채 유지된다.
+    setNod(true);
+    later(() => setNod(false), 750);
+  }, [plusCooling, later, quitActive]);
+
+  const minusOne = useCallback(() => {
+    if (!quitActive || minusCooling || !pressGate(lastMinusAtRef.current, Date.now())) return;
+    lastMinusAtRef.current = Date.now();
+    setMinusCooling(true);
+    later(() => setMinusCooling(false), COUNTER_COOLDOWN_MS);
+    setData((d) => ({ ...d, days: removeOne(d.days, new Date()) }));
+    setNowMs(Date.now());
+  }, [minusCooling, later, quitActive]);
+
+  const counterButtons = (large = false, compact = false) => (
+    <div className={`counter-buttons${large ? ' large' : ''}${compact ? ' compact' : ''}`}>
+      <button
+        type="button"
+        className="counter-minus"
+        disabled={minusCooling || !canRemoveOne(data.days, now)}
+        aria-label="잘못 누른 개수 수정 (-1)"
+        onClick={minusOne}
+      >
+        -1
+      </button>
+      <button
+        type="button"
+        className="counter-plus"
+        disabled={plusCooling}
+        aria-label="피웠을 때 개수 추가 (+1)"
+        onClick={plusOne}
+      >
+        +1
+      </button>
+    </div>
+  );
+
+  const clampMiniPanelPos = (pos: { x: number; y: number }) => {
+    const rect = miniPanelRef.current?.getBoundingClientRect();
+    const width = rect?.width ?? 460;
+    const height = rect?.height ?? 220;
+    return {
+      x: Math.min(Math.max(8, pos.x), Math.max(8, window.innerWidth - width - 8)),
+      y: Math.min(Math.max(8, pos.y), Math.max(8, window.innerHeight - height - 8)),
+    };
   };
+  const startMiniPanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = miniPanelRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    miniPanelDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+    };
+    setMiniPanelPos(clampMiniPanelPos({ x: rect.left, y: rect.top }));
+  };
+  const moveMiniPanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = miniPanelDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setMiniPanelPos(clampMiniPanelPos({
+      x: drag.originX + e.clientX - drag.startX,
+      y: drag.originY + e.clientY - drag.startY,
+    }));
+  };
+  const endMiniPanelDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = miniPanelDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const next = clampMiniPanelPos({
+      x: drag.originX + e.clientX - drag.startX,
+      y: drag.originY + e.clientY - drag.startY,
+    });
+    miniPanelDragRef.current = null;
+    setMiniPanelPos(next);
+    try {
+      localStorage.setItem('morakmorak:mini-panel-pos', JSON.stringify(next));
+    } catch {
+      /* 저장 실패는 무시 */
+    }
+  };
+
+  const gapMs = sinceLastMs(data.days, now);
+  const gapLabel =
+    todayTimes.length === 0
+      ? '오늘 아직 기록이 없어요'
+      : `마지막 개비로부터 ${formatElapsed(gapMs ?? 0)}`;
 
   // ---------- 무대 채팅 ----------
   const showMyBubble = useCallback(
@@ -602,32 +1217,28 @@ export function App() {
     [bubbleMs, later],
   );
 
-  /** 데모 친구 답장 연출: 입력 중 표시 뒤 문맥 답장. 실제 친구에게는 보내지지 않는다. */
-  const demoReplyFlow = useCallback(
+  /** 주민 짧은 반응: 입력 중 표시 없이 잠깐 뒤 한 줄. 실시간 대화가 아니다. */
+  const residentReplyFlow = useCallback(
     (message: string) => {
-      const demoFriends = stageFriends.filter((f) => f.demo);
-      if (demoFriends.length === 0) return;
-      const online = demoFriends.filter(
-        (f) => presenceOf(f, stageFriends.indexOf(f)) === 'online',
-      );
-      const friend = (online.length > 0 ? online : demoFriends)[
-        Math.floor(Math.random() * (online.length > 0 ? online.length : demoFriends.length))
-      ];
-      later(() => setTypingId(friend.id), 750);
+      if (ui.quiet) return;
+      const residents = stageFriends.filter((f) => f.role === 'resident');
+      if (residents.length === 0) return;
+      const online = residents.filter((f) => presenceOf(f) === 'online');
+      const pool = online.length > 0 ? online : residents;
+      const friend = pool[Math.floor(Math.random() * pool.length)];
       later(
         () => {
-          setTypingId(null);
-          const reply = demoReply(message);
+          const reply = residentReply(message);
           showFriendBubble(friend.id, { kind: 'text', text: reply }, reply);
           appendHistory(
             newEntry({ fromId: friend.id, fromName: friend.name, kind: 'text', text: reply }),
           );
           sound('receive');
         },
-        2100 + Math.random() * 700,
+        900 + Math.random() * 600,
       );
     },
-    [stageFriends, presenceOf, later, showFriendBubble, appendHistory, sound],
+    [stageFriends, presenceOf, later, showFriendBubble, appendHistory, sound, ui.quiet],
   );
 
   const sendChat = useCallback(
@@ -635,12 +1246,12 @@ export function App() {
       lastActiveRef.current = Date.now();
       showMyBubble({ kind: 'text', text }, text);
       appendHistory(
-        newEntry({ fromId: 'me', fromName: data.settings.myName || '나', kind: 'text', text }),
+        newEntry({ fromId: 'me', fromName: data.myName || '나', kind: 'text', text }),
       );
       sound('send');
-      demoReplyFlow(text);
+      residentReplyFlow(text);
     },
-    [showMyBubble, appendHistory, data.settings.myName, sound, demoReplyFlow],
+    [showMyBubble, appendHistory, data.myName, sound, residentReplyFlow],
   );
 
   const sendSticker = useCallback(
@@ -648,98 +1259,231 @@ export function App() {
       lastActiveRef.current = Date.now();
       showMyBubble({ kind: 'sticker', text: emoji }, emoji);
       appendHistory(
-        newEntry({ fromId: 'me', fromName: data.settings.myName || '나', kind: 'sticker', text: emoji }),
+        newEntry({ fromId: 'me', fromName: data.myName || '나', kind: 'sticker', text: emoji }),
       );
       sound('send');
-      demoReplyFlow('안녕');
+      residentReplyFlow('안녕');
     },
-    [showMyBubble, appendHistory, data.settings.myName, sound, demoReplyFlow],
+    [showMyBubble, appendHistory, data.myName, sound, residentReplyFlow],
   );
 
-  const sendPhoto = useCallback(
-    (dataUrl: string, caption: string) => {
+  // 파일 첨부: 사진·영상/PDF/txt 2MB 검증은 ChatBar와 여기서 함께 한다.
+  // 기록에는 항상 표시하고, 로그인+서버 그룹 선택 시에만 업로드 후
+  // type:'file' 이벤트를 보낸다. 받은 파일 수신은 데스크톱에 없어
+  // 웹/앱에서 확인한다(기록 칩에 상태를 남긴다).
+  const sendFile = useCallback(
+    (file: File, caption: string, thumbDataUrl: string | null) => {
+      const check = checkAttachment(file);
+      if (!check.ok) return;
       lastActiveRef.current = Date.now();
-      showMyBubble({ kind: 'photo', photo: dataUrl, text: caption || undefined }, caption || '사진');
-      appendHistory(
-        newEntry({
-          fromId: 'me',
-          fromName: data.settings.myName || '나',
-          kind: 'photo',
-          text: caption,
-          photo: dataUrl,
-        }),
-      );
-      sound('send');
-      demoReplyFlow('사진 보냈어요');
-    },
-    [showMyBubble, appendHistory, data.settings.myName, sound, demoReplyFlow],
-  );
-
-  // ---------- 상호작용: 콕 찌르기 / 말랑공 / 크게 인사 ----------
-  const greet = useCallback(
-    (id: string) => {
-      setGreetingId(id);
-      sound('greet');
-      if (id === 'me') {
-        showMyBubble({ kind: 'text', text: '안녕하세요! 👋' }, '안녕하세요!');
+      if (check.kind === 'photo' && thumbDataUrl) {
+        showMyBubble(
+          { kind: 'photo', photo: thumbDataUrl, text: caption || undefined },
+          caption || '사진',
+        );
       } else {
-        showFriendBubble(id, { kind: 'text', text: '안녕하세요! 👋' }, '안녕하세요!');
+        showMyBubble({ kind: 'text', text: `📎 ${file.name}` }, file.name);
       }
-      later(() => setGreetingId((g) => (g === id ? null : g)), 1700);
+      const canUpload = isLoggedIn() && Boolean(serverGroupId);
+      const entry = newEntry({
+        fromId: 'me',
+        fromName: data.myName || '나',
+        kind: 'file',
+        text: caption,
+        photo: thumbDataUrl ?? undefined,
+        file: {
+          name: file.name,
+          size: file.size,
+          mimeType: check.mimeType,
+          note: canUpload ? '그룹으로 보내는 중' : '이 기기 기록에만 있어요',
+        },
+      });
+      appendHistory(entry);
+      setLocalFileUrls((prev) => ({ ...prev, [entry.id]: URL.createObjectURL(file) }));
+      sound('send');
+      residentReplyFlow('파일 보냈어요');
+      if (!canUpload) return;
+      void (async () => {
+        try {
+          const attachmentId = await uploadAttachment(file, check.mimeType, {
+            groupId: serverGroupId,
+          });
+          await sendGroupFileEvent(serverGroupId, attachmentId);
+          setChatHistory((prev) =>
+            prev.map((e) =>
+              e.id === entry.id && e.file
+                ? { ...e, file: { ...e.file, attachmentId, note: '그룹으로 보냈어요' } }
+                : e,
+            ),
+          );
+        } catch {
+          setChatHistory((prev) =>
+            prev.map((e) =>
+              e.id === entry.id && e.file
+                ? { ...e, file: { ...e.file, note: '그룹 전송 실패 · 이 기기 기록에만 있어요' } }
+                : e,
+            ),
+          );
+        }
+      })();
     },
-    [later, showFriendBubble, showMyBubble, sound],
+    [showMyBubble, appendHistory, data.myName, sound, residentReplyFlow, serverGroupId],
   );
 
-  const poke = useCallback(
-    (friend: StageFriend) => {
-      sound('poke');
-      setHitId(friend.id);
-      later(() => setHitId((h) => (h === friend.id ? null : h)), 650);
-      showFriendBubble(friend.id, { kind: 'text', text: '앗, 콕 찔렸어요 👀' }, '앗, 콕 찔렸어요');
-      if (friend.demo && friend.chatter.length > 0) {
-        later(() => {
-          const text = friend.chatter[Math.floor(Math.random() * friend.chatter.length)];
-          showFriendBubble(friend.id, { kind: 'text', text }, text);
-        }, 1900);
+  const downloadFile = useCallback(
+    async (entry: ChatEntry) => {
+      if (!entry.file) return;
+      const trigger = (href: string) => {
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = entry.file?.name ?? '첨부파일';
+        a.click();
+      };
+      const local = localFileUrls[entry.id];
+      if (local) {
+        trigger(local);
+        return;
+      }
+      if (!entry.file.attachmentId) return;
+      try {
+        const blob = await downloadAttachment(entry.file.attachmentId);
+        const url = URL.createObjectURL(blob);
+        trigger(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch {
+        setCopyFeedback('파일을 내려받지 못했어요. 로그인 상태와 연결을 확인해 주세요.');
       }
     },
-    [later, showFriendBubble, sound],
+    [localFileUrls],
   );
+
+  // ---------- 상호작용: 말랑공 던지기 / 커졌다 작아지기 ----------
+  // 버튼 없이 제스처로만 한다. 주민·손님·로컬 친구 대상 공 이벤트는
+  // 로컬 outbox에만 적재되고, 내 커졌다 작아지기는 서버 그룹이
+  // 선택돼 있으면 그룹 이벤트로도 전송한다.
+  const recordInteraction = useCallback((type: 'ball' | 'grow', to: string) => {
+    try {
+      enqueueInteraction(localStorage, createInteractionEvent(type, to, 'gesture'));
+    } catch {
+      /* localStorage 접근 자체가 막혀도 상호작용은 계속된다 */
+    }
+  }, []);
+  const bumpFriendIntimacy = useCallback((friend: StageFriend | undefined) => {
+    if (!friend || friend.role !== 'resident') return;
+    setUi((prev) => ({ ...prev, intimacy: bumpIntimacy(prev.intimacy, friend.id) }));
+  }, []);
+
+  // 내 캐릭터 커졌다 작아지기: 인사 문구·말풍선·기록 없이 크기 변화만.
+  // 상대 캐릭터는 더블클릭으로 커지지 않는다.
+  const growMe = useCallback(() => {
+    setGrowingId('me');
+    sound('grow');
+    later(() => setGrowingId((g) => (g === 'me' ? null : g)), 900);
+    if (isLoggedIn() && serverGroupId) {
+      void sendGroupGrow(serverGroupId).catch(() => undefined);
+    }
+  }, [later, sound, serverGroupId]);
 
   const throwBall = useCallback(
     (friend: StageFriend) => {
+      recordInteraction('ball', friend.id);
+      bumpFriendIntimacy(friend);
       sound('throw');
       projectileSeq.current += 1;
       setProjectile({ seq: projectileSeq.current, fromId: 'me', toId: friend.id });
     },
-    [sound],
+    [sound, bumpFriendIntimacy, recordInteraction],
   );
 
   const onProjectileHit = useCallback(
     (toId: string) => {
+      // 공 맞았을 때 말풍선 문구는 없다. 흔들림과 소리만 있다.
       sound('hit');
       setHitId(toId);
       later(() => setHitId((h) => (h === toId ? null : h)), 750);
-      showFriendBubble(toId, { kind: 'text', text: '말랑공 맞았어요 🟠' }, '말랑공 맞았어요');
+      if (toId === 'me') return;
+      const friend = allFriends.find((f) => f.id === toId);
+      // 주민·손님이 공을 받아 되던진다(가끔 놓침, 조용히 모드 정지)
+      if (friend && friend.role !== 'friend') {
+        const score = intimacyRef.current[toId] ?? 0;
+        if (shouldReturnBall(Math.random(), score, ui.quiet)) {
+          later(() => {
+            projectileSeq.current += 1;
+            setProjectile({
+              seq: projectileSeq.current,
+              fromId: toId,
+              toId: 'me',
+              miss: ballMissed(Math.random(), score),
+            });
+          }, 750);
+        }
+      }
     },
-    [later, showFriendBubble, sound],
+    [later, sound, allFriends, ui.quiet],
   );
 
-  // 클릭(패널 열기)과 더블클릭(크게 인사) 구분
+  const onProjectileMiss = useCallback(
+    (toId: string) => {
+      if (toId !== 'me') return;
+      // 친밀한 주민은 공을 먼저 주워 온다(숨은 친밀감, 수치 표시 없음)
+      const fetcher = stageFriends.find(
+        (f) => f.role === 'resident' && (intimacyRef.current[f.id] ?? 0) >= 30,
+      );
+      if (fetcher && !ui.quiet) {
+        showFriendBubble(fetcher.id, { kind: 'text', text: '주워 왔어요 🟠' }, '주워 왔어요');
+        later(() => {
+          projectileSeq.current += 1;
+          setProjectile({ seq: projectileSeq.current, fromId: fetcher.id, toId: 'me' });
+        }, 900);
+      } else {
+        showMyBubble({ kind: 'text', text: '앗, 놓쳤어요 🟠' }, '놓쳤어요');
+      }
+    },
+    [later, showFriendBubble, showMyBubble, stageFriends, ui.quiet],
+  );
+
+  // 단일/더블 판정: 첫 클릭 후 260ms 안에 두 번째 클릭이 없으면 단일
+  // 동작(친구=말랑공 던지기, 내 캐릭터=미니 패널/채팅 포커스). 더블이면
+  // 단일 동작을 취소하고, 내 캐릭터만 커졌다 작아진다. 상대 더블클릭은
+  // 커지지 않는다. 친구 클릭으로 패널/메뉴가 먼저 뜨지 않는다.
   const clickTimerRef = useRef<number | null>(null);
-  const handleCharacterClick = useCallback(() => {
-    if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
-    clickTimerRef.current = window.setTimeout(() => setPanelOpen(true), 240);
-  }, []);
+  const handleCharacterClick = useCallback(
+    (id: string) => {
+      if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = window.setTimeout(() => {
+        clickTimerRef.current = null;
+        if (characterClickAction(id) === 'throw-ball') {
+          const friend = stageFriends.find((f) => f.id === id);
+          if (friend) throwBall(friend);
+          return;
+        }
+        if (showQuit) {
+          setHistoryOpen(false);
+          setMiniOpen((open) => {
+            if (!open && pace.status === 'ready' && !data.pacemakerIntroSeen) {
+              setIntroLine(true);
+              setData((d) => ({ ...d, pacemakerIntroSeen: true }));
+            }
+            if (open) setIntroLine(false);
+            return !open;
+          });
+        } else {
+          window.dispatchEvent(new Event('morak:focus-chat'));
+        }
+      }, SINGLE_CLICK_WINDOW_MS);
+    },
+    [showQuit, pace.status, data.pacemakerIntroSeen, stageFriends, throwBall],
+  );
   const handleCharacterDoubleClick = useCallback(
     (id: string) => {
       if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
-      greet(id);
+      clickTimerRef.current = null;
+      if (characterDoubleClickAction(id) === 'grow') growMe();
     },
-    [greet],
+    [growMe],
   );
 
-  /** 호버 말풍선 문구. 활동·음악·상태는 호버 중에만 DOM에 있다(§5.1). */
+  /** 호버 활동 알약 문구. 활동·음악·상태는 호버 중에만 DOM에 있다. */
   const hoverTextFor = (id: string): string | null => {
     if (id === 'me') {
       const parts: string[] = [];
@@ -754,7 +1498,9 @@ export function App() {
     if (friend.status) parts.push(`${friend.statusEmoji} ${friend.status}`);
     if (friend.activity) parts.push(friend.activity);
     if (friend.music) parts.push(friend.music);
-    if (!friend.demo) parts.push('서버가 없어 실시간 상태는 보이지 않아요');
+    if (friend.role === 'resident') parts.push('상주 주민');
+    if (friend.role === 'guest' && friend.sub) parts.push(`${friend.sub} · 실시간 아님`);
+    if (friend.role === 'friend') parts.push('실시간 상태 수신은 데스크톱에 없어요');
     return parts.join(' · ');
   };
 
@@ -762,27 +1508,29 @@ export function App() {
     if (ui.quiet) return null;
     if (id === 'me' && myBubble) return myBubble;
     if (friendBubble?.id === id) return friendBubble.content;
-    if (typingId === id) return { kind: 'typing' };
-    if (hovered === id) {
-      const text = hoverTextFor(id);
-      if (text) return { kind: 'text', text };
-    }
     if (ambientBubble?.id === id) return { kind: 'text', text: ambientBubble.text };
     return null;
   };
 
+  /** 활동 알약: 호버 중에만 이름표 위에 뜬다(항상 표시 금지). */
+  const activityPillFor = (id: string): string | null =>
+    hovered === id && !ui.quiet ? hoverTextFor(id) : null;
+
   const finishOnboarding = () => {
+    // 신규 사용자는 캠페인 OFF(캐릭터 메신저)로 시작하고, 다시 보기를
+    // 눌렀던 기존 사용자의 캠페인 상태·기록은 그대로 둔다.
     setOnboardingStep(null);
     setData((d) => ({ ...d, onboarded: true }));
-    setTab('today');
+    setTab(defaultPanelTab(effectiveMode));
+    setPanelOpen(false);
   };
 
   const makeInvite = async () => {
     const link = buildInvite(
-      data.settings.myName,
+      data.myName,
       INVITE_PRESETS[invitePreset],
       new Date(),
-      data.settings.cushionColor,
+      data.cushionColor,
     );
     setInviteLink(link);
     setCopyFeedback((await copyText(link)) ? '초대 링크를 복사했어요.' : '아래 링크를 선택해 복사해주세요.');
@@ -798,9 +1546,8 @@ export function App() {
       );
       return;
     }
-    const { friends, friend, added } = registerFriend(data.settings.friends, result.invite);
-    setData((d) => ({ ...d, settings: { ...d.settings, friends } }));
-    // 새 친구가 무대에서 사라지지 않게 활성 그룹에 바로 앉힌다
+    const { friends, friend, added } = registerFriend(data.friends, result.invite);
+    setData((d) => ({ ...d, friends }));
     setUi((prev) => ({
       ...prev,
       groups: prev.groups.map((g) =>
@@ -817,50 +1564,83 @@ export function App() {
     );
   };
 
-  const setCountMode = (friendId: string, mode: CountMode) => {
-    setData((d) => {
-      const countModes = { ...d.settings.countModes, [friendId]: mode };
-      const modes = d.settings.friends.map((f) => countModes[f.id] ?? 'never');
-      const shareMode: CountMode = modes.includes('never')
-        ? 'never'
-        : modes.includes('sealed')
-          ? 'sealed'
-          : modes.includes('open')
-            ? 'open'
-            : mode;
-      return { ...d, settings: { ...d.settings, countModes, shareMode } };
+  // ---------- 손님 카드 ----------
+  const makeGuestCard = async (message: string) => {
+    const code = encodeGuestCard({
+      kind: ui.characterKind,
+      color: data.cushionColor,
+      name: data.myName || '나',
+      message,
     });
-  };
-
-  const makeSeal = async (friend: StageFriend) => {
-    const mode = data.settings.countModes[friend.id] ?? data.settings.shareMode ?? 'never';
-    const openAt = sealOpenAt(mode, new Date());
-    if (!openAt) return;
-    const link = buildSeal({
-      from: data.settings.myName,
-      cushionColor: data.settings.cushionColor,
-      date: today,
-      count: todayRecord.count,
-      openAt,
-    });
-    setSealLink({ friendName: friend.name, link });
-    setCopyFeedback(
-      (await copyText(link))
-        ? `${friend.name} 님에게 보낼 봉인 카드를 복사했어요.`
-        : '아래 카드 링크를 선택해 복사해주세요.',
+    setGuestCardCode(code);
+    setGuestFeedback(
+      (await copyText(code))
+        ? '손님 카드를 복사했어요. 종류·색·이름·한마디만 담겨요.'
+        : '아래 카드를 선택해 복사해주세요.',
     );
   };
 
-  const loadSeal = () => {
-    const seal = parseSeal(sealInput);
-    if (!seal) {
-      setReceivedSeal(null);
-      setSealFeedback('봉인 카드를 읽지 못했어요. 링크 전체를 붙여넣어 주세요.');
+  const previewGuestCard = () => {
+    const card = decodeGuestCard(guestInput);
+    if (!card) {
+      setPendingGuest(null);
+      setGuestFeedback('손님 카드를 읽지 못했어요. MORAK-GUEST. 로 시작하는 코드 전체를 붙여넣어 주세요.');
       return;
     }
-    setReceivedSeal(seal);
-    setSealOpened(false);
-    setSealFeedback(null);
+    // 표시 전 확인: 미리보기에서 승인해야 무대에 선다
+    setPendingGuest(card);
+    setGuestFeedback(null);
+  };
+
+  const acceptGuestCard = () => {
+    if (!pendingGuest) return;
+    const stay = guestStayFromCard(pendingGuest, new Date());
+    setUi((prev) => ({ ...prev, guest: stay }));
+    setPendingGuest(null);
+    setGuestInput('');
+    setGuestFeedback(`${stay.name} 님이 손님으로 왔어요. 24시간 머물러요.`);
+    if (stay.message) {
+      later(() => showFriendBubble('guest', { kind: 'text', text: stay.message }, stay.message), 400);
+    }
+  };
+
+  // ---------- 스냅샷 카드 ----------
+  const saveSnapshot = () => {
+    const plan = snapshotPlan({
+      includeCount: snapshotIncludeCount,
+      includePacemaker: snapshotIncludePacemaker,
+    });
+    const characters = [
+      ...stageFriends.map((f) => ({
+        name: f.name,
+        kind: f.kind,
+        color: f.color,
+        bubble: bubbleFor(f.id)?.text ?? null,
+      })),
+      {
+        name: data.myName || '나',
+        kind: ui.characterKind,
+        color: data.cushionColor,
+        bubble: bubbleFor('me')?.text ?? null,
+      },
+      ...(plan.includePacemaker && pacemakerVisible
+        ? [
+            {
+              name: '요즘의 나',
+              kind: ui.characterKind,
+              color: desaturateColor(data.cushionColor),
+              bubble: null,
+              pacemaker: true,
+            },
+          ]
+        : []),
+    ];
+    const countText =
+      plan.includeCount && quitActive
+        ? `오늘 ${count === null ? '—' : count}개비`
+        : null;
+    downloadSnapshot(drawSnapshotCard(characters, new Date(), countText), new Date());
+    setCopyFeedback('장면 카드를 이미지로 저장했어요.');
   };
 
   const exportCode = useMemo(() => encodeExport(data, new Date()), [data]);
@@ -868,25 +1648,29 @@ export function App() {
   const doImport = () => {
     const imported = decodeExport(importInput);
     if (!imported) {
-      setImportFeedback('코드를 읽지 못했어요. MORAK1. 로 시작하는 코드 전체를 붙여넣어 주세요.');
+      setImportFeedback(
+        '코드를 읽지 못했어요. MORAK2. 로 시작하는 코드 전체를 붙여넣어 주세요. 기존 기록은 그대로예요.',
+      );
       return;
     }
     const { data: merged, daysTaken, daysKept } = mergeImport(data, imported);
     setData(merged);
     setImportInput('');
     setImportFeedback(
-      `가져왔어요. 날짜 ${daysTaken}개가 새 기록으로 바뀌었고, ${daysKept}개는 기존 기록이 더 최근이라 그대로 뒀어요. 설정은 가져온 값으로 맞췄어요.`,
+      imported.legacy
+        ? '구버전 코드에서 이름·친구만 가져왔어요. 옛 방식의 개수 기록은 시각이 없어 가져오지 않았어요.'
+        : `가져왔어요. 날짜 ${daysTaken}개가 새 기록으로 채워졌고, ${daysKept}개는 기존 기록이 더 완전해서 그대로 뒀어요.`,
     );
   };
 
-  const timerLabel =
-    timerLeft === null
-      ? '지금 흔들려 · 3분 같이 앉기'
-      : timerLeft > 0
-        ? `옆에 앉아 있어요 · ${Math.floor(timerLeft / 60)}:${String(timerLeft % 60).padStart(2, '0')}`
-        : '3분 지났어요. 버텨도 피워도 한 땀은 남아요';
+  const deleteAllRecords = () => {
+    setData((d) => ({ ...d, days: {}, pacemakerIntroSeen: false }));
+    setDeleteArmed(false);
+    setCopyFeedback('개수 기록을 모두 지웠어요. 모드와 친구는 그대로예요.');
+  };
 
-  // 클릭 통과 토글: 캐릭터/패널/채팅 입력 위에서만 상호작용을 켠다.
+  // 클릭 통과 토글: 캐릭터/패널/미니 패널/채팅 입력 위에서만 상호작용을 켠다.
+  // 페이스메이커 몸통은 pointer-events가 없어 통과하고 이름표만 잡힌다.
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const interactiveRef = useRef(false);
   const applyInteractive = useCallback((interactive: boolean) => {
@@ -908,16 +1692,402 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [applyInteractive, chatFocused]);
 
-  const friendActions = (friend: StageFriend) => [
-    { label: '👉', title: '콕 찌르기', onAction: () => poke(friend) },
-    { label: '🟠', title: '말랑공 던지기', onAction: () => throwBall(friend) },
-    { label: '👋', title: '크게 인사', onAction: () => greet(friend.id) },
-  ];
+  // 공 던지기·커졌다 작아지기·고정은 제스처로만 한다. 호버·메뉴·설정
+  // 버튼은 두지 않는다.
+
+  const pacemakerSpec: PacemakerSpec | null =
+    pacemakerVisible && pace.status === 'ready'
+      ? {
+          color: desaturateColor(data.cushionColor),
+          kind: ui.characterKind,
+          custom: ui.customCharacter,
+          presence: myPresence,
+          bubble:
+            pacemakerHovered || nowMs < pacemakerBubbleUntil
+              ? {
+                  kind: 'text',
+                  text: pacemakerBubble(count, pace.baseline, {
+                    low: pace.rangeLow,
+                    high: pace.rangeHigh,
+                  }),
+                }
+              : null,
+          placement: pacePlacementForPosture(pacePosture, pace.baseline, count),
+          dozing: pace.dozing,
+          showNameplate: ui.showNameplate && data.pacemakerNameplate,
+          posture: pacePosture,
+        }
+      : null;
+
+  // 14일 재생: 샘플/내 기록 스크럽으로 기준 변화를 본다
+  const replay = useMemo(
+    () => replayFrames(replaySource === 'sample' ? sampleReplayDays(now) : data.days, now),
+    // now는 분 단위 갱신이라 재생 프레임이 흔들리지 않게 날짜만 본다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [replaySource, data.days, today],
+  );
+  const replayFrame = replay[Math.min(replayIndex, replay.length - 1)];
+  useEffect(() => {
+    if (!replayPlaying) return;
+    const t = window.setInterval(() => {
+      setReplayIndex((i) => {
+        if (i >= replay.length - 1) {
+          setReplayPlaying(false);
+          return i;
+        }
+        return i + 1;
+      });
+    }, 700);
+    return () => window.clearInterval(t);
+  }, [replayPlaying, replay.length]);
+
+  const weekFootprints = recentDays(data.days, now, 7);
+  const bars = recentDays(data.days, now, barsRange);
+  const barMax = Math.max(1, ...bars.map((b) => b.count ?? 0));
+  const average = recordedAverage(data.days, now);
+
+  // 기록 본문: 기록 탭과 설정 기록 카테고리가 같은 화면을 쓴다(기능 중복·삭제 없음).
+  const recordsContent = (
+    <div className="section records-content">
+      {quitActive ? (
+        <>
+          <h2>오늘</h2>
+          <div className="records-today">
+            <span className="records-big">
+              {count === null ? '—' : count}
+              <small>개비</small>
+            </span>
+            {counterButtons(true)}
+          </div>
+          {count === null && (
+            <p className="note">아직 기록이 없어요. 기록된 0개비와는 달라요.</p>
+          )}
+
+          <h2>페이스</h2>
+          <p className="pace-line">
+            {pace.status === 'ready'
+              ? pacemakerBubble(count, pace.baseline, {
+                  low: pace.rangeLow,
+                  high: pace.rangeHigh,
+                })
+              : paceLine(count, pace)}
+          </p>
+          <label className="check toggle-row">
+            <span className="toggle-text">
+              요즘의 나 페이스메이커
+              <small>
+                최근 기록으로 만든 과거의 내가 무대에서 함께 걸어요. 앞뒤 거리가
+                개수 차이예요
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={data.pacemakerOn}
+              onChange={(e) =>
+                setData((d) => ({ ...d, pacemakerOn: e.target.checked }))
+              }
+            />
+          </label>
+
+          <h2>간격 발자국 · 최근 7일</h2>
+          <ul className="footprint-days">
+            {weekFootprints.map((day) => (
+              <li key={day.key}>
+                <span className="week-date">{day.key.slice(5)}</span>
+                {day.count === null ? (
+                  <span className="footprint-empty">기록 없음</span>
+                ) : (
+                  <Footprints
+                    times={day.times}
+                    nowMs={day.key === today ? nowMs : null}
+                  />
+                )}
+                <span className="footprint-count">
+                  {day.count === null ? '—' : `${day.count}개비`}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          <h2>14일 재생</h2>
+          <p className="note">
+            {replaySource === 'sample'
+              ? '샘플 기록으로 본 작동 방식이에요. 효능 증거가 아니에요.'
+              : '내 기록으로 본 기준 변화예요.'}{' '}
+            슬라이더를 움직이면 그날의 기준이 어떻게 움직였는지 보여요.
+          </p>
+          <div className="segmented" role="group" aria-label="재생 기록 선택">
+            <button
+              type="button"
+              className={replaySource === 'sample' ? 'active' : ''}
+              aria-pressed={replaySource === 'sample'}
+              onClick={() => setReplaySource('sample')}
+            >
+              샘플 기록
+            </button>
+            <button
+              type="button"
+              className={replaySource === 'mine' ? 'active' : ''}
+              aria-pressed={replaySource === 'mine'}
+              onClick={() => setReplaySource('mine')}
+            >
+              내 기록
+            </button>
+          </div>
+          {replayFrame && (
+            <div className="replay-scene">
+              <Character
+                name="나"
+                bodyColor={data.cushionColor}
+                kind={ui.characterKind}
+                custom={ui.customCharacter}
+                presence="online"
+                bubble={null}
+                mini
+                onHoverChange={() => undefined}
+                onClick={() => undefined}
+              />
+              {replayFrame.baseline !== null && (
+                <>
+                  <span
+                    className="replay-gap"
+                    style={{
+                      width: `${Math.max(
+                        8,
+                        Math.min(
+                          4,
+                          Math.max(0, replayFrame.baseline - (replayFrame.count ?? 0)),
+                        ) * 36,
+                      )}px`,
+                    }}
+                  />
+                  <Character
+                    name="요즘의 나"
+                    bodyColor={desaturateColor(data.cushionColor)}
+                    kind={ui.characterKind}
+                    custom={ui.customCharacter}
+                    presence="online"
+                    bubble={null}
+                    mini
+                    pacemaker
+                    pose={
+                      (replayFrame.count ?? 0) - replayFrame.baseline >= 1
+                        ? 'sit'
+                        : null
+                    }
+                    onHoverChange={() => undefined}
+                    onClick={() => undefined}
+                  />
+                </>
+              )}
+            </div>
+          )}
+          <p className="pace-line">
+            {replayFrame
+              ? `${replayFrame.key.slice(5)} · ${
+                  replayFrame.baseline === null
+                    ? '기록이 쌓이는 중이었어요'
+                    : pacemakerBubble(replayFrame.count, replayFrame.baseline, {
+                        low: replayFrame.rangeLow ?? replayFrame.baseline,
+                        high: replayFrame.rangeHigh ?? replayFrame.baseline,
+                      }).replace('오늘', '그날')
+                }`
+              : ''}
+          </p>
+          <div className="row replay-controls">
+            <button
+              type="button"
+              onClick={() => {
+                if (replayIndex >= replay.length - 1) setReplayIndex(0);
+                setReplayPlaying((playing) => !playing);
+              }}
+            >
+              {replayPlaying ? <><LineIcon name="pause" size={14} /> 멈추기</> : <><LineIcon name="play" size={14} /> 재생</>}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0, replay.length - 1)}
+              step={1}
+              value={Math.min(replayIndex, replay.length - 1)}
+              aria-label="14일 재생 슬라이더"
+              onChange={(e) => {
+                setReplayPlaying(false);
+                setReplayIndex(Number(e.target.value));
+              }}
+            />
+          </div>
+
+          <h2>개수 막대</h2>
+          <div className="segmented bars-range" role="group" aria-label="막대 기간">
+            {([7, 30] as const).map((range) => (
+              <button
+                key={range}
+                type="button"
+                className={barsRange === range ? 'active' : ''}
+                aria-pressed={barsRange === range}
+                onClick={() => setBarsRange(range)}
+              >
+                {range}일
+              </button>
+            ))}
+          </div>
+          <div
+            className="bars"
+            role="img"
+            aria-label={`최근 ${barsRange}일 개수 막대. 빈칸은 미기록, 바닥 점은 기록된 0개비`}
+          >
+            {bars.map((day) => (
+              <span key={day.key} className="bar-slot" title={`${day.key} ${day.count === null ? '기록 없음' : `${day.count}개비`}`}>
+                {day.count === null ? null : day.count === 0 ? (
+                  <span className="bar-zero" />
+                ) : (
+                  <span
+                    className="bar"
+                    style={{ height: `${Math.max(8, (day.count / barMax) * 100)}%` }}
+                  />
+                )}
+              </span>
+            ))}
+          </div>
+          <p className="note">
+            {average === null
+              ? '기록한 날이 아직 없어요.'
+              : `기록한 날 평균 ${average.toFixed(1)}개비 (미기록일은 빼고, 진행 중인 오늘도 빼요)`}
+          </p>
+
+          <h2>공유</h2>
+          <label className="check toggle-row">
+            <span className="toggle-text">
+              친구에게 오늘 개수 보이기
+              <small>
+                기본 비공개. 켜면 이름표 아래 숫자 하나만 보여요. 시각·간격·페이스는
+                공개되지 않고, 서버가 생기기 전에는 실친구에게 보이지 않아요
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={data.shareCount}
+              onChange={(e) =>
+                setData((d) => ({ ...d, shareCount: e.target.checked }))
+              }
+            />
+          </label>
+        </>
+      ) : null}
+
+      <h2>최근 채팅 기록</h2>
+      <p className="note">
+        무대 채팅은 이 기기에만 3일 보관돼요. 지금 {chatHistory.length}개가 있어요.
+      </p>
+      <div className="row">
+        <button type="button" onClick={() => setHistoryOpen(true)}>
+          기록 열기
+        </button>
+        <button type="button" onClick={() => setChatHistory([])}>
+          기록 비우기
+        </button>
+      </div>
+
+      <h2>데이터 내보내기</h2>
+      <p className="note">
+        {Object.keys(data.days).length > 0
+          ? '프로필·친구와 감연 기록이 담긴 코드예요. 복사해서 다른 기기의 가져오기에 붙여넣으세요. 기록 시각은 이 코드를 받은 사람에게도 보이니 믿을 수 있는 곳에만 건네세요.'
+          : '프로필·친구가 담긴 코드예요. 복사해서 다른 기기의 가져오기에 붙여넣으세요.'}
+      </p>
+      <textarea className="code-box" readOnly value={exportCode} rows={3} />
+      <div className="row">
+        <button
+          type="button"
+          onClick={async () =>
+            setCopyFeedback(
+              (await copyText(exportCode))
+                ? '내보내기 코드를 복사했어요.'
+                : '위 코드를 선택해 복사해주세요.',
+            )
+          }
+        >
+          코드 복사
+        </button>
+        {copyFeedback && <span className="note">{copyFeedback}</span>}
+      </div>
+
+      <h2>데이터 가져오기</h2>
+      <label className="field">
+        <span>가져올 코드</span>
+        <textarea
+          className="code-box"
+          value={importInput}
+          rows={3}
+          placeholder="MORAK2.… 코드를 붙여넣으세요"
+          onChange={(e) => setImportInput(e.target.value)}
+        />
+      </label>
+      <div className="row">
+        <button type="button" onClick={doImport}>
+          가져오기
+        </button>
+      </div>
+      {importFeedback && <p className="note">{importFeedback}</p>}
+
+      {(quitActive || Object.keys(data.days).length > 0) && (
+        <>
+        <h2>기록 삭제</h2>
+        {!deleteArmed ? (
+          <div className="row">
+            <button
+              type="button"
+              className="danger-text"
+              onClick={() => setDeleteArmed(true)}
+            >
+              감연 기록 전체 삭제
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="note">
+              날짜별 감연 기록을 전부 지워요. 되돌릴 수 없어요. 캠페인 설정·친구·채팅
+              기록은 그대로예요.
+            </p>
+            <div className="row">
+              <button type="button" className="danger-text" onClick={deleteAllRecords}>
+                정말 삭제하기
+              </button>
+              <button type="button" onClick={() => setDeleteArmed(false)}>
+                취소
+              </button>
+            </div>
+          </>
+        )}
+        </>
+      )}
+      {quitActive && <p className="note">{ONBOARDING_COPY.notice}</p>}
+    </div>
+  );
+  const chatBar = (
+      <ChatBar
+        residentsOnly={!hasRegistered && !guestStay}
+        history={chatHistory}
+        historyOpen={historyOpen}
+        onToggleHistory={setHistoryOpen}
+        onClearHistory={() => setChatHistory([])}
+        onSend={sendChat}
+        onSendSticker={sendSticker}
+        onSendFile={sendFile}
+        localFileUrls={localFileUrls}
+        onDownloadFile={(entry) => void downloadFile(entry)}
+        onFocusChange={setChatFocused}
+        onPopoverChange={setChatPopoverOpen}
+        draggable={!(miniOpen && showQuit)}
+      />
+  );
 
   return (
     <div
       className={`root bubble-theme-${ui.bubbleTheme}`}
-      data-theme={ui.darkMode ? 'dark' : 'light'}
+      data-theme={resolvedTheme}
       data-edge={ui.stageEdge}
       style={
         {
@@ -939,11 +2109,23 @@ export function App() {
       }}
     >
       {panelOpen && (
-        <section className="panel" data-interactive="true" aria-label="모락모락 패널">
+        <section
+          className={tab === 'profile' && !onboardingStep ? 'panel panel-wide' : 'panel'}
+          data-interactive="true"
+          aria-label="UnM 패널"
+        >
           <header className="panel-head">
             <div>
-              <p className="core-line">결정은 미루고, 옆자리는 지킨다.</p>
-              <h1>{onboardingStep ? '처음 오셨네요' : '오늘 지킬 건 한 칸이면 돼요'}</h1>
+              <p className="core-line">혼자가 아니라, 옆자리에서 함께</p>
+              <h1>
+                {onboardingStep
+                  ? '처음 오셨네요'
+                  : effectiveMode === 'messenger'
+                    ? '옆자리에서 함께해요'
+                    : effectiveMode === 'quit'
+                      ? '끊는 중이에요'
+                      : '줄이는 연습 중이에요'}
+              </h1>
             </div>
             <button type="button" className="ghost" onClick={() => setPanelOpen(false)}>
               닫기
@@ -952,94 +2134,93 @@ export function App() {
 
           {onboardingStep ? (
             <div className="onboarding">
-              {onboardingStep === 'cell' && (
+              {onboardingStep === 'character' && (
                 <>
-                  <h2>{ONBOARDING_COPY.cellTitle}</h2>
-                  <p>{ONBOARDING_COPY.cellBody}</p>
-                  <label className="field">
-                    <span>첫 한 칸 제안</span>
-                    <select
-                      value={data.settings.cell}
-                      onChange={(e) =>
-                        setData((d) => ({ ...d, settings: { ...d.settings, cell: e.target.value } }))
-                      }
-                    >
-                      {CELL_PRESETS.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
-              {onboardingStep === 'hover' && (
-                <>
-                  <h2>{ONBOARDING_COPY.hoverTitle}</h2>
-                  <p>{ONBOARDING_COPY.hoverBody}</p>
-                  <div className="rehearsal">
+                  <h2>{ONBOARDING_COPY.characterTitle}</h2>
+                  <p>{ONBOARDING_COPY.characterBody}</p>
+                  <div className="onboarding-duo" aria-hidden="true">
                     <Character
-                      name="샘플"
-                      bodyColor="#BFD3DD"
-                      kind="cloud"
+                      name="나"
+                      bodyColor={data.cushionColor}
+                      kind={ui.characterKind}
                       presence="online"
-                      bubble={
-                        hovered === 'rehearsal'
-                          ? { kind: 'text', text: ONBOARDING_COPY.hoverSample }
-                          : null
-                      }
-                      demo
-                      onHoverChange={(h) => handleHover('rehearsal', h)}
+                      bubble={null}
+                      mini
+                      onHoverChange={() => undefined}
+                      onClick={() => undefined}
+                    />
+                    <span className="onboarding-duo-gap" />
+                    <Character
+                      name={RESIDENTS[0].name}
+                      bodyColor={RESIDENTS[0].color}
+                      kind={RESIDENTS[0].kind}
+                      presence="online"
+                      bubble={null}
+                      mini
+                      onHoverChange={() => undefined}
                       onClick={() => undefined}
                     />
                   </div>
-                  <p className="note">
-                    아래 입력창에서 짧은 한마디를 보내면 내 캐릭터 위에 말풍선이 떠요.
-                    친구를 더블클릭하면 크게 인사하고, 끌어서 자리를 옮길 수 있어요.
-                  </p>
+                  <div className="kind-row" role="group" aria-label="캐릭터 종류">
+                    {CHARACTER_KINDS.map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        className={ui.characterKind === k.id ? 'kind-card active' : 'kind-card'}
+                        aria-pressed={ui.characterKind === k.id}
+                        onClick={() => patchUi({ characterKind: k.id })}
+                      >
+                        <Character
+                          name={k.label}
+                          bodyColor={data.cushionColor}
+                          kind={k.id}
+                          presence="online"
+                          bubble={null}
+                          mini
+                          onHoverChange={() => undefined}
+                          onClick={() => undefined}
+                        />
+                        <span>{k.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="field">
+                    <span>캐릭터 색상</span>
+                    <div className="swatch-row">
+                      {CHARACTER_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          className={data.cushionColor === c ? 'swatch active' : 'swatch'}
+                          style={{ background: c }}
+                          aria-label={`색상 ${c}`}
+                          aria-pressed={data.cushionColor === c}
+                          onClick={() => choosePresetColor(c)}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 </>
               )}
-              {onboardingStep === 'sharing' && (
-                <>
-                  <h2>{ONBOARDING_COPY.sharingTitle}</h2>
-                  <p>{ONBOARDING_COPY.sharingBody}</p>
-                  <p className="note">
-                    가림 단축키 Ctrl+Alt+M, 채팅 Ctrl+Alt+I, 최근 기록 Ctrl+Alt+H,
-                    그룹 전환 Ctrl+Alt+1~3. 전체 화면 앱이 앞에 오면 자동으로 숨고,
-                    끝나면 돌아와요.
-                  </p>
-                </>
-              )}
+              <p className="note">{ONBOARDING_COPY.campaignHint}</p>
+              <p className="note">
+                활동 공유는 기본으로 꺼져 있고, 가림 단축키 Ctrl+Alt+M, 채팅
+                Ctrl+Alt+I, 최근 기록 Ctrl+Alt+H를 쓸 수 있어요.
+              </p>
               <div className="row onboarding-actions">
-                <button type="button" onClick={finishOnboarding}>
-                  건너뛰기
+                <button
+                  type="button"
+                  className="primary-inline"
+                  onClick={finishOnboarding}
+                >
+                  옆자리로 가기
                 </button>
-                {onboardingStep === 'sharing' ? (
-                  <button type="button" className="primary-inline" onClick={finishOnboarding}>
-                    시작하기
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="primary-inline"
-                    onClick={() => setOnboardingStep(nextOnboardingStep(onboardingStep))}
-                  >
-                    다음
-                  </button>
-                )}
               </div>
             </div>
           ) : (
             <>
               <nav className="tabs" aria-label="패널 탭">
-                {(
-                  [
-                    ['today', '오늘'],
-                    ['friends', '친구·그룹'],
-                    ['records', '기록·데이터'],
-                    ['settings', '설정'],
-                  ] as [Tab, string][]
-                ).map(([key, label]) => (
+                {panelTabsForMode(effectiveMode).map(({ id: key, label, icon }) => (
                   <button
                     key={key}
                     type="button"
@@ -1047,87 +2228,154 @@ export function App() {
                     aria-pressed={tab === key}
                     onClick={() => setTab(key)}
                   >
+                    <LineIcon name={icon} size={16} />
                     {label}
                   </button>
                 ))}
               </nav>
 
-              {tab === 'today' && (
-                <>
-                  <label className="field">
-                    <span>오늘의 한 칸</span>
-                    <select
-                      value={data.settings.cell}
-                      onChange={(e) =>
-                        setData((d) => ({ ...d, settings: { ...d.settings, cell: e.target.value } }))
-                      }
-                    >
-                      {CELL_PRESETS.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <button type="button" className="primary" onClick={startTimer}>
-                    {timerLabel}
-                  </button>
-                  {stitchNote && <p className="note">{stitchNote}</p>}
-
-                  <div className="row">
-                    <button
-                      type="button"
-                      onClick={() => patchToday({ count: (todayRecord.count ?? 0) + 1 })}
-                    >
-                      +1 기록
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => patchToday({ postponed: todayRecord.postponed + 1 })}
-                    >
-                      미뤘어요
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => patchToday({ uncounted: todayRecord.uncounted + 1 })}
-                    >
-                      이건 세지 않을래
-                    </button>
-                    <span className="background-info">
-                      오늘 미룬 횟수 {todayRecord.postponed}번
-                      {todayRecord.count !== null && ` · ${todayRecord.count}개비`}
+              {tab === 'home' && (
+                <div className="section home">
+                  <button
+                    type="button"
+                    className="profile-preview home-profile"
+                    onClick={() => setTab('profile')}
+                    aria-label="프로필 열기"
+                  >
+                    <Character
+                      name={data.myName || '나'}
+                      bodyColor={data.cushionColor}
+                      kind={ui.characterKind}
+                      custom={ui.customCharacter}
+                      presence={myPresence}
+                      bubble={null}
+                      mini
+                      onHoverChange={() => undefined}
+                      onClick={() => undefined}
+                    />
+                    <span className="profile-preview-text">
+                      <strong>
+                        {ui.statusEmoji} {data.myName || '나'}
+                      </strong>
+                      <span>
+                        {PRESENCE_LABEL[myPresence]} · {QUIT_MODE_LABEL[effectiveMode]}
+                        {ui.statusMessage ? ` · ${ui.statusMessage}` : ''}
+                      </span>
                     </span>
-                  </div>
+                    <span className="home-profile-go" aria-hidden="true"><LineIcon name="chevron-right" size={18} /></span>
+                  </button>
 
+                  {quitActive && (
+                    <>
+                      <h2>오늘 기록</h2>
+                      {showQuit ? (
+                        <div className="today-counter">
+                          <p className="pace-line">{paceLine(count, pace)}</p>
+                          <Footprints times={todayTimes} nowMs={nowMs} />
+                          <p className="note">{gapLabel}</p>
+                          {counterButtons(true)}
+                        </div>
+                      ) : (
+                        <p className="note">
+                          가림 모드라 개수와 발자국을 숨기고 있어요.
+                        </p>
+                      )}
+                    </>
+                  )}
                   <div className="today-quick">
-                    <button type="button" onClick={() => greet('me')}>
-                      👋 크게 인사하기
-                    </button>
                     <button
                       type="button"
                       aria-pressed={ui.quiet}
                       onClick={() => patchUi({ quiet: !ui.quiet })}
                     >
-                      {ui.quiet ? '🔔 조용히 모드 끄기' : '🤫 조용히 모드'}
+                      {ui.quiet ? <><LineIcon name="bell" size={15} /> 조용히 끄기</> : <><LineIcon name="bell-off" size={15} /> 조용히</>}
                     </button>
-                    <button type="button" onClick={() => setHistoryOpen(true)}>
-                      🕘 최근 기록
+                    <button
+                      type="button"
+                      aria-pressed={ui.conceal}
+                      onClick={() => patchUi({ conceal: !ui.conceal })}
+                    >
+                      {ui.conceal ? <><LineIcon name="eye" size={15} /> 가림 끄기</> : <><LineIcon name="eye-off" size={15} /> 가림</>}
+                    </button>
+                    <button type="button" onClick={() => setTab('records')}>
+                      <LineIcon name="history" size={15} /> 기록 보기
                     </button>
                   </div>
+
+                  <div className="home-group-head">
+                    <h2>그룹 · {group.name}</h2>
+                    <button type="button" className="ghost" onClick={() => setTab('groups')}>
+                      그룹 보기 <LineIcon name="chevron-right" size={13} />
+                    </button>
+                  </div>
+                  {serverGroupsState === 'ready' && serverGroups.length > 0 && (
+                    <p className="note home-server-groups">
+                      {serverGroups
+                        .map((g) => `${g.name} ${g.memberCount}명`)
+                        .join(' · ')}
+                    </p>
+                  )}
+                  {stageFriends.length === 0 ? (
+                    <p className="note">지금 무대에 앉은 멤버가 없어요.</p>
+                  ) : (
+                    <ul className="friend-list home-members">
+                      {stageFriends.map((f) => {
+                        const presence = presenceOf(f);
+                        return (
+                          <li key={f.id} className="friend-row">
+                            <div className="friend-head">
+                              <Character
+                                name={f.name}
+                                bodyColor={f.color}
+                                kind={f.kind}
+                                presence={presence}
+                                bubble={null}
+                                mini
+                                onHoverChange={() => undefined}
+                                onClick={() => undefined}
+                              />
+                              <div className="friend-meta">
+                                <strong>
+                                  {f.statusEmoji} {f.name}
+                                </strong>
+                                {f.role !== 'friend' && (
+                                  <span className="role-tag">
+                                    {f.role === 'resident' ? '주민' : '손님'}
+                                  </span>
+                                )}
+                                <span className="friend-sub">
+                                  {PRESENCE_LABEL[presence]}
+                                  {f.status ? ` · ${f.status}` : ''}
+                                </span>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                   <p className="note">
-                    짧은 한마디는 아래 입력 알약에서 보내요. 내 캐릭터 위에 말풍선이 뜨고
-                    {hasRegistered
-                      ? ' 서버가 없어 이 기기에서만 보여요. 친구에게는 초대·봉인 링크로 건네주세요.'
-                      : ' 데모 친구가 입력 중 표시 뒤 답해요. 서버로 가지 않아요.'}
+                    친구 클릭=말랑공 · 내 캐릭터 더블클릭=커지기 · 길게 누르기=고정
                   </p>
-                  <p className="note">내 방석: {pattern.label}</p>
-                </>
+                </div>
               )}
 
-              {tab === 'friends' && (
+              {tab === 'groups' && (
                 <div className="section">
                   <h2>그룹</h2>
+                  <ServerGroups
+                    groups={serverGroups}
+                    state={serverGroupsState}
+                    selectedId={serverGroupId}
+                    onSelect={handleSelectServerGroup}
+                    onGroupsChange={handleServerGroupsChange}
+                    onRefresh={() => void refreshServerGroups()}
+                    onNeedLogin={() => {
+                      setTab('profile');
+                      setAccountFocusNonce((n) => n + 1);
+                    }}
+                  />
+                  <h3>로컬 무대 그룹</h3>
                   <div className="group-tabs" role="group" aria-label="그룹 전환">
                     {ui.groups.map((g, i) => (
                       <button
@@ -1144,7 +2392,7 @@ export function App() {
                     ))}
                   </div>
                   <label className="field">
-                    <span>그룹 이름</span>
+                    <span>로컬 그룹 이름</span>
                     <input
                       value={group.name}
                       maxLength={12}
@@ -1158,10 +2406,9 @@ export function App() {
                     />
                   </label>
                   <div className="field">
-                    <span>이 그룹 무대에 앉을 친구 (로컬 그룹이에요)</span>
+                    <span>이 그룹 무대에 앉을 친구 (이 기기에서만 쓰는 로컬 그룹이에요)</span>
                     <div className="member-row">
                       {allFriends.map((f) => {
-                        // 등록 친구가 그룹에 없으면 무대 폴백(전체 표시)과 체크 표시를 맞춘다
                         const fallbackAll =
                           hasRegistered &&
                           !group.memberIds.some((id) => allFriends.some((a) => a.id === id));
@@ -1190,25 +2437,27 @@ export function App() {
                               }
                             />
                             {f.name}
-                            {f.demo ? ' (데모)' : ''}
+                            {f.role === 'resident' ? ' (주민)' : f.role === 'guest' ? ' (손님)' : ''}
                           </label>
                         );
                       })}
                     </div>
                   </div>
 
-                  <h2>친구 상태</h2>
-                  {!hasRegistered && (
-                    <p className="note">
-                      아직 등록한 친구가 없어 데모 친구를 보여줘요. 초대 코드를 받으면 그
-                      친구가 무대에 앉아요. 데모 친구의 상태·활동·음악은 연출용 시드예요.
-                    </p>
-                  )}
+                  <h2>주민·친구·손님</h2>
+                  <p className="note">
+                    서연·지호·민준은 원래 무대에 사는 상주 주민이에요. 실시간 사람이
+                    아니라 이름·성격·일과를 가진 주민으로 짧게 반응해요. 초대 코드를
+                    받으면 등록 친구가, 손님 카드를 받으면 손님이 함께 앉아요.
+                  </p>
+                  <p className="note">
+                    개수는 기본 비공개예요. 시각과 간격은 어떤 경우에도 공개되지 않아요.
+                    친구 클릭은 말랑공 던지기, 길게 누르기는 내 화면 고정·해제예요.
+                    공·커지기·고정 버튼은 없어요.
+                  </p>
                   <ul className="friend-list">
-                    {allFriends.map((f, i) => {
-                      const mode =
-                        data.settings.countModes[f.id] ?? data.settings.shareMode ?? 'never';
-                      const presence = presenceOf(f, stageFriends.indexOf(f) >= 0 ? stageFriends.indexOf(f) : i);
+                    {allFriends.map((f) => {
+                      const presence = presenceOf(f);
                       return (
                         <li key={f.id} className="friend-row">
                           <div className="friend-head">
@@ -1226,63 +2475,22 @@ export function App() {
                               <strong>
                                 {f.statusEmoji} {f.name}
                               </strong>
-                              {f.demo && <span className="demo-tag">데모</span>}
+                              {f.role !== 'friend' && (
+                                <span className="role-tag">{f.role === 'resident' ? '주민' : '손님'}</span>
+                              )}
                               <span className="friend-sub">
-                                {presence === 'online'
-                                  ? '활동 중'
-                                  : presence === 'away'
-                                    ? '쉬는 중'
-                                    : '자리 비움'}
+                                {PRESENCE_LABEL[presence]}
+                                {f.sub ? ` · ${f.sub}` : ''}
                                 {f.status ? ` · ${f.status}` : ''}
-                                {f.activity ? ` · ${f.activity}` : ''}
-                                {f.music ? ` · ${f.music}` : ''}
-                                {!f.demo ? ' · 서버가 없어 실시간 상태는 보이지 않아요' : ''}
+                                {f.role === 'friend' ? ' · 실시간 상태 수신은 데스크톱에 없어요' : ''}
+                                {f.role === 'guest' ? ' · 실시간 아님' : ''}
                               </span>
                             </div>
                           </div>
-                          <div className="row friend-actions">
-                            <button type="button" onClick={() => poke(f)}>
-                              👉 콕 찌르기
-                            </button>
-                            <button type="button" onClick={() => throwBall(f)}>
-                              🟠 말랑공
-                            </button>
-                            <button type="button" onClick={() => greet(f.id)}>
-                              👋 인사
-                            </button>
-                            <select
-                              aria-label={`${f.name} 개수 모드`}
-                              value={mode}
-                              onChange={(e) => setCountMode(f.id, e.target.value as CountMode)}
-                            >
-                              {(Object.keys(COUNT_MODE_LABEL) as CountMode[]).map((m) => (
-                                <option key={m} value={m}>
-                                  {COUNT_MODE_LABEL[m]}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={mode === 'never'}
-                              onClick={() => void makeSeal(f)}
-                            >
-                              봉인 카드
-                            </button>
-                          </div>
-                          <p className="note">{COUNT_MODE_HELP[mode]}</p>
                         </li>
                       );
                     })}
                   </ul>
-                  {sealLink && (
-                    <>
-                      <p className="note">
-                        {sealLink.friendName} 님에게 보낼 카드예요. 겉면에는 개수가 보이지 않아요.
-                      </p>
-                      <textarea className="code-box" readOnly value={sealLink.link} rows={2} />
-                    </>
-                  )}
-                  {copyFeedback && <p className="note">{copyFeedback}</p>}
 
                   <h2>친구 초대</h2>
                   <label className="field">
@@ -1307,6 +2515,7 @@ export function App() {
                   {inviteLink && (
                     <textarea className="code-box" readOnly value={inviteLink} rows={2} />
                   )}
+                  {copyFeedback && <p className="note">{copyFeedback}</p>}
                   <label className="field">
                     <span>받은 초대 코드</span>
                     <input
@@ -1322,161 +2531,190 @@ export function App() {
                   </div>
                   {inviteFeedback && <p className="note">{inviteFeedback}</p>}
 
-                  <h2>받은 봉인 카드</h2>
+                  <h2>손님 캐릭터 카드</h2>
+                  <p className="note">
+                    내 캐릭터 종류·색·이름·한마디만 담은 카드예요. 개수·시각·활동은
+                    들어가지 않아요. 받은 사람 무대에 손님으로 24시간 머물러요.
+                  </p>
                   <label className="field">
-                    <span>카드 링크</span>
+                    <span>카드 한마디</span>
                     <input
-                      value={sealInput}
-                      placeholder="#seal=… 링크를 붙여넣으세요 (모바일 #card=…도 돼요)"
-                      onChange={(e) => setSealInput(e.target.value)}
+                      value={guestMessage}
+                      maxLength={40}
+                      onChange={(e) => setGuestMessage(e.target.value)}
                     />
                   </label>
                   <div className="row">
-                    <button type="button" onClick={loadSeal}>
-                      카드 확인
+                    <button type="button" onClick={() => void makeGuestCard(guestMessage)}>
+                      내 손님 카드 만들기
+                    </button>
+                    {guestStay && (
+                      <button
+                        type="button"
+                        onClick={() => void makeGuestCard('와줘서 고마워요. 옆자리 비워둘게요')}
+                      >
+                        답장 카드 만들기
+                      </button>
+                    )}
+                  </div>
+                  {guestCardCode && (
+                    <textarea className="code-box" readOnly value={guestCardCode} rows={2} />
+                  )}
+                  <label className="field">
+                    <span>받은 손님 카드</span>
+                    <textarea
+                      className="code-box"
+                      value={guestInput}
+                      rows={2}
+                      placeholder="MORAK-GUEST.… 코드를 붙여넣으세요"
+                      onChange={(e) => setGuestInput(e.target.value)}
+                    />
+                  </label>
+                  <div className="row">
+                    <button type="button" onClick={previewGuestCard}>
+                      카드 확인하기
                     </button>
                   </div>
-                  {sealFeedback && <p className="note">{sealFeedback}</p>}
-                  {receivedSeal && !isSealOpenable(receivedSeal, new Date()) && (
-                    <div className="seal-card locked">
-                      <p>봉인된 카드가 도착해 있어요.</p>
-                      <p className="note">
-                        {new Date(receivedSeal.openAt).toLocaleDateString('ko-KR')}부터 열 수
-                        있어요. 그전에는 개수와 보낸 사람이 보이지 않아요.
-                      </p>
-                    </div>
-                  )}
-                  {receivedSeal && isSealOpenable(receivedSeal, new Date()) && !sealOpened && (
-                    <div className="seal-card">
-                      <p>봉인된 카드가 도착해 있어요.</p>
-                      <div className="row">
-                        <button type="button" onClick={() => setSealOpened(true)}>
-                          열어보기
-                        </button>
-                        <button type="button" onClick={() => setReceivedSeal(null)}>
-                          그대로 두기
-                        </button>
+                  {pendingGuest && (
+                    <div className="guest-preview">
+                      <Character
+                        name={pendingGuest.name}
+                        bodyColor={pendingGuest.color}
+                        kind={pendingGuest.kind}
+                        presence="online"
+                        bubble={null}
+                        mini
+                        onHoverChange={() => undefined}
+                        onClick={() => undefined}
+                      />
+                      <div>
+                        <strong>{pendingGuest.name} 님의 손님 카드</strong>
+                        <p className="note">
+                          {pendingGuest.message || '한마디 없음'} · 무대에 24시간 머물고
+                          찌르기·던지기 대상이 돼요. 실시간 연결은 아니에요.
+                        </p>
+                        <div className="row">
+                          <button type="button" className="primary-inline" onClick={acceptGuestCard}>
+                            무대에 초대하기
+                          </button>
+                          <button type="button" onClick={() => setPendingGuest(null)}>
+                            취소
+                          </button>
+                        </div>
                       </div>
-                      <p className="note">열어봐도 보낸 사람에게는 알려지지 않아요.</p>
                     </div>
                   )}
-                  {receivedSeal && sealOpened && (
-                    <div className="seal-card opened">
-                      <p>
-                        {receivedSeal.from} 님의 {receivedSeal.date} 기록이에요.
-                      </p>
-                      <p>
-                        {receivedSeal.count === null
-                          ? '그날은 기록이 없었어요. 0개비와는 달라요.'
-                          : `기록한 만큼 ${receivedSeal.count}개비예요.`}
-                      </p>
-                      <p className="note">열어본 사실은 보낸 사람에게 알려지지 않아요.</p>
-                    </div>
+                  {guestFeedback && <p className="note">{guestFeedback}</p>}
+                  <h2>장면 스냅샷 카드</h2>
+                  <p className="note">
+                    지금 무대 장면을 이미지로 저장해요.
+                    {quitActive
+                      ? ' 개수와 요즘의 나는 기본으로 빠지고, 아래에서 직접 켰을 때만 들어가요.'
+                      : ''}
+                  </p>
+                  {quitActive && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={snapshotIncludeCount}
+                        onChange={(e) => setSnapshotIncludeCount(e.target.checked)}
+                      />
+                      개수 포함
+                    </label>
                   )}
-                </div>
-              )}
-
-              {tab === 'records' && (
-                <div className="section">
-                  <h2>최근 7일</h2>
-                  <p className="weekly-line">{weekly.line}</p>
-                  <ul className="week-list">
-                    {weekly.keys.map((key) => {
-                      const day = data.days[key];
-                      return (
-                        <li key={key}>
-                          <span className="week-date">{key.slice(5)}</span>
-                          <span>
-                            {day
-                              ? `미룬 ${day.postponed}번${day.count !== null ? ` · ${day.count}개비` : ' · 기록 없음'}`
-                              : '기록 없음'}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="note">{weekly.suggestion}</p>
-
-                  <h2>최근 채팅 기록</h2>
-                  <p className="note">
-                    무대 채팅은 이 기기에만 3일 보관돼요. 지금 {chatHistory.length}개가 있어요.
-                  </p>
+                  {pacemakerVisible && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={snapshotIncludePacemaker}
+                        onChange={(e) => setSnapshotIncludePacemaker(e.target.checked)}
+                      />
+                      요즘의 나 포함
+                    </label>
+                  )}
                   <div className="row">
-                    <button type="button" onClick={() => setHistoryOpen(true)}>
-                      기록 열기
-                    </button>
-                    <button type="button" onClick={() => setChatHistory([])}>
-                      기록 비우기
-                    </button>
-                  </div>
-
-                  <h2>데이터 내보내기</h2>
-                  <p className="note">
-                    모바일 앱과 같은 표준 코드(MORAK1.…)예요. 복사해서 다른 기기의 가져오기에
-                    붙여넣으세요.
-                  </p>
-                  <textarea className="code-box" readOnly value={exportCode} rows={3} />
-                  <div className="row">
-                    <button
-                      type="button"
-                      onClick={async () =>
-                        setCopyFeedback(
-                          (await copyText(exportCode))
-                            ? '내보내기 코드를 복사했어요.'
-                            : '위 코드를 선택해 복사해주세요.',
-                        )
-                      }
-                    >
-                      코드 복사
+                    <button type="button" onClick={saveSnapshot}>
+                      <LineIcon name="image" size={15} /> 장면 카드 저장
                     </button>
                     {copyFeedback && <span className="note">{copyFeedback}</span>}
                   </div>
 
-                  <h2>데이터 가져오기</h2>
-                  <label className="field">
-                    <span>가져올 코드</span>
-                    <textarea
-                      className="code-box"
-                      value={importInput}
-                      rows={3}
-                      placeholder="MORAK1.… 코드를 붙여넣으세요"
-                      onChange={(e) => setImportInput(e.target.value)}
-                    />
-                  </label>
-                  <div className="row">
-                    <button type="button" onClick={doImport}>
-                      가져오기
-                    </button>
-                  </div>
-                  <p className="note">
-                    날짜마다 더 최근 기록이 남고, 한 땀은 큰 쪽, 설정은 가져온 값으로 맞춰요.
-                  </p>
-                  {importFeedback && <p className="note">{importFeedback}</p>}
                 </div>
               )}
 
-              {tab === 'settings' && (
+              {tab === 'profile' && (
                 <SettingsPanel
                   settings={ui}
                   onChange={patchUi}
-                  myName={data.settings.myName}
-                  onMyName={(name) =>
-                    setData((d) => ({ ...d, settings: { ...d.settings, myName: name } }))
-                  }
-                  cushionColor={data.settings.cushionColor ?? '#F3E5C8'}
-                  onCushionColor={(color) =>
-                    setData((d) => ({ ...d, settings: { ...d.settings, cushionColor: color } }))
-                  }
+                  effectivePresence={myPresence}
+                  autoPresence={autoPresence}
+                  systemIdleAvailable={Boolean(window.morak)}
+                  myName={data.myName}
+                  onSaveNickname={saveNickname}
+                  focusAccountNonce={accountFocusNonce}
+                  cushionColor={data.cushionColor}
+                  onCushionColor={choosePresetColor}
                   activity={activity}
                   onActivitySettings={(patch) => void updateActivitySettings(patch)}
-                  onReplayOnboarding={() => setOnboardingStep('cell')}
+                  onReplayOnboarding={() => setOnboardingStep('character')}
                   onHide={() => {
                     setPanelOpen(false);
                     window.morak?.hideWindow();
                   }}
                   onQuit={() => window.morak?.quit()}
+                  chatHistory={chatHistory}
+                  onClearChatHistory={() => setChatHistory([])}
+                  friends={stageFriends.map((f) => ({
+                    id: f.id,
+                    name: f.name,
+                    color: f.color,
+                    kind: f.kind,
+                    presence: presenceOf(f),
+                    tag: f.role === 'resident' ? '주민' : f.role === 'guest' ? '손님' : undefined,
+                    sub: f.sub ?? undefined,
+                  }))}
+                  quitCampaignOn={data.quitCampaignOn}
+                  onQuitCampaignOn={(on) => {
+                    setData((d) => ({
+                      ...d,
+                      quitCampaignOn: on,
+                      // 처음 켜면 줄이는 연습으로 시작하고, 껐다 켜면
+                      // 이전 세부 방식과 기록을 그대로 이어간다.
+                      mode: on && d.mode === 'messenger' ? 'reduce' : d.mode,
+                    }));
+                    if (!on) {
+                      setMiniOpen(false);
+                      setSnapshotIncludeCount(false);
+                      setSnapshotIncludePacemaker(false);
+                    }
+                  }}
+                  quitMode={effectiveMode}
+                  onQuitMode={(mode) => {
+                    if (mode !== 'messenger') setData((d) => ({ ...d, mode }));
+                  }}
+                  pacemakerNameplate={data.pacemakerNameplate}
+                  onPacemakerNameplate={(v) =>
+                    setData((d) => ({ ...d, pacemakerNameplate: v }))
+                  }
+                  pacemakerInConceal={data.pacemakerInConceal}
+                  onPacemakerInConceal={(v) =>
+                    setData((d) => ({ ...d, pacemakerInConceal: v }))
+                  }
+                  initialCategory={settingsCategoryFromParam(params.get('settings'))}
+                  recordContent={recordsContent}
+                  serverGroups={serverGroups}
+                  serverGroupsState={serverGroupsState}
+                  serverGroupId={serverGroupId}
+                  onSelectServerGroup={handleSelectServerGroup}
+                  onServerGroupsChange={handleServerGroupsChange}
+                  onRefreshServerGroups={() => void refreshServerGroups()}
+                  onCustomCharacterChange={handleCustomCharacterChange}
+                  localFileUrls={localFileUrls}
+                  onDownloadFile={(entry) => void downloadFile(entry)}
                 />
               )}
+
+              {tab === 'records' && recordsContent}
             </>
           )}
         </section>
@@ -1490,40 +2728,55 @@ export function App() {
             color: f.color,
             kind: f.kind,
             statusEmoji: f.statusEmoji,
-            presence: presenceOf(f, i),
+            presence: presenceOf(f),
             bubble: bubbleFor(f.id),
-            demo: f.demo,
-            greeting: greetingId === f.id,
+            activityPill: activityPillFor(f.id),
+            tag: f.role === 'guest' ? '손님' : undefined,
+            pose: poses[f.id] ?? null,
+            growing: growingId === f.id,
             hit: hitId === f.id,
-            actions: friendActions(f),
+            // 주민·손님·등록 친구 개수 칩은 없다(가짜 개수·실시간 흉내 금지)
+            countChip: null,
           })),
           {
             id: 'me',
-            name: data.settings.myName || '나',
-            color: data.settings.cushionColor ?? '#F3E5C8',
+            name: data.myName || '나',
+            color: data.cushionColor,
             kind: ui.characterKind,
+            custom: ui.customCharacter,
             statusEmoji: ui.statusEmoji,
             presence: myPresence,
             bubble: bubbleFor('me'),
-            stitches: data.stitches,
-            greeting: greetingId === 'me',
+            isMe: true,
+            activityPill: activityPillFor('me'),
+            growing: growingId === 'me',
             hit: hitId === 'me',
+            nod,
+            countChip: data.shareCount && showQuit ? `${count === null ? '—' : count}개비` : null,
           },
         ]}
         hoveredId={hovered}
         charSize={ui.charSize}
         charOpacity={ui.charOpacity}
         showNameplate={ui.showNameplate}
+        showSteam={ui.showSteam}
         quiet={ui.quiet}
         projectile={projectile}
+        gatherNonce={gatherNonce}
+        edge={ui.stageEdge}
+        pacemaker={pacemakerSpec}
+        onPacemakerHover={setPacemakerHovered}
+        onPacemakerClick={() => setPacemakerBubbleUntil(Date.now() + 4000)}
+        sitBeside={sitBeside}
         onHoverChange={handleHover}
         onCharacterClick={handleCharacterClick}
         onCharacterDoubleClick={handleCharacterDoubleClick}
         onProjectileHit={onProjectileHit}
+        onProjectileMiss={onProjectileMiss}
       />
 
       <nav className="dock" data-interactive="true" aria-label="패널 열기">
-        {DOCK_TABS.map(({ tab: dockTab, label, paths }) => (
+        {panelTabsForMode(effectiveMode).map(({ id: dockTab, label, icon }) => (
           <button
             key={dockTab}
             type="button"
@@ -1537,26 +2790,52 @@ export function App() {
               } else {
                 setTab(dockTab);
                 setPanelOpen(true);
+                setMiniOpen(false);
               }
             }}
           >
-            <DockIcon paths={paths} />
+            <LineIcon name={icon} size={16} />
+            <span className="dock-label">{label}</span>
           </button>
         ))}
       </nav>
 
-      <ChatBar
-        groupName={group.name}
-        demoOnly={!hasRegistered}
-        history={chatHistory}
-        historyOpen={historyOpen}
-        onToggleHistory={setHistoryOpen}
-        onSend={sendChat}
-        onSendSticker={sendSticker}
-        onSendPhoto={sendPhoto}
-        onFocusChange={setChatFocused}
-        onPopoverChange={setChatPopoverOpen}
-      />
+      {miniOpen && showQuit && (
+        <section
+          ref={miniPanelRef}
+          className={`mini-panel${miniPanelPos ? ' dragged' : ''}`}
+          data-interactive="true"
+          aria-label="오늘 개수"
+          style={miniPanelPos ? { left: miniPanelPos.x, top: miniPanelPos.y } : undefined}
+        >
+          <div
+            className="mini-panel-handle"
+            role="button"
+            aria-label="패널 위치 옮기기"
+            title="끌어서 패널 위치 옮기기"
+            onPointerDown={startMiniPanelDrag}
+            onPointerMove={moveMiniPanelDrag}
+            onPointerUp={endMiniPanelDrag}
+            onPointerCancel={endMiniPanelDrag}
+          >
+            <LineIcon name="grip" size={16} />
+          </div>
+          <p className="pace-line">{paceLine(count, pace)}</p>
+          {introLine && (
+            <p className="note">요즘의 나가 같이 걸어요. 이름표를 누르면 페이스를 볼 수 있어요.</p>
+          )}
+          <Footprints
+            times={todayTimes}
+            nowMs={nowMs}
+            shadowFraction={shadow?.fraction ?? null}
+          />
+          <p className="note">{gapLabel}</p>
+          {counterButtons(false, true)}
+          {chatBar}
+        </section>
+      )}
+
+      {!(miniOpen && showQuit) && chatBar}
     </div>
   );
 }

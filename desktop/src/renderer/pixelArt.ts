@@ -1,4 +1,5 @@
-// 픽셀 아트 캐릭터 스프라이트. 28칸 너비 픽셀 맵 4종(방석/떡/구름/새싹)을
+// 픽셀 아트 캐릭터 스프라이트. 28칸 너비 픽셀 맵 16종(방석/떡/구름/새싹/찐빵/푸딩/감자/밤/
+// 붕어빵/호떡/약과/마카롱/도넛/컵케이크/젤리/솜사탕)을
 // SVG rect 런(run)으로 변환한다. 배경 없는 투명 오버레이 위에 캐릭터만
 // 떠 보이도록, 스프라이트 밖은 전부 투명하다. 정수 배율로만 확대한다.
 //
@@ -8,10 +9,9 @@
 // - 'a'는 머리 위 김 한 줄. 전원 동일하고 개수·상태와 무관하다(§6.3).
 // - bodyColor는 몸통 주색(과 그 그림자색)을 교체한다. 새싹 잎은 몸통이
 //   아니므로 원래 초록을 유지한다.
-// - 새싹만 잎 때문에 27행, 나머지는 26행이다.
+// - 새싹(잎)과 밤(꼭지)만 27행, 나머지는 26행이다.
 
 import type { CharacterKind } from '../shared/desktopSettings';
-import { seasonPattern } from '../shared/season';
 
 export const PIXEL_PALETTE: Record<string, string> = {
   K: '#40322c',
@@ -30,6 +30,13 @@ export const PIXEL_PALETTE: Record<string, string> = {
   a: '#bec4cd',
   N: '#8c6950',
   L: '#ffffff',
+  C: '#d99a4e',
+  c: '#b5762f',
+  T: '#e3b77e',
+  t: '#c08a4e',
+  y: '#eab54f',
+  R: '#e86a6a',
+  V: '#b79ce0',
 };
 
 const MAPS: Record<CharacterKind, string[]> = {
@@ -146,6 +153,343 @@ const MAPS: Record<CharacterKind, string[]> = {
     '.......KKK......KKK.........',
     '............................',
   ],
+  bun: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '...........KKKKKK...........',
+    '.........KKWWWWWWKK.........',
+    '........KWWWWKKWWWWK........',
+    '.......KWWWWWWWWWWWWK.......',
+    '......KWWWWWWWWWWWWWWK......',
+    '.....KWWLLWWWWWWWWWWWWK.....',
+    '....KWWLWWWWWWWWWWWWWWWK....',
+    '...KWWWWWWWWWWWWWWWWWWWWK...',
+    '..KWWWWWWWEEWWWWEEWWWWWWWK..',
+    '..KWWWWWWWEEWWWWEEWWWWWWWK..',
+    '..KWWWWWWWEEWWWWEEWWWWWWWK..',
+    '..KWWWWWWWW..KK..WWWWWWWWK..',
+    '..KWWWW..PP......PP..WWWWK..',
+    '...KWWWWWWWWWWWWWWWWWWWWK...',
+    '....KwwwwwwwwwwwwwwwwwwK....',
+    '.....KKKKKKKKKKKKKKKKKK.....',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+    '............................',
+  ],
+  pudding: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '.........KKKKKKKKKK.........',
+    '.......KKCCCCCCCCCCKK.......',
+    '......KCCCCCCCCCCCCCCK......',
+    '.....KCCcCCCCCCCCCCcCCK.....',
+    '....KKKKKKKKKKKKKKKKKKKK....',
+    '....KYYYYYYYYYYYYYYYYYYK....',
+    '....KYLLYYYYYYYYYYYYYYYK....',
+    '....KYYYYYYYYYYYYYYYYYYK....',
+    '....KYYYYYEEYYYYEEYYYYYK....',
+    '....KYYYYYEEYYYYEEYYYYYK....',
+    '....KYYYYYEEYYYYEEYYYYYK....',
+    '....KYYYYYY..KK..YYYYYYK....',
+    '....KYYY.PP......PP.YYYK....',
+    '....KYYYYYYYYYYYYYYYYYYK....',
+    '.....KyyyyyyyyyyyyyyyyK.....',
+    '......KKKKKKKKKKKKKKKK......',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+    '............................',
+  ],
+  potato: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '.........KKKKKKKKKK.........',
+    '.......KKTTTTTTTTTTKK.......',
+    '......KTTTtTTTTTTTTtTTK.....',
+    '.....KTTTTTTTTTTTTTTTTK.....',
+    '....KTTLLTTTTtTTTTTTTTTK....',
+    '...KTTLTTTTTTTTTTTTtTTTTK...',
+    '..KTTTTTTTTTTTTTTTTTTTTTK...',
+    '..KTTTTTTTTEETTTTEETTTTTK...',
+    '..KTTTTTTTTEETTTTEETTTTTK...',
+    '..KTTTTTTTTEETTTTEETTTTTK...',
+    '..KTTTTTTTTT..KK..TTTTTTK...',
+    '..KTTTT..PP......PP.TTTTK...',
+    '...KTTTTtTTTTTTTTTTTTTTK....',
+    '....KttttttttttttttttttK....',
+    '.....KKKKKKKKKKKKKKKKKK.....',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+    '............................',
+  ],
+  chestnut: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '.............KK.............',
+    '............KNNK............',
+    '...........KNNNNK...........',
+    '..........KNNccNNK..........',
+    '.........KNNccccNNK.........',
+    '........KNNccccccNNK........',
+    '.......KNNccccccccNNK.......',
+    '......KKKKKKKKKKKKKKKK......',
+    '.....KTTTTTTTTTTTTTTTTK.....',
+    '....KTTLLTTTTTTTTTTTTTTK....',
+    '...KTTLTTTTTTTTTTTTTTTTK....',
+    '..KTTTTTTTEETTTTEETTTTTTK...',
+    '..KTTTTTTTEETTTTEETTTTTTK...',
+    '..KTTTTTTTEETTTTEETTTTTTK...',
+    '..KTTTTTTTT..KK..TTTTTTTK...',
+    '..KTTTTT.PP......PP.TTTTTK..',
+    '...KTTTTTTTTTTTTTTTTTTTTK...',
+    '....KttttttttttttttttttK....',
+    '.....KKKKKKKKKKKKKKKKKK.....',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+  ],
+  fishbread: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '........KKKKKKKKKK..........',
+    '......KKTTTTTTTTTTKK........',
+    '.....KTTTtTTTTTTTTTTK.....KK',
+    '....KTTLLTTTTTTtTTTTTK...KTK',
+    '...KTTtLTTTTTTTTTTTTTTK.KTTK',
+    '...KTTTTTTTTTTTTTTtTTTKKTTTK',
+    '...KTTTTTEETTTTTTEETTTKTTTTK',
+    '...KTTTTTEETTTTTTEETTTKTTTTK',
+    '...KTTTTTEETTTTTTEETTTKKTTTK',
+    '...KTTTTTTTTTKKTTTTTTTK.KTTK',
+    '....KTPPTTTTTTTTTTTTPP...KTK',
+    '.....KTtTTTTTTTTTTTTK.....KK',
+    '......KKTTTTTTTTtTKK........',
+    '........KKKKKKKKKK..........',
+    '............................',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  hotteok: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '............................',
+    '..........KKKKKKKK..........',
+    '.......KKKSScSSSSSKKK.......',
+    '.....KKLLSSSSSSSSSSSSKK.....',
+    '....KSSLcSSSSSSSScSSSSSK....',
+    '...KSSSSSSSSSScSSSSSSSSSK...',
+    '...KSSSSSEESSSSSSEESSSSSK...',
+    '..KSSSSSSEESSSSSSEEScSSSSK..',
+    '...KSSSSSEESSSSSSEESSSSSK...',
+    '...KSSScSSSSSKKSSSSSSSSSK...',
+    '....KSPPSSSSSSSSSSSSPPSK....',
+    '.....KKSSSSSSSSSSScSSKK.....',
+    '.......KKKscssssssKKK.......',
+    '..........KKKKKKKK..........',
+    '............................',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  yakgwa: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '....KKKKKKKKKKKKKKKKKKKK....',
+    '....KKKCCCCCCCCCCCCCCKKK....',
+    '....KKKCCCCCCccCCCCCCKKK....',
+    '....KCCCCCCCCCCCCCCCCCCK....',
+    '....KCCCCCcCCCCCCcCCCCCK....',
+    '....KCCCCCCCCCCCCCCCCCCK....',
+    '....KCCCCEECCCCCCEECCCCK....',
+    '....KCCcCEECCCCCCEECcCCK....',
+    '....KCCCCEECCCCCCEECCCCK....',
+    '....KCCCCCCCCKKCCCCCCCCK....',
+    '....KCPPCCCCCCCCCCCCPPCK....',
+    '....KCCCCCCCCCCCCCCCCCCK....',
+    '....KKKCCCCCCccCCCCCCKKK....',
+    '....KKKccccccccccccccKKK....',
+    '....KKKKKKKKKKKKKKKKKKKK....',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  macaron: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '.......KKKKKKKKKKKKKK.......',
+    '.....KKPPPPPPPPPPPPPPKK.....',
+    '....KPPPPEEPPPPPPEEPPPPK....',
+    '...KPPPLLEEPPPPPPEEPPPPPK...',
+    '...KPPPLPEEPPPPPPEEPPPPPK...',
+    '...KPPPPPPPPPKKPPPPPPPPPK...',
+    '....KPppPPPPPPPPPPPPppPK....',
+    '..KWWWWWWWWWWWWWWWWWWWWWWK..',
+    '..KWWWWWWWWWWWWWWWWWWWWWWK..',
+    '....KPPPPPPPPPPPPPPPPPPK....',
+    '...KPPPPPPPPPPPPPPPPPPPPK...',
+    '...KPPPPPPPPPPPPPPPPPPPPK...',
+    '....KPPPPPPPPPPPPPPPPPPK....',
+    '.....KKPPPPPPPPPPPPPPKK.....',
+    '.......KKKKKKKKKKKKKK.......',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  donut: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '.........KKKKKKKKKK.........',
+    '.......KKPPPGPPPPPPKK.......',
+    '.....KKPBPPPPPPPPYPPPKK.....',
+    '....KKPLLPPPPPPPPPPPPPKK....',
+    '....KPPLPPPPPPPBPPPPVPPK....',
+    '...KPPYPPPRPPPPPPPPPPPPPK...',
+    '...KTTTTTTTTTTTTTTTTTTTTK...',
+    '...KTTTTTEETTTTTTEETTTTTK...',
+    '...KTTTTTEETTTTTTEETTTTTK...',
+    '....KTTTTEETTTTTTEETTTTK....',
+    '....KKTTTTTTTKKTTTTTTTKK....',
+    '.....KPPTTTTTTTTTTTTPPK.....',
+    '.......KKTTTTTTTTTTKK.......',
+    '.........KKKKKKKKKK.........',
+    '............................',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  cupcake: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............g............',
+    '.............RRK............',
+    '..........KKKRRKKK..........',
+    '.......KKKPPPPPPPPKKK.......',
+    '......KKPPPPPPPPPPPPKK......',
+    '.....KPPPPPPPPPPPPPPPPK.....',
+    '.....KPLLEEPPPPPPEEPPPK.....',
+    '....KPPLPEEPPPPPPEEPPPPK....',
+    '.....KPPPEEPPPPPPEEPPPK.....',
+    '.....KPPPPPPPKKPPPPPPPK.....',
+    '......KppPPPPPPPPPPppK......',
+    '.....KbBBbBBbBBbBBbBBbK.....',
+    '.....KbBBbBBbBBbBBbBBbK.....',
+    '......KBBbBBbBBbBBbBBK......',
+    '......KBBbBBbBBbBBbBBK......',
+    '.......KBbBBbBBbBBbBK.......',
+    '.......KBbBBbBBbBBbBK.......',
+    '........KKKKKKKKKKKK........',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  jelly: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '..........KBBBBBBK..........',
+    '.......KBBBBBBBBBBBBK.......',
+    '......KBBBBBBBBBBBBBBK......',
+    '.....KBBLLBBBBBBBBBBBBK.....',
+    '....KBBBLLBBBBBBBBBBBBBK....',
+    '...KBBBBBBBBBBBBBBbBBBBBK...',
+    '...KBBBBBEEBBBBBBEEBBBBBK...',
+    '...KBBBBBEEBBBBBBEEBBBBBK...',
+    '...KBBBBBEEBBBBBBEEBBBBBK...',
+    '...KBBBBBBBBBKKBBBBBbBBBK...',
+    '...KBBPPBBBBBBBBBBBBPPBBK...',
+    '...KBBBBBBBBBBBBBBBBBBBBK...',
+    '...KBBBBBBBBBBBBBBBBBBBBK...',
+    '...KbbbbbbbbbbbbbbbbbbbbK...',
+    '...KKKKKKKKKKKKKKKKKKKKKK...',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  cottoncandy: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '............KKKPK...........',
+    '...........KPPPPPK..........',
+    '.........KKPPPPPPPKK........',
+    '......KKKPPPPPPPPPPKKKK.....',
+    '.....KKPPPPPKKPPPPPPPPKK....',
+    '.....KPPPPPPPPPPPPPPPPPK....',
+    '.....KPPPPPPPPPPPPPPPPPK....',
+    '....KPPPPEEPPPPPPEEPPPPPK...',
+    '.....KPPPEEPPPPPPEEPPPPK....',
+    '.....KPPPEEPPPPPPEEPPPPK....',
+    '.....KPPPPPPPKKPPPPPPPPK....',
+    '......PPPPPPPPPPPPPPPP......',
+    '.......KPPPPPPPPPPPPK.......',
+    '..........KKKKNKKK..........',
+    '.............KNK............',
+    '...........K.KNK.K..........',
+    '.............KNK............',
+    '.............KNK............',
+    '.............KNK............',
+    '.......KKK...KNK..KKK.......',
+    '......KNNNK..KNK.KNNNK......',
+    '.......KKK...KNK..KKK.......',
+    '............................',
+  ],
 };
 
 interface KindSpec {
@@ -164,6 +508,18 @@ const SPECS: Record<CharacterKind, KindSpec> = {
   tteok: { main: 'W', shade: 'w', face: 'W', bodyFromRow: 0 },
   cloud: { main: 'B', shade: 'b', face: 'B', bodyFromRow: 0 },
   sprout: { main: 'G', shade: 'g', face: 'G', bodyFromRow: 13 },
+  bun: { main: 'W', shade: 'w', face: 'W', bodyFromRow: 0 },
+  pudding: { main: 'Y', shade: 'y', face: 'Y', bodyFromRow: 0 },
+  potato: { main: 'T', shade: 't', face: 'T', bodyFromRow: 0 },
+  chestnut: { main: 'T', shade: 't', face: 'T', bodyFromRow: 0 },
+  fishbread: { main: 'T', shade: 't', face: 'T', bodyFromRow: 0 },
+  hotteok: { main: 'S', shade: 's', face: 'S', bodyFromRow: 0 },
+  yakgwa: { main: 'C', shade: 'c', face: 'C', bodyFromRow: 0 },
+  macaron: { main: 'P', shade: 'p', face: 'P', bodyFromRow: 0 },
+  donut: { main: 'T', shade: 't', face: 'T', bodyFromRow: 0 },
+  cupcake: { main: 'P', shade: 'p', face: 'P', bodyFromRow: 0 },
+  jelly: { main: 'B', shade: 'b', face: 'B', bodyFromRow: 0 },
+  cottoncandy: { main: 'P', shade: 'p', face: 'P', bodyFromRow: 0 },
 };
 
 export type EyeState = 'open' | 'doze' | 'sleep';
@@ -254,7 +610,7 @@ function applyEyes(grid: string[][], face: string, eyes: EyeState): void {
     for (const [x, y] of cells) if (y !== keepY) grid[y][x] = face;
     return;
   }
-  // sleep: 눈을 지우고 가운데 행에 한 칸씩 넓힌 가로줄을 긋는다
+  // sleep: 눈을 지우고 가운데 행에 한 픽셀씩 넓힌 가로줄을 긋는다
   for (const [x, y] of cells) grid[y][x] = face;
   const midY = ys[Math.floor(ys.length / 2)];
   const xs = [...new Set(cells.map(([x]) => x))].sort((a, b) => a - b);
@@ -276,8 +632,8 @@ export interface SpriteOptions {
   eyes?: EyeState;
   /** 걷기 프레임 0/1. null이면 발을 모은 기본 자세 */
   walkFrame?: 0 | 1 | null;
-  /** 내 캐릭터의 누적 한 땀. 시즌 무늬(테두리·실 자국)를 수놓는다 */
-  stitches?: number;
+  /** 머리 위 김 한 줄 표시. 페이스메이커는 김이 없다(실제 나와의 구분) */
+  steam?: boolean;
 }
 
 export function buildSprite(kind: CharacterKind, options: SpriteOptions): Sprite {
@@ -287,40 +643,13 @@ export function buildSprite(kind: CharacterKind, options: SpriteOptions): Sprite
   const width = grid[0].length;
   applyEyes(grid, spec.face, options.eyes ?? 'open');
 
-  const pattern = options.stitches === undefined ? null : seasonPattern(options.stitches);
   const feetTop = height - 4;
   const bodyShade = shadeColor(options.bodyColor, -0.16);
 
-  // 시즌 실 자국: 몸통 아래 그림자 띠 위에 결정적으로 흩뿌린다(§3.4).
-  const stitchCells = new Set<string>();
-  if (pattern && options.stitches !== undefined && options.stitches > 0) {
-    let bandY = -1;
-    for (let y = feetTop - 1; y >= spec.bodyFromRow; y--) {
-      if (grid[y].filter((c) => c === spec.shade).length >= 8) {
-        bandY = y;
-        break;
-      }
-    }
-    if (bandY >= 0) {
-      const bandXs = grid[bandY]
-        .map((c, x) => (c === spec.shade ? x : -1))
-        .filter((x) => x >= 0);
-      const count = Math.min(options.stitches, 14, bandXs.length);
-      for (let i = 0; i < count; i++) {
-        const x = bandXs[Math.floor(((i * 0.6180339887) % 1) * bandXs.length)];
-        stitchCells.add(`${x},${bandY}`);
-      }
-    }
-  }
-
   const colorOf = (letter: string, x: number, y: number): string => {
-    if (stitchCells.has(`${x},${y}`) && pattern) return pattern.threadColor;
+    void x;
     if (y >= spec.bodyFromRow && letter === spec.main) return options.bodyColor;
     if (y >= spec.bodyFromRow && letter === spec.shade) return bodyShade;
-    // 시즌 테두리: 단계가 오르면 몸통 외곽선 색이 바뀐다(발·김 제외)
-    if (letter === 'K' && pattern && pattern.stage > 0 && y < feetTop) {
-      return pattern.borderColor;
-    }
     return PIXEL_PALETTE[letter] ?? '#000000';
   };
 
@@ -329,12 +658,12 @@ export function buildSprite(kind: CharacterKind, options: SpriteOptions): Sprite
     let x = 0;
     while (x < width) {
       const letter = grid[y][x];
-      if (letter === '.') {
+      if (letter === '.' || (letter === 'a' && options.steam === false)) {
         x++;
         continue;
       }
       const part: PixelRun['part'] = letter === 'a' ? 'steam' : 'body';
-      // 걷기: 발 교대. 프레임마다 한쪽 발만 한 칸 들어 올린다.
+      // 걷기: 발 교대. 프레임마다 한쪽 발만 한 픽셀 들어 올린다.
       let dy = 0;
       if (options.walkFrame != null && y >= feetTop) {
         const leftFoot = x < width / 2;

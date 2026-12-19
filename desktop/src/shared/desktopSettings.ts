@@ -1,22 +1,65 @@
 // 데스크톱 전용 표시·상호작용 설정. 기존 기록 데이터(morakmorak-desktop:v2)와
 // 모바일 연동 규격은 건드리지 않고 별도 localStorage 키에 저장한다.
-// 서버가 없어 그룹·친구 상태·음악은 이 기기 안의 로컬/데모 값이다.
+// 로컬 무대 그룹·주민 상태·음악은 이 기기 안의 로컬 값이다. 서버 그룹은
+// 별도로 불러와 표시하고 파일·grow 전송 대상으로만 고른다.
 
-export type CharacterKind = 'cushion' | 'tteok' | 'sprout' | 'cloud';
+import type { PresenceMode, PresenceState } from './presence';
+import { normalizeGuestStay, type GuestStay } from './guest';
+import {
+  normalizeAppliedCustomCharacter,
+  type AppliedCustomCharacter,
+} from './customCharacter';
+
+export type { AppliedCustomCharacter };
+
+export type { PresenceMode };
+export type CharacterKind =
+  | 'cushion'
+  | 'tteok'
+  | 'sprout'
+  | 'cloud'
+  | 'bun'
+  | 'pudding'
+  | 'potato'
+  | 'chestnut'
+  | 'fishbread'
+  | 'hotteok'
+  | 'yakgwa'
+  | 'macaron'
+  | 'donut'
+  | 'cupcake'
+  | 'jelly'
+  | 'cottoncandy';
 export type BubbleTheme = 'cream' | 'mint' | 'sky' | 'rose' | 'ink';
+/** 패널 테마. system이면 OS 설정을 따른다 */
+export type ThemeMode = 'system' | 'light' | 'dark';
 export type StageEdge = 'bottom' | 'top';
-export type ManualPresence = 'online' | 'away' | 'offline';
+/** 수동으로 고른 상태 값. 유효 상태 결정은 shared/presence.ts 참고 */
+export type ManualPresence = PresenceState;
 
 export const CHARACTER_KINDS: { id: CharacterKind; label: string }[] = [
   { id: 'cushion', label: '방석' },
   { id: 'tteok', label: '떡' },
   { id: 'sprout', label: '새싹' },
   { id: 'cloud', label: '구름' },
+  { id: 'bun', label: '찐빵' },
+  { id: 'pudding', label: '푸딩' },
+  { id: 'potato', label: '감자' },
+  { id: 'chestnut', label: '밤' },
+  { id: 'fishbread', label: '붕어빵' },
+  { id: 'hotteok', label: '호떡' },
+  { id: 'yakgwa', label: '약과' },
+  { id: 'macaron', label: '마카롱' },
+  { id: 'donut', label: '도넛' },
+  { id: 'cupcake', label: '컵케이크' },
+  { id: 'jelly', label: '젤리' },
+  { id: 'cottoncandy', label: '솜사탕' },
 ];
 
 export const CHARACTER_COLORS = [
   '#F3E5C8', '#C9D8B6', '#BFD3DD', '#EBC7A8',
   '#DCCBE8', '#F2C9C4', '#B8C9E8', '#D9D2C4',
+  '#fcd878', '#9fd8c9', '#f6a08c', '#d9b48f',
 ];
 
 export const BUBBLE_THEMES: { id: BubbleTheme; label: string }[] = [
@@ -32,7 +75,7 @@ export const STATUS_EMOJIS = ['🌿', '☕', '🎧', '📚', '🌙', '🔥', '�
 export interface FriendGroup {
   id: string;
   name: string;
-  /** 이 그룹 무대에 앉는 친구 id 목록(데모/등록 친구 공통, 로컬 전용) */
+  /** 이 그룹 무대에 앉는 캐릭터 id 목록(주민/등록 친구 공통, 로컬 전용) */
   memberIds: string[];
 }
 
@@ -40,12 +83,14 @@ export interface DesktopSettings {
   statusMessage: string;
   statusEmoji: string;
   characterKind: CharacterKind;
+  /** 적용 중인 도트 캐릭터(공유/내 복사본). null이면 프리셋 종류·색을 쓴다 */
+  customCharacter: AppliedCustomCharacter | null;
   musicSharing: boolean;
   musicTitle: string;
   soundOn: boolean;
   /** 0~1 */
   soundVolume: number;
-  /** 캐릭터 크기. 픽셀 정수 배율로 양자화한다(1=56px, 1.5=84px) */
+  /** 캐릭터 크기. 픽셀 정수 배율로 양자화한다(1=56px, 1.5=84px, 2=112px) */
   charSize: number;
   showNameplate: boolean;
   /** 말풍선 기본 표시 시간(초) 3~12. 실제 시간은 글자 수에 비례해 늘어난다 */
@@ -60,14 +105,28 @@ export interface DesktopSettings {
   charOpacity: number;
   alwaysOnTop: boolean;
   launchAtLogin: boolean;
-  /** 이 시간(분) 동안 입력이 없으면 쉬는 중으로 표시. 0이면 자동 전환 없음 */
+  /** 자동 판정: 이 시간(분) 동안 입력이 없으면 자리비움. 0이면 자리비움 전환 없음(1시간 오프라인은 유지) */
   awayMinutes: number;
   /** 조용히 모드: 말풍선·효과음을 끄고 캐릭터를 옅게 */
   quiet: boolean;
+  /** 가림 모드: 개수 행·발자국·개수 칩을 숨기고 페이스메이커도 기본으로 숨긴다 */
+  conceal: boolean;
+  /** 테마 선택(시스템/라이트/다크). 실제 적용은 렌더러가 OS 설정과 함께 판정한다 */
+  themeMode: ThemeMode;
+  /** 구버전 호환용 파생값(themeMode==='dark'). 새 코드는 themeMode를 쓴다 */
   darkMode: boolean;
+  /** 머리 위 김 표시. 전원 동일하고 개수·상태와 무관하다 */
+  showSteam: boolean;
+  /** 상태 결정 방식. 기본 'auto'(자동 판정), 'manual'이면 manualPresence를 유지 */
+  presenceMode: PresenceMode;
+  /** 수동으로 고른 상태. 자동 모드에서도 보존돼 수동으로 돌아오면 그대로 쓴다 */
   manualPresence: ManualPresence;
   groups: FriendGroup[];
   activeGroupId: string;
+  /** 손님 카드로 머무는 손님(24시간). 없으면 null */
+  guest: GuestStay | null;
+  /** 숨은 친밀감 내부 점수(주민 id별). 화면에 수치 표시 없음, 부재로 줄지 않음 */
+  intimacy: Record<string, number>;
 }
 
 export const DEFAULT_GROUPS: FriendGroup[] = [
@@ -78,9 +137,10 @@ export const DEFAULT_GROUPS: FriendGroup[] = [
 
 export function defaultDesktopSettings(): DesktopSettings {
   return {
-    statusMessage: '오늘도 한 칸이면 돼요',
+    statusMessage: '옆자리 지키는 중',
     statusEmoji: '🌿',
     characterKind: 'cushion',
+    customCharacter: null,
     musicSharing: false,
     musicTitle: '',
     soundOn: true,
@@ -97,10 +157,16 @@ export function defaultDesktopSettings(): DesktopSettings {
     launchAtLogin: false,
     awayMinutes: 5,
     quiet: false,
+    conceal: false,
+    themeMode: 'system',
     darkMode: false,
+    showSteam: true,
+    presenceMode: 'auto',
     manualPresence: 'online',
     groups: DEFAULT_GROUPS.map((g) => ({ ...g, memberIds: [...g.memberIds] })),
     activeGroupId: 'group-1',
+    guest: null,
+    intimacy: {},
   };
 }
 
@@ -126,6 +192,17 @@ function str(v: unknown, fallback: string, maxLen: number): string {
 
 /** 저장된 값을 검증·보정해 항상 완전한 설정을 돌려준다(구버전/깨진 값 안전).
  * 구버전의 배경 테마(bgTheme/stageOpacity)는 무대가 투명해져 무시한다. */
+function normalizeIntimacy(v: unknown): Record<string, number> {
+  if (!v || typeof v !== 'object') return {};
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(v as Record<string, unknown>).slice(0, 24)) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      out[key.slice(0, 40)] = Math.min(999, Math.max(0, Math.floor(value)));
+    }
+  }
+  return out;
+}
+
 export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
   const d = defaultDesktopSettings();
   if (!raw || typeof raw !== 'object') return d;
@@ -149,16 +226,28 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     typeof r.activeGroupId === 'string' && groups.some((g) => g.id === r.activeGroupId)
       ? r.activeGroupId
       : groups[0].id;
+  // themeMode가 없는 구버전은 기존 darkMode 선택을 그대로 이어받는다
+  // (켜져 있었으면 다크, 꺼져 있었으면 라이트로 고정해 화면이 갑자기 바뀌지 않게).
+  const themeMode = oneOf(
+    r.themeMode,
+    ['system', 'light', 'dark'],
+    bool(r.darkMode, false) ? 'dark' : 'light',
+  );
 
   return {
     statusMessage: str(r.statusMessage, d.statusMessage, 40),
     statusEmoji: str(r.statusEmoji, d.statusEmoji, 4) || d.statusEmoji,
-    characterKind: oneOf(r.characterKind, ['cushion', 'tteok', 'sprout', 'cloud'], d.characterKind),
+    characterKind: oneOf(
+      r.characterKind,
+      ['cushion', 'tteok', 'sprout', 'cloud', 'bun', 'pudding', 'potato', 'chestnut', 'fishbread', 'hotteok', 'yakgwa', 'macaron', 'donut', 'cupcake', 'jelly', 'cottoncandy'],
+      d.characterKind,
+    ),
+    customCharacter: normalizeAppliedCustomCharacter(r.customCharacter),
     musicSharing: bool(r.musicSharing, d.musicSharing),
     musicTitle: str(r.musicTitle, d.musicTitle, 60),
     soundOn: bool(r.soundOn, d.soundOn),
     soundVolume: clampNum(r.soundVolume, 0, 1, d.soundVolume),
-    charSize: clampNum(r.charSize, 1, 1.5, d.charSize),
+    charSize: clampNum(r.charSize, 1, 2, d.charSize),
     showNameplate: bool(r.showNameplate, d.showNameplate),
     bubbleSeconds: clampNum(r.bubbleSeconds, 3, 12, d.bubbleSeconds),
     bubbleSize: clampNum(r.bubbleSize, 0.85, 1.3, d.bubbleSize),
@@ -170,10 +259,19 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     launchAtLogin: bool(r.launchAtLogin, d.launchAtLogin),
     awayMinutes: clampNum(r.awayMinutes, 0, 60, d.awayMinutes),
     quiet: bool(r.quiet, d.quiet),
-    darkMode: bool(r.darkMode, d.darkMode),
+    conceal: bool(r.conceal, d.conceal),
+    themeMode,
+    darkMode: themeMode === 'dark',
+    showSteam: bool(r.showSteam, d.showSteam),
+    // presenceMode가 없는 구버전 설정은 자동이 기본이고, 기존 manualPresence는
+    // 수동 값으로 그대로 보존한다(수동으로 바꾸면 그 값이 적용된다).
+    presenceMode: oneOf(r.presenceMode, ['auto', 'manual'], d.presenceMode),
     manualPresence: oneOf(r.manualPresence, ['online', 'away', 'offline'], d.manualPresence),
     groups,
     activeGroupId,
+    // 구버전 저장값의 discoveryCardSeen(설정 발견 카드)은 읽지 않고 버린다.
+    guest: normalizeGuestStay(r.guest, new Date()),
+    intimacy: normalizeIntimacy(r.intimacy),
   };
 }
 
@@ -196,4 +294,10 @@ export function stageMemberIds(
   const members = group.memberIds.filter((id) => allFriendIds.includes(id));
   if (members.length === 0 && hasRegisteredFriends) return allFriendIds.slice(0, 6);
   return members.slice(0, 6);
+}
+
+/** 테마 선택 + OS 다크 여부로 실제 적용 테마를 정한다. */
+export function resolveTheme(mode: ThemeMode, systemDark: boolean): 'light' | 'dark' {
+  if (mode === 'system') return systemDark ? 'dark' : 'light';
+  return mode;
 }

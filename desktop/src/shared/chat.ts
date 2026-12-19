@@ -1,22 +1,15 @@
-// 무대 채팅 답장 풀. 데모 친구가 문맥에 맞게 짧게 답한다.
-// 실제 사람인 척하지 않는다 — 이름표의 "데모" 배지와 입력창 안내로 구분한다.
+// 무대 채팅 반응 풀. 상주 주민이 문맥에 맞게 짧게 반응한다.
+// 대화가 아니라 짧은 반응이며, 실시간 사람인 척하지 않는다.
+// 한마디에 개수·흡연 언급은 넣지 않는다.
 
 const REPLIES: { keywords: string[]; lines: string[] }[] = [
-  {
-    keywords: ['흔들', '피우', '담배', '한 대', '못 참', '참기'],
-    lines: [
-      '3분만 같이 앉아 있어요',
-      '지금 흔들려 눌러봐요, 옆에 있을게요',
-      '물 한 모금 먼저 어때요?',
-    ],
-  },
   {
     keywords: ['힘들', '지쳐', '피곤', '졸려', '스트레스', '짜증'],
     lines: ['오늘도 옆에 앉아 있을게요', '천천히 가도 돼요', '어깨 한번 펴볼까요?'],
   },
   {
     keywords: ['안녕', '하이', '왔어', '왔어요', 'ㅎㅇ'],
-    lines: ['안녕하세요, 옆자리 비어 있어요', '왔네요. 오늘도 한 칸이면 돼요'],
+    lines: ['안녕하세요, 옆자리 비어 있어요', '왔네요. 옆자리 비어 있어요'],
   },
   {
     keywords: ['고마', '감사', '덕분'],
@@ -24,23 +17,25 @@ const REPLIES: { keywords: string[]; lines: string[] }[] = [
   },
   {
     keywords: ['밥', '점심', '저녁', '커피', '먹'],
-    lines: ['먹고 나면 물 먼저 마셔봐요', '식후 한 칸, 같이 미뤄봐요'],
-  },
-  {
-    keywords: ['미뤘', '버텼', '지켰', '성공'],
-    lines: ['한 땀 수놓아졌겠네요', '돌아온 게 제일 커요'],
+    lines: ['먹고 나면 물 먼저 마셔봐요', '식후에는 천천히 걸어볼까요?'],
   },
 ];
 
 const DEFAULT_REPLIES = [
   '옆에 앉아 있어요',
-  '들었어요. 오늘도 한 칸이면 돼요',
+  '들었어요. 옆에 있어요',
   '천천히 가도 돼요',
   '옆자리 지킬게요',
 ];
 
-/** 메시지 문맥에 맞는 데모 답장 한 줄. random은 테스트 주입용. */
-export function demoReply(message: string, random: () => number = Math.random): string {
+/** 주민 반응 전체 풀(개수·흡연 언급 검사·테스트용) */
+export const RESIDENT_REPLY_LINES: string[] = [
+  ...REPLIES.flatMap((r) => r.lines),
+  ...DEFAULT_REPLIES,
+];
+
+/** 메시지 문맥에 맞는 주민 짧은 반응 한 줄. random은 테스트 주입용. */
+export function residentReply(message: string, random: () => number = Math.random): string {
   const text = message.trim();
   const matched = REPLIES.find((r) => r.keywords.some((k) => text.includes(k)));
   const pool = matched ? matched.lines : DEFAULT_REPLIES;
@@ -54,20 +49,34 @@ export function bubbleDurationMs(message: string): number {
 
 // ---------- 최근 기록 (로컬 3일) ----------
 
+export interface ChatFileMeta {
+  name: string;
+  size: number;
+  mimeType: string;
+  /** 서버 업로드가 끝난 첨부 id. 다운로드(GET /attachments/:id)에 쓴다 */
+  attachmentId?: string;
+  /** 전송 상태 안내(로컬만/전송 실패 등). 없으면 표시하지 않는다 */
+  note?: string;
+}
+
 export interface ChatEntry {
   id: string;
   /** 보낸 사람 id. 'me' 또는 친구 id */
   fromId: string;
   fromName: string;
-  kind: 'text' | 'sticker' | 'photo' | 'system';
+  // interaction: 말랑공 던지기를 한 줄로 남긴 기록 (맞은 쪽 문구는 없음)
+  // file: 사진·영상/PDF/txt 첨부. 사진이면 photo 썸네일을 함께 둔다
+  kind: 'text' | 'sticker' | 'photo' | 'file' | 'system' | 'interaction';
   text: string;
-  /** 사진 썸네일 dataURL (로컬 미리보기 전용, 서버로 가지 않는다) */
+  /** 사진 썸네일 dataURL (로컬 미리보기 전용) */
   photo?: string;
+  file?: ChatFileMeta;
   at: number;
 }
 
 export const CHAT_HISTORY_DAYS = 3;
-export const CHAT_HISTORY_MAX = 120;
+/** 채팅 기록 상한(3플랫폼 통일 200개). */
+export const CHAT_HISTORY_MAX = 200;
 
 /** 3일이 지난 기록과 상한을 넘는 오래된 기록을 버린다. */
 export function pruneChatHistory(entries: ChatEntry[], now: number): ChatEntry[] {
@@ -84,7 +93,30 @@ export function parseChatHistory(raw: unknown, now: number): ChatEntry[] {
     const r = item as Record<string, unknown>;
     if (typeof r.fromId !== 'string' || typeof r.at !== 'number') continue;
     const kind =
-      r.kind === 'sticker' || r.kind === 'photo' || r.kind === 'system' ? r.kind : 'text';
+      r.kind === 'sticker' ||
+      r.kind === 'photo' ||
+      r.kind === 'file' ||
+      r.kind === 'system' ||
+      r.kind === 'interaction'
+        ? r.kind
+        : 'text';
+    const rawFile =
+      r.file && typeof r.file === 'object' ? (r.file as Record<string, unknown>) : null;
+    const file: ChatFileMeta | undefined =
+      kind === 'file' &&
+      rawFile &&
+      typeof rawFile.name === 'string' &&
+      typeof rawFile.size === 'number' &&
+      typeof rawFile.mimeType === 'string'
+        ? {
+            name: rawFile.name.slice(0, 120),
+            size: rawFile.size,
+            mimeType: rawFile.mimeType.slice(0, 80),
+            attachmentId:
+              typeof rawFile.attachmentId === 'string' ? rawFile.attachmentId : undefined,
+            note: typeof rawFile.note === 'string' ? rawFile.note.slice(0, 80) : undefined,
+          }
+        : undefined;
     entries.push({
       id: typeof r.id === 'string' ? r.id : `${r.at}-${entries.length}`,
       fromId: r.fromId,
@@ -92,8 +124,18 @@ export function parseChatHistory(raw: unknown, now: number): ChatEntry[] {
       kind,
       text: typeof r.text === 'string' ? r.text.slice(0, 200) : '',
       photo: typeof r.photo === 'string' && r.photo.startsWith('data:image/') ? r.photo : undefined,
+      file,
       at: r.at,
     });
   }
   return pruneChatHistory(entries, now);
+}
+
+/** 기록 시각 표기. 오늘이면 HH:MM, 아니면 M/D HH:MM. */
+export function chatTimeLabel(at: number, now = new Date()): string {
+  const d = new Date(at);
+  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toDateString() === now.toDateString()
+    ? hhmm
+    : `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
 }

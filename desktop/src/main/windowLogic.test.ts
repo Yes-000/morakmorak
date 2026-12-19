@@ -7,6 +7,8 @@ import {
   boundsFromAnchor,
   clampAnchor,
   defaultAnchor,
+  isAllowedExternalUrl,
+  isAllowedNavigation,
   isFullscreenCover,
   pickWorkArea,
   stageWindowBounds,
@@ -169,5 +171,34 @@ describe('가림 상태 기계', () => {
     // 전체 화면이 끝났다가 새로 시작하면 다시 자동 가림
     c.observeFullscreen(false);
     expect(c.observeFullscreen(true)).toBe(true);
+  });
+});
+
+describe('탐색 가드', () => {
+  it('패키징 상태에서는 file 탐색만 허용한다', () => {
+    expect(isAllowedNavigation('file:///app/dist-renderer/index.html', undefined)).toBe(true);
+    expect(isAllowedNavigation('https://example.com/', undefined)).toBe(false);
+    expect(isAllowedNavigation('javascript:alert(1)', undefined)).toBe(false);
+  });
+
+  it('개발 서버에서는 같은 origin만 허용한다', () => {
+    const dev = 'http://localhost:5174/';
+    expect(isAllowedNavigation('http://localhost:5174/?panel=1', dev)).toBe(true);
+    expect(isAllowedNavigation('http://localhost:9999/', dev)).toBe(false);
+    expect(isAllowedNavigation('https://example.com/', dev)).toBe(false);
+    expect(isAllowedNavigation('not a url', dev)).toBe(false);
+  });
+});
+
+describe('외부 브라우저 허용 목록', () => {
+  it('UnM 웹·API https만 연다', () => {
+    expect(isAllowedExternalUrl('https://morakmorak.pages.dev/')).toBe(true);
+    expect(
+      isAllowedExternalUrl('https://morakmorak-api.minminy1346.workers.dev/auth/oauth/kakao/start'),
+    ).toBe(true);
+    expect(isAllowedExternalUrl('http://morakmorak.pages.dev/')).toBe(false);
+    expect(isAllowedExternalUrl('https://example.com/')).toBe(false);
+    expect(isAllowedExternalUrl('https://morakmorak.pages.dev.evil.com/')).toBe(false);
+    expect(isAllowedExternalUrl('not-a-url')).toBe(false);
   });
 });

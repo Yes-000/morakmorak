@@ -1,0 +1,1906 @@
+// 서버 보안 테스트. 실행: node --test server/worker.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { handle } from './worker.js';
+
+function makeEnv(extra = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  sqlite.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      return {
+        bind(...p) { params = p; return this; },
+        async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+        async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+        async run() {
+          const r = sqlite.prepare(sql).run(...params);
+          return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
+        },
+      };
+    },
+  };
+  return { DB, PEPPER: 'test-pepper-0123456789abcdef', _sqlite: sqlite, ...extra };
+}
+
+let ipCounter = 0;
+function req(path, { method = 'GET', body, token, ip, origin, headers: extra, rawBody } = {}) {
+  ip = ip ?? `10.0.${Math.floor(++ipCounter / 250)}.${ipCounter % 250}`;
+  const headers = { 'CF-Connecting-IP': ip, ...(extra ?? {}) };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  if (origin) headers['Origin'] = origin;
+  return new Request('https://api.example' + path, {
+    method, headers,
+    body: rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+// 첨부 업로드 계약: raw body + X-File-Name(encodeURIComponent)/X-Mime-Type/대상 헤더
+async function upload(env, user, { name, mime, bytes, groupId, recipientId }) {
+  const headers = { 'X-File-Name': encodeURIComponent(name), 'X-Mime-Type': mime };
+  if (groupId) headers['X-Group-Id'] = groupId;
+  if (recipientId) headers['X-Recipient-Id'] = recipientId;
+  const res = await handle(req('/attachments', {
+    method: 'POST', token: user.token, headers, rawBody: bytes,
+  }), env);
+  return { res, json: await res.clone().json().catch(() => null) };
+}
+// 꼬리 구조까지 갖춘 최소 유효 파일들 (서버가 IEND/EOI/트레일러/RIFF 크기/%%EOF 검증)
+const PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // 시그니처
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, // IHDR 길이+타입
+  0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde, // IHDR 데이터+CRC
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82, // IEND
+]);
+const JPEG_BYTES = new Uint8Array([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 1, 2, // SOI + APP0 세그먼트
+  0xff, 0xda, 0x00, 0x04, 1, 2, 0x11, 0xff, 0x00, 0x22, // SOS + 엔트로피(FF00 이스케이프)
+  0xff, 0xd9, // EOI
+]);
+const GIF_BYTES = new Uint8Array([...new TextEncoder().encode('GIF89a'),
+  1, 0, 1, 0, 0, 0, 0, 0x3b]); // 헤더 + 화면 기술자 + 트레일러
+const WEBP_BYTES = new Uint8Array([...new TextEncoder().encode('RIFF'), 8, 0, 0, 0,
+  ...new TextEncoder().encode('WEBP'), 1, 2, 3, 4]);
+const PDF_BYTES = new TextEncoder().encode('%PDF-1.7\n본문\n%%EOF');
+const TXT_BYTES = new TextEncoder().encode('안녕하세요 메모입니다\n둘째 줄');
+// 영상 최소 유효 파일: 서버가 컨테이너 구조(BMFF 박스/EBML 요소)를 끝까지 걷는다
+const ascii = (s) => [...new TextEncoder().encode(s)];
+const bmffBox = (type, payload) => {
+  const size = 8 + payload.length;
+  return [(size >>> 24) & 0xff, (size >>> 16) & 0xff, (size >>> 8) & 0xff, size & 0xff,
+    ...ascii(type), ...payload];
+};
+const MP4_BYTES = new Uint8Array([
+  ...bmffBox('ftyp', [...ascii('isom'), 0, 0, 2, 0, ...ascii('isomiso2avc1mp41')]),
+  ...bmffBox('free', []),
+  ...bmffBox('mdat', [1, 2, 3, 4]),
+  ...bmffBox('moov', [0, 0, 0, 0, 0, 0, 0, 0]),
+]);
+const MOV_BYTES = new Uint8Array([
+  ...bmffBox('ftyp', [...ascii('qt  '), 0, 0, 0, 0, ...ascii('qt  ')]),
+  ...bmffBox('mdat', [1, 2, 3, 4]),
+  ...bmffBox('moov', [0, 0, 0, 0, 0, 0, 0, 0]),
+]);
+const ebmlEl = (id, payload) => [...id, 0x80 | payload.length, ...payload]; // payload 127 미만 전용
+const webmHead = (docType) => ebmlEl([0x1a, 0x45, 0xdf, 0xa3], [
+  ...ebmlEl([0x42, 0x86], [1]), // EBMLVersion
+  ...ebmlEl([0x42, 0x82], ascii(docType)), // DocType
+  ...ebmlEl([0x42, 0x87], [2]), // DocTypeVersion
+  ...ebmlEl([0x42, 0x85], [2]), // DocTypeReadVersion
+]);
+const WEBM_INFO = ebmlEl([0x15, 0x49, 0xa9, 0x66], [1, 2, 3, 4]);
+const WEBM_TRACKS = ebmlEl([0x16, 0x54, 0xae, 0x6b], [1, 2, 3, 4]);
+// MediaRecorder 방식: Segment/Cluster 크기 unknown
+const WEBM_BYTES = new Uint8Array([
+  ...webmHead('webm'),
+  0x18, 0x53, 0x80, 0x67, 0xff, // Segment, unknown 크기
+  ...WEBM_INFO, ...WEBM_TRACKS,
+  0x1f, 0x43, 0xb6, 0x75, 0xff, // Cluster, unknown 크기
+  ...ebmlEl([0xe7], [0]), // Timestamp
+  ...ebmlEl([0xa3], [1, 2, 3, 4]), // SimpleBlock
+]);
+// ffmpeg 방식: Segment/Cluster 크기 명시
+const WEBM_SIZED_BYTES = new Uint8Array([
+  ...webmHead('webm'),
+  ...ebmlEl([0x18, 0x53, 0x80, 0x67], [
+    ...WEBM_INFO, ...WEBM_TRACKS,
+    ...ebmlEl([0x1f, 0x43, 0xb6, 0x75], [...ebmlEl([0xe7], [0])]),
+  ]),
+]);
+const MATROSKA_BYTES = new Uint8Array([...webmHead('matroska'), ...WEBM_BYTES.slice(webmHead('webm').length)]);
+async function register(env, email, name = '테스터', ip) {
+  const res = await handle(req('/auth/register', {
+    method: 'POST', ip, body: { email, password: 'password-1234', name },
+  }), env);
+  return { res, json: await res.json() };
+}
+async function befriend(env, a, b) {
+  await handle(req('/friends/request', { method: 'POST', token: a.token, body: { code: b.user.friendCode } }), env);
+  const res = await handle(req(`/friends/${a.user.id}/accept`, { method: 'POST', token: b.token, body: {} }), env);
+  assert.equal(res.status, 200);
+}
+
+test('회원가입→로그인→내 정보, 비밀번호는 해시로만 저장', async () => {
+  const env = makeEnv();
+  const { res, json } = await register(env, 'a@example.com');
+  assert.equal(res.status, 201);
+  assert.ok(json.token.length >= 32);
+  const row = env._sqlite.prepare('SELECT pw_hash FROM users').get();
+  assert.match(row.pw_hash, /^pbkdf2-sha256\$100000\$/);
+  assert.ok(!row.pw_hash.includes('password-1234'));
+  const session = env._sqlite.prepare('SELECT token_hash FROM sessions').get();
+  assert.notEqual(session.token_hash, json.token); // 원문 토큰 미저장
+  const me = await handle(req('/me', { token: json.token }), env);
+  assert.equal(me.status, 200);
+  const login = await handle(req('/auth/login', {
+    method: 'POST', body: { email: 'a@example.com', password: 'password-1234' },
+  }), env);
+  assert.equal(login.status, 200);
+});
+
+test('인증 없는 API 접근 차단', async () => {
+  const env = makeEnv();
+  for (const [method, path] of [['GET', '/me'], ['GET', '/friends'], ['GET', '/events'],
+    ['PUT', '/counts'], ['POST', '/events'], ['GET', '/me/export'], ['DELETE', '/me']]) {
+    const res = await handle(req(path, { method, body: method === 'GET' ? undefined : {} }), env);
+    assert.equal(res.status, 401, path);
+  }
+  const bad = await handle(req('/me', { token: 'forged-token-aaaaaaaaaaaaaaaaaaaa' }), env);
+  assert.equal(bad.status, 401);
+});
+
+test('SQL 인젝션 시도 차단', async () => {
+  const env = makeEnv();
+  await register(env, 'victim@example.com');
+  const inj = await handle(req('/auth/login', {
+    method: 'POST', body: { email: "' OR '1'='1", password: 'x' },
+  }), env);
+  assert.ok([400, 401].includes(inj.status));
+  const inj2 = await handle(req('/auth/login', {
+    method: 'POST', body: { email: 'victim@example.com', password: "' OR '1'='1' --" },
+  }), env);
+  assert.equal(inj2.status, 401);
+  const { json } = await register(env, 'b@example.com');
+  const inj3 = await handle(req('/friends/request', {
+    method: 'POST', token: json.token, body: { code: "'; DROP TABLE users; --" },
+  }), env);
+  assert.equal(inj3.status, 404);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM users').get().c, 2);
+});
+
+test('타인 데이터 접근(IDOR) 차단: 개수·이벤트는 친구+동의 필요', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const c = (await register(env, 'c@example.com')).json;
+  await befriend(env, a, b);
+  // 공유 동의 전에는 개수 업로드 자체가 거부
+  let res = await handle(req('/counts', { method: 'PUT', token: a.token, body: { date: '2026-12-19', count: 5 } }), env);
+  assert.equal(res.status, 403);
+  // a가 b에게만 공유 동의
+  res = await handle(req('/share', { method: 'PUT', token: a.token, body: { friendId: b.user.id, enabled: true } }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/counts', { method: 'PUT', token: a.token, body: { date: '2026-12-19', count: 5 } }), env);
+  assert.equal(res.status, 200);
+  // b는 볼 수 있음
+  res = await handle(req(`/friends/${a.user.id}/count?date=2026-12-19`, { token: b.token }), env);
+  assert.deepEqual(await res.json(), { shared: true, count: 5 });
+  // 친구 아닌 c는 차단
+  res = await handle(req(`/friends/${a.user.id}/count?date=2026-12-19`, { token: c.token }), env);
+  assert.equal(res.status, 403);
+  // c가 a에게 이벤트 전송 시도 차단
+  res = await handle(req('/events', { method: 'POST', token: c.token, body: { to: a.user.id, type: 'ball' } }), env);
+  assert.equal(res.status, 403);
+  // 공유를 끄면 즉시 차단
+  await handle(req('/share', { method: 'PUT', token: a.token, body: { friendId: b.user.id, enabled: false } }), env);
+  res = await handle(req(`/friends/${a.user.id}/count?date=2026-12-19`, { token: b.token }), env);
+  assert.deepEqual(await res.json(), { shared: false });
+});
+
+test('이벤트 동기화: 공 던지기/채팅이 상대에게 도착', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  await befriend(env, a, b);
+  let res = await handle(req('/events', { method: 'POST', token: a.token, body: { to: b.user.id, type: 'ball' } }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/events', { method: 'POST', token: a.token, body: { to: b.user.id, type: 'chat', body: '안녕 <script>alert(1)</script>' } }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/events?since=0', { token: b.token }), env);
+  const { events } = await res.json();
+  assert.equal(events.length, 2);
+  assert.equal(events[0].type, 'ball');
+  // XSS 문자열은 데이터로만 전달되고, 클라이언트는 textContent/React 이스케이프로 렌더링
+  assert.ok(events[1].body.includes('<script>'));
+  assert.equal(res.headers.get('Content-Security-Policy'), "default-src 'none'; frame-ancestors 'none'");
+});
+
+test('무차별 대입 로그인 제한+잠금', async () => {
+  const env = makeEnv();
+  await register(env, 'a@example.com');
+  let last;
+  for (let i = 0; i < 11; i++) {
+    last = await handle(req('/auth/login', {
+      method: 'POST', ip: '9.9.9.9', body: { email: 'a@example.com', password: 'wrong-password' },
+    }), env);
+  }
+  assert.equal(last.status, 429);
+  // 잠긴 상태에서는 맞는 비밀번호도 거부
+  const locked = await handle(req('/auth/login', {
+    method: 'POST', ip: '9.9.9.9', body: { email: 'a@example.com', password: 'password-1234' },
+  }), env);
+  assert.equal(locked.status, 429);
+});
+
+test('보안 헤더와 CORS 최소 허용', async () => {
+  const env = makeEnv();
+  const ok = await handle(req('/health', { origin: 'https://morakmorak.pages.dev' }), env);
+  assert.equal(ok.headers.get('Access-Control-Allow-Origin'), 'https://morakmorak.pages.dev');
+  assert.equal(ok.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(ok.headers.get('X-Frame-Options'), 'DENY');
+  assert.match(ok.headers.get('Strict-Transport-Security'), /max-age=/);
+  const evil = await handle(req('/health', { origin: 'https://evil.example' }), env);
+  assert.equal(evil.headers.get('Access-Control-Allow-Origin'), null);
+});
+
+test('입력 검증: 짧은 비밀번호, 긴 채팅, 잘못된 개수 거부', async () => {
+  const env = makeEnv();
+  let res = await handle(req('/auth/register', {
+    method: 'POST', body: { email: 'a@example.com', password: 'short', name: 'x' },
+  }), env);
+  assert.equal(res.status, 400);
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  await befriend(env, a, b);
+  res = await handle(req('/events', {
+    method: 'POST', token: a.token, body: { to: b.user.id, type: 'chat', body: 'x'.repeat(501) },
+  }), env);
+  assert.equal(res.status, 400);
+  res = await handle(req('/counts', { method: 'PUT', token: a.token, body: { date: '2026-12-19', count: -1 } }), env);
+  assert.equal(res.status, 400);
+});
+
+test('로그아웃하면 토큰 폐기, 계정 삭제하면 데이터 삭제', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  await handle(req('/auth/logout', { method: 'POST', token: a.token, body: {} }), env);
+  let res = await handle(req('/me', { token: a.token }), env);
+  assert.equal(res.status, 401);
+  const login = await (await handle(req('/auth/login', {
+    method: 'POST', body: { email: 'a@example.com', password: 'password-1234' },
+  }), env)).json();
+  res = await handle(req('/me', { method: 'DELETE', token: login.token, body: { password: 'wrong' } }), env);
+  assert.equal(res.status, 401);
+  res = await handle(req('/me', { method: 'DELETE', token: login.token, body: { password: 'password-1234' } }), env);
+  assert.equal(res.status, 200);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM users').get().c, 0);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM sessions').get().c, 0);
+});
+
+test('소셜 로그인: 키 없으면 비활성 표시, 이메일은 동작', async () => {
+  const env = makeEnv();
+  const res = await handle(req('/auth/providers'), env);
+  assert.deepEqual(await res.json(), { email: true, kakao: false, google: false });
+  const start = await handle(req('/auth/oauth/kakao/start'), env);
+  assert.equal(start.status, 503);
+});
+
+test('소셜 로그인: 키 있으면 시작 URL 생성, 오픈 리다이렉트 차단', async () => {
+  const env = makeEnv({ KAKAO_REST_API_KEY: 'test-key', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret' });
+  const res = await handle(req('/auth/providers'), env);
+  assert.deepEqual(await res.json(), { email: true, kakao: true, google: true });
+  const start = await handle(req('/auth/oauth/kakao/start'), env);
+  assert.equal(start.status, 302);
+  const loc = start.headers.get('Location');
+  assert.ok(loc.startsWith('https://kauth.kakao.com/oauth/authorize'));
+  assert.ok(loc.includes('scope=profile_nickname'));
+  assert.ok(!loc.includes('account_email'));
+  const evil = await handle(req('/auth/oauth/google/start?redirect=https://evil.example/steal'), env);
+  assert.equal(evil.status, 400);
+  const gstart = await handle(req('/auth/oauth/google/start'), env);
+  const gloc = gstart.headers.get('Location');
+  assert.ok(gloc.includes('code_challenge='));
+  assert.ok(!gloc.includes('email'));
+});
+
+test('오류 응답에 내부 정보 없음', async () => {
+  const env = makeEnv();
+  const res = await handle(req('/nope'), env);
+  const body = await res.json();
+  assert.deepEqual(Object.keys(body), ['error']);
+});
+
+test('어드민: 일반 회원·비로그인 차단, 관리자만 조회/정지/감사 로그', async () => {
+  const env = makeEnv();
+  const admin = (await register(env, 'admin@example.com')).json;
+  const user = (await register(env, 'user@example.com')).json;
+  env.ADMIN_USER_IDS = admin.user.id;
+  // 비로그인
+  let res = await handle(req('/admin/users'), env);
+  assert.equal(res.status, 401);
+  // 일반 회원
+  res = await handle(req('/admin/users', { token: user.token }), env);
+  assert.equal(res.status, 403);
+  res = await handle(req('/admin/stats', { token: user.token }), env);
+  assert.equal(res.status, 403);
+  // 관리자 조회: 민감 데이터(개수/채팅) 필드 없음
+  res = await handle(req('/admin/users', { token: admin.token }), env);
+  assert.equal(res.status, 200);
+  const { users } = await res.json();
+  assert.equal(users.length, 2);
+  assert.ok(!('count' in users[0]) && !('body' in users[0]) && !('pw_hash' in users[0]));
+  // 정지하면 세션·로그인 차단
+  res = await handle(req(`/admin/users/${user.user.id}/suspend`, { method: 'POST', token: admin.token, body: {} }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/me', { token: user.token }), env);
+  assert.equal(res.status, 401);
+  res = await handle(req('/auth/login', {
+    method: 'POST', body: { email: 'user@example.com', password: 'password-1234' },
+  }), env);
+  assert.equal(res.status, 403);
+  // 감사 로그
+  res = await handle(req('/admin/audit', { token: admin.token }), env);
+  const { audit } = await res.json();
+  assert.equal(audit[0].action, 'suspend');
+  assert.equal(audit[0].target_id, user.user.id);
+});
+
+test('어드민 통계: 소수 집단 숨김, 집계만 반환', async () => {
+  const env = makeEnv();
+  const admin = (await register(env, 'admin@example.com')).json;
+  env.ADMIN_USER_IDS = admin.user.id;
+  await handle(req('/me/stats-consent', {
+    method: 'PUT', token: admin.token, body: { enabled: true, mode: 'reduce' },
+  }), env);
+  const res = await handle(req('/admin/stats', { token: admin.token }), env);
+  assert.equal(res.status, 200);
+  const stats = await res.json();
+  assert.equal(stats.totalUsers, null); // 1명 < 5 숨김
+  assert.equal(stats.modeDistribution[0].count, null);
+  assert.ok(stats.note.includes('숨김'));
+});
+
+test('복구 코드로 비밀번호 재설정, 기존 세션 폐기', async () => {
+  const env = makeEnv();
+  const { json } = await register(env, 'a@example.com');
+  assert.ok(json.recoveryCode.length >= 12);
+  let res = await handle(req('/auth/reset-password', {
+    method: 'POST', body: { email: 'a@example.com', recoveryCode: 'WRONGCODE12345', newPassword: 'new-password-1' },
+  }), env);
+  assert.equal(res.status, 401);
+  res = await handle(req('/auth/reset-password', {
+    method: 'POST', body: { email: 'a@example.com', recoveryCode: json.recoveryCode, newPassword: 'new-password-1' },
+  }), env);
+  assert.equal(res.status, 200);
+  const reset = await res.json();
+  assert.ok(reset.recoveryCode && reset.recoveryCode !== json.recoveryCode);
+  res = await handle(req('/me', { token: json.token }), env);
+  assert.equal(res.status, 401); // 기존 세션 폐기
+  res = await handle(req('/auth/login', {
+    method: 'POST', body: { email: 'a@example.com', password: 'new-password-1' },
+  }), env);
+  assert.equal(res.status, 200);
+});
+
+test('차단하면 친구 관계·공유 끊기고 재요청·이벤트 차단', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  await befriend(env, a, b);
+  await handle(req('/share', { method: 'PUT', token: a.token, body: { friendId: b.user.id, enabled: true } }), env);
+  let res = await handle(req('/blocks', { method: 'POST', token: a.token, body: { targetId: b.user.id } }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/friends/request', { method: 'POST', token: b.token, body: { code: a.user.friendCode } }), env);
+  assert.equal(res.status, 403);
+  res = await handle(req('/events', { method: 'POST', token: b.token, body: { to: a.user.id, type: 'ball' } }), env);
+  assert.equal(res.status, 403);
+  res = await handle(req(`/friends/${a.user.id}/count?date=2026-12-19`, { token: b.token }), env);
+  assert.equal(res.status, 403);
+});
+
+test('공지·앱 설정, 어드민만 공지 등록', async () => {
+  const env = makeEnv();
+  const admin = (await register(env, 'admin@example.com')).json;
+  const user = (await register(env, 'user@example.com')).json;
+  env.ADMIN_USER_IDS = admin.user.id;
+  let res = await handle(req('/admin/notices', {
+    method: 'POST', token: user.token, body: { title: '점검', body: '오늘 밤 점검' },
+  }), env);
+  assert.equal(res.status, 403);
+  res = await handle(req('/admin/notices', {
+    method: 'POST', token: admin.token, body: { title: '점검 안내', body: '오늘 밤 10시 점검해요' },
+  }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/app-config'), env);
+  const cfg = await res.json();
+  assert.equal(cfg.notice.title, '점검 안내');
+  assert.ok('minVersionCode' in cfg);
+});
+
+test('보관 기간 자동 삭제: 오래된 counts/events 제거', async () => {
+  const { cleanup } = await import('./worker.js');
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const old = Date.now() - 40 * 86400_000;
+  env._sqlite.prepare('INSERT INTO counts (owner_id, date, count, updated_at) VALUES (?, ?, ?, ?)')
+    .run(a.user.id, '2026-01-01', 5, old);
+  env._sqlite.prepare('INSERT INTO events (from_id, to_id, type, body, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(a.user.id, b.user.id, 'chat', '오래된 채팅', old);
+  env._sqlite.prepare('INSERT INTO events (from_id, to_id, type, body, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(a.user.id, b.user.id, 'ball', null, Date.now());
+  await cleanup(env);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM counts').get().c, 0);
+  const events = env._sqlite.prepare('SELECT type FROM events').all();
+  assert.deepEqual(events.map((e) => e.type), ['ball']);
+});
+
+test('기록 백업/복원은 본인만', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  await handle(req('/me/backup', { method: 'PUT', token: a.token, body: { data: 'EXPORT-CODE' } }), env);
+  let res = await handle(req('/me/backup', { token: a.token }), env);
+  assert.equal((await res.json()).data, 'EXPORT-CODE');
+  res = await handle(req('/me/backup', { token: b.token }), env);
+  assert.equal((await res.json()).data, null);
+});
+
+// ---------- 그룹 ----------
+async function createGroup(env, user, name = '우리 그룹') {
+  const res = await handle(req('/groups', { method: 'POST', token: user.token, body: { name } }), env);
+  return { res, json: await res.json() };
+}
+async function joinGroup(env, user, code) {
+  const res = await handle(req('/groups/join', { method: 'POST', token: user.token, body: { code } }), env);
+  return { res, json: await res.json() };
+}
+async function myGroups(env, user) {
+  const res = await handle(req('/groups', { token: user.token }), env);
+  assert.equal(res.status, 200);
+  return (await res.json()).groups;
+}
+
+test('그룹 생성→초대 가입→목록, 코드는 해시로만 저장, 캐릭터/presence 반영', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '방장')).json;
+  const b = (await register(env, 'b@example.com', '멤버')).json;
+  // 캐릭터 설정: allowlist 검증
+  let res = await handle(req('/me/character', {
+    method: 'PUT', token: b.token, body: { variant: 'sprout', color: '#aabbcc' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).character, { variant: 'sprout', color: '#AABBCC', custom: null });
+  for (const bad of [{ variant: 'dragon', color: '#AABBCC' }, { variant: 'bun', color: 'red' },
+    { variant: 'bun', color: '#ABC' }, { variant: 'bun' }]) {
+    res = await handle(req('/me/character', { method: 'PUT', token: b.token, body: bad }), env);
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+  const { res: cres, json: created } = await createGroup(env, a);
+  assert.equal(cres.status, 201);
+  assert.match(created.inviteCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.equal(created.group.capacity, 4);
+  assert.equal(created.group.memberCount, 1);
+  assert.equal(created.group.role, 'owner');
+  assert.equal(created.group.visible, true);
+  assert.ok(created.group.inviteExpiresAt > Date.now() + 6 * 86400_000);
+  const row = env._sqlite.prepare('SELECT invite_code_hash FROM groups').get();
+  assert.ok(row.invite_code_hash && !row.invite_code_hash.includes(created.inviteCode.replace(/-/g, '')));
+  // 소문자/하이픈 없이 입력해도 가입 가능
+  const joined = await joinGroup(env, b, created.inviteCode.replace(/-/g, '').toLowerCase());
+  assert.equal(joined.res.status, 201);
+  assert.equal(joined.json.group.memberCount, 2);
+  assert.equal(joined.json.group.visible, true);
+  // 이미 멤버면 409
+  assert.equal((await joinGroup(env, b, created.inviteCode)).res.status, 409);
+  const groups = await myGroups(env, a);
+  assert.equal(groups.length, 1);
+  const memberB = groups[0].members.find((m) => m.id === b.user.id);
+  assert.equal(memberB.characterVariant, 'sprout');
+  assert.equal(memberB.characterColor, '#AABBCC');
+  assert.equal(memberB.presence, 'online');
+  // presence 경계: 20분 전 away, 2시간 전 offline
+  env._sqlite.prepare('UPDATE users SET last_active_at = ? WHERE id = ?')
+    .run(Date.now() - 20 * 60_000, b.user.id);
+  assert.equal((await myGroups(env, a))[0].members.find((m) => m.id === b.user.id).presence, 'away');
+  env._sqlite.prepare('UPDATE users SET last_active_at = ? WHERE id = ?')
+    .run(Date.now() - 2 * 3600_000, b.user.id);
+  assert.equal((await myGroups(env, a))[0].members.find((m) => m.id === b.user.id).presence, 'offline');
+  // export에 그룹 포함, 초대 코드/해시는 없음
+  res = await handle(req('/me/export', { token: a.token }), env);
+  const exported = await res.json();
+  assert.equal(exported.groups.length, 1);
+  assert.ok(!JSON.stringify(exported).includes(row.invite_code_hash));
+});
+
+test('그룹 생성 멱등성: clientRequestId 재요청·동시 클릭은 기존 그룹 반환, 쿼터 미소모', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const create = (user, body) =>
+    handle(req('/groups', { method: 'POST', token: user.token, body }), env);
+  const attempts = (user) => env._sqlite.prepare(
+    "SELECT COUNT(*) c FROM group_join_attempts WHERE user_id = ? AND kind = 'create'")
+    .get(user.user.id).c;
+
+  const first = await create(a, { name: '멱등 그룹', clientRequestId: 'req-0001-abcd' });
+  assert.equal(first.status, 201);
+  const firstJson = await first.json();
+  assert.ok(firstJson.inviteCode);
+  // 같은 키 재요청(이름이 달라도 키 우선): 새 그룹 없이 기존 그룹 반환
+  const retry = await create(a, { name: '다른 이름', clientRequestId: 'req-0001-abcd' });
+  assert.equal(retry.status, 200);
+  const retryJson = await retry.json();
+  assert.equal(retryJson.group.id, firstJson.group.id);
+  assert.equal(retryJson.group.name, '멱등 그룹');
+  assert.equal(retryJson.inviteCode, null); // 평문 코드는 해시만 있어 재발급 불가
+  assert.equal(retryJson.deduplicated, true);
+  assert.equal(attempts(a), 1); // 재시도는 하루 생성 제한 쿼터를 태우지 않는다
+  // 다른 키 + 동명: 의도적인 동명 그룹은 즉시 새로 만들 수 있다
+  const second = await create(a, { name: '멱등 그룹', clientRequestId: 'req-0002-abcd' });
+  assert.equal(second.status, 201);
+  assert.notEqual((await second.json()).group.id, firstJson.group.id);
+  // 같은 키라도 다른 사용자면 별개 그룹
+  const other = await create(b, { name: '멱등 그룹', clientRequestId: 'req-0001-abcd' });
+  assert.equal(other.status, 201);
+  assert.notEqual((await other.json()).group.id, firstJson.group.id);
+  // 형식 틀린 키는 조용히 무시하지 않고 400
+  for (const bad of ['짧음', 'has space in it', 123, 'x'.repeat(65)]) {
+    assert.equal((await create(a, { name: 'x', clientRequestId: bad })).status, 400,
+      JSON.stringify(bad));
+  }
+  // 렉으로 동시 3회 클릭(같은 키): 그룹 1개, 201은 1개만, 시도 기록도 1건만
+  const before = env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c;
+  const raced = await Promise.all([0, 1, 2].map(() =>
+    create(b, { name: '동시 그룹', clientRequestId: 'req-race-0001' })));
+  const racedJson = await Promise.all(raced.map((r) => r.json()));
+  assert.deepEqual(raced.map((r) => r.status).sort(), [200, 200, 201]);
+  assert.equal(new Set(racedJson.map((j) => j.group.id)).size, 1);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c, before + 1);
+  assert.equal(attempts(b), 2); // 첫 그룹 1 + 동시 그룹 1 (중복 클릭분은 환불/미기록)
+  // 하루 5개 제한을 채워도 멱등 재요청은 429가 아니라 기존 그룹을 받는다
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await create(a, { name: `채움${i}`, clientRequestId: `req-fill-000${i}` })).status, 201);
+  }
+  assert.equal((await create(a, { name: '여섯째', clientRequestId: 'req-fill-9999' })).status, 429);
+  const replayAtLimit = await create(a, { name: '멱등 그룹', clientRequestId: 'req-0001-abcd' });
+  assert.equal(replayAtLimit.status, 200);
+  assert.equal((await replayAtLimit.json()).group.id, firstJson.group.id);
+});
+
+test('그룹 생성 멱등성: 키 없으면 10초 안 동명만 중복 방지, 지나면 동명 생성 가능', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const create = (body) => handle(req('/groups', { method: 'POST', token: a.token, body }), env);
+
+  const first = await create({ name: '동명 그룹' });
+  assert.equal(first.status, 201);
+  const firstJson = await first.json();
+  // 구버전 클라이언트 중복 클릭: 즉시 같은 이름 재요청은 기존 그룹 반환
+  const retry = await create({ name: '동명 그룹' });
+  assert.equal(retry.status, 200);
+  const retryJson = await retry.json();
+  assert.equal(retryJson.group.id, firstJson.group.id);
+  assert.equal(retryJson.deduplicated, true);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c, 1);
+  // 다른 이름은 즉시 새로 생성
+  assert.equal((await create({ name: '다른 그룹' })).status, 201);
+  // 10초가 지나면 동명 그룹도 정상 생성 가능(생성 시각을 과거로 이동해 검증)
+  env._sqlite.prepare('UPDATE groups SET created_at = ? WHERE id = ?')
+    .run(Date.now() - 11_000, firstJson.group.id);
+  const third = await create({ name: '동명 그룹' });
+  assert.equal(third.status, 201);
+  assert.notEqual((await third.json()).group.id, firstJson.group.id);
+  // 키 없는 동시 3회 클릭도 그룹 1개만
+  const before = env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c;
+  const raced = await Promise.all([0, 1, 2].map(() => create({ name: '동시 동명' })));
+  const racedJson = await Promise.all(raced.map((r) => r.json()));
+  assert.deepEqual(raced.map((r) => r.status).sort(), [200, 200, 201]);
+  assert.equal(new Set(racedJson.map((j) => j.group.id)).size, 1);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c, before + 1);
+});
+
+test('그룹 정원 4명 상한: 5번째 가입 거부, 동시 가입 경합에도 정원 유지', async () => {
+  const env = makeEnv();
+  const users = [];
+  for (let i = 0; i < 6; i++) users.push((await register(env, `u${i}@example.com`)).json);
+  const { json: created } = await createGroup(env, users[0]);
+  assert.equal((await joinGroup(env, users[1], created.inviteCode)).res.status, 201);
+  assert.equal((await joinGroup(env, users[2], created.inviteCode)).res.status, 201);
+  // 마지막 한 자리를 두고 동시 가입: 한 명만 성공
+  const race = await Promise.all([
+    joinGroup(env, users[3], created.inviteCode),
+    joinGroup(env, users[4], created.inviteCode),
+  ]);
+  assert.deepEqual(race.map((r) => r.res.status).sort(), [201, 409]);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM group_members').get().c, 4);
+  const full = await joinGroup(env, users[5], created.inviteCode);
+  assert.equal(full.res.status, 409);
+  assert.equal(full.json.error, 'group_full');
+});
+
+test('비멤버는 그룹 접근 불가(404), 멤버 비방장은 방장 전용 기능 403', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const outsider = (await register(env, 'c@example.com')).json;
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  const gid = created.group.id;
+  assert.deepEqual(await myGroups(env, outsider), []);
+  const attempts = [
+    ['PATCH', `/groups/${gid}`, { name: '바꿈' }],
+    ['PUT', `/groups/${gid}/visibility`, { visible: false }],
+    ['POST', `/groups/${gid}/leave`, {}],
+    ['POST', `/groups/${gid}/invite/rotate`, {}],
+    ['DELETE', `/groups/${gid}/invite`, undefined],
+    ['DELETE', `/groups/${gid}/members/${b.user.id}`, undefined],
+    ['DELETE', `/groups/${gid}`, undefined],
+    ['POST', `/groups/${gid}/events`, { type: 'ball' }],
+  ];
+  for (const [method, path, body] of attempts) {
+    const res = await handle(req(path, { method, token: outsider.token, body }), env);
+    assert.equal(res.status, 404, `${method} ${path}`);
+  }
+  // 없는 그룹도 같은 404
+  const ghost = await handle(req('/groups/00000000-0000-4000-8000-000000000000', {
+    method: 'PATCH', token: a.token, body: { name: 'x' },
+  }), env);
+  assert.equal(ghost.status, 404);
+  // 멤버이지만 방장이 아니면 403
+  for (const [method, path, body] of [
+    ['PATCH', `/groups/${gid}`, { name: '바꿈' }],
+    ['POST', `/groups/${gid}/invite/rotate`, {}],
+    ['DELETE', `/groups/${gid}/invite`, undefined],
+    ['DELETE', `/groups/${gid}/members/${a.user.id}`, undefined],
+    ['DELETE', `/groups/${gid}`, undefined],
+  ]) {
+    const res = await handle(req(path, { method, token: b.token, body }), env);
+    assert.equal(res.status, 403, `${method} ${path}`);
+  }
+  // 그룹은 그대로
+  assert.equal((await myGroups(env, a))[0].memberCount, 2);
+});
+
+test('표시 그룹 2개 제한: 기본값과 visibility 토글 원자 검증', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const g1 = (await createGroup(env, a, '하나')).json;
+  const g2 = (await createGroup(env, a, '둘')).json;
+  const g3 = (await createGroup(env, a, '셋')).json;
+  assert.equal(g1.group.visible, true);
+  assert.equal(g2.group.visible, true);
+  assert.equal(g3.group.visible, false); // 표시 2개 차면 기본 숨김
+  // 이미 2개 표시 중이면 세 번째 켜기 409 visible_limit
+  let res = await handle(req(`/groups/${g3.group.id}/visibility`, {
+    method: 'PUT', token: a.token, body: { visible: true },
+  }), env);
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, 'visible_limit');
+  // 이미 켜진 그룹을 다시 켜는 건 성공(멱등)
+  res = await handle(req(`/groups/${g1.group.id}/visibility`, {
+    method: 'PUT', token: a.token, body: { visible: true },
+  }), env);
+  assert.equal(res.status, 200);
+  // 하나 끄면 세 번째 켤 수 있음
+  await handle(req(`/groups/${g1.group.id}/visibility`, {
+    method: 'PUT', token: a.token, body: { visible: false },
+  }), env);
+  res = await handle(req(`/groups/${g3.group.id}/visibility`, {
+    method: 'PUT', token: a.token, body: { visible: true },
+  }), env);
+  assert.equal(res.status, 200);
+  // 가입 기본값: b는 표시 0개라 visible, 표시 2개를 채운 뒤 가입하면 숨김
+  const j1 = await joinGroup(env, b, g1.inviteCode);
+  assert.equal(j1.json.group.visible, true);
+  await joinGroup(env, b, g2.inviteCode);
+  const j3 = await joinGroup(env, b, g3.inviteCode);
+  assert.equal(j3.json.group.visible, false);
+});
+
+test('초대 만료/재발급/폐기, 가입 시도 도배 제한, 차단 관계 가입 거부', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const c = (await register(env, 'c@example.com')).json;
+  const { json: created } = await createGroup(env, a);
+  const gid = created.group.id;
+  // 만료
+  env._sqlite.prepare('UPDATE groups SET invite_expires_at = ? WHERE id = ?').run(Date.now() - 1000, gid);
+  let joined = await joinGroup(env, b, created.inviteCode);
+  assert.equal(joined.res.status, 410);
+  assert.equal(joined.json.error, 'invite_expired');
+  // 재발급: 옛 코드 무효, 새 코드 유효
+  let res = await handle(req(`/groups/${gid}/invite/rotate`, { method: 'POST', token: a.token, body: {} }), env);
+  assert.equal(res.status, 200);
+  const rotated = await res.json();
+  assert.notEqual(rotated.inviteCode, created.inviteCode);
+  assert.equal((await joinGroup(env, b, created.inviteCode)).res.status, 404);
+  assert.equal((await joinGroup(env, b, rotated.inviteCode)).res.status, 201);
+  // 폐기
+  res = await handle(req(`/groups/${gid}/invite`, { method: 'DELETE', token: a.token }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await joinGroup(env, c, rotated.inviteCode)).res.status, 404);
+  assert.equal((await myGroups(env, a))[0].inviteExpiresAt, null);
+  // 방장이 차단한 사람은 새 코드로도 가입 불가
+  await handle(req('/blocks', { method: 'POST', token: a.token, body: { targetId: c.user.id } }), env);
+  res = await handle(req(`/groups/${gid}/invite/rotate`, { method: 'POST', token: a.token, body: {} }), env);
+  const code2 = (await res.json()).inviteCode;
+  joined = await joinGroup(env, c, code2);
+  assert.equal(joined.res.status, 403);
+  assert.equal(joined.json.error, 'blocked');
+  // 가입 시도 하루 20회 제한(틀린 코드 반복)
+  const d = (await register(env, 'd@example.com')).json;
+  let last;
+  for (let i = 0; i < 21; i++) last = await joinGroup(env, d, 'AAAA-AAAA-AAAA');
+  assert.equal(last.res.status, 429);
+});
+
+test('방장 승계: 나가기/계정 삭제 시 최선임 멤버, 혼자면 그룹 삭제', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const c = (await register(env, 'c@example.com')).json;
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  await joinGroup(env, c, created.inviteCode);
+  // 일반 멤버 나가기
+  let res = await handle(req(`/groups/${created.group.id}/leave`, { method: 'POST', token: c.token, body: {} }), env);
+  assert.deepEqual(await res.json(), { ok: true, deleted: false, newOwnerId: null });
+  await joinGroup(env, c, created.inviteCode);
+  // 방장 나가면 최선임(b) 승계
+  res = await handle(req(`/groups/${created.group.id}/leave`, { method: 'POST', token: a.token, body: {} }), env);
+  const left = await res.json();
+  assert.equal(left.deleted, false);
+  assert.equal(left.newOwnerId, b.user.id);
+  const groups = await myGroups(env, b);
+  assert.equal(groups[0].ownerId, b.user.id);
+  assert.equal(groups[0].role, 'owner');
+  assert.equal(groups[0].members.find((m) => m.id === b.user.id).role, 'owner');
+  assert.deepEqual(await myGroups(env, a), []);
+  // 새 방장 계정 삭제 시에도 승계(c가 방장)
+  res = await handle(req('/me', { method: 'DELETE', token: b.token, body: { password: 'password-1234' } }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await myGroups(env, c))[0].ownerId, c.user.id);
+  // 혼자 남은 방장이 나가면 그룹 삭제
+  res = await handle(req(`/groups/${created.group.id}/leave`, { method: 'POST', token: c.token, body: {} }), env);
+  assert.equal((await res.json()).deleted, true);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM groups').get().c, 0);
+});
+
+test('그룹 이벤트 fan-out: 다른 멤버 전원, 차단 제외, group_id/name 포함', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  const c = (await register(env, 'c@example.com', '씨')).json;
+  const { json: created } = await createGroup(env, a, '공놀이');
+  await joinGroup(env, b, created.inviteCode);
+  await joinGroup(env, c, created.inviteCode);
+  let res = await handle(req(`/groups/${created.group.id}/events`, {
+    method: 'POST', token: a.token, body: { type: 'chat', body: '다들 안녕' },
+  }), env);
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).delivered, 2);
+  for (const member of [b, c]) {
+    const ev = await (await handle(req('/events?since=0', { token: member.token }), env)).json();
+    assert.equal(ev.events.length, 1);
+    assert.equal(ev.events[0].group_id, created.group.id);
+    assert.equal(ev.events[0].group_name, '공놀이');
+    assert.equal(ev.events[0].body, '다들 안녕');
+  }
+  // 보낸 본인에게는 안 옴
+  const mine = await (await handle(req('/events?since=0', { token: a.token }), env)).json();
+  assert.equal(mine.events.length, 0);
+  // c가 a를 차단하면 fan-out에서 c 제외
+  await handle(req('/blocks', { method: 'POST', token: c.token, body: { targetId: a.user.id } }), env);
+  res = await handle(req(`/groups/${created.group.id}/events`, {
+    method: 'POST', token: a.token, body: { type: 'ball' },
+  }), env);
+  assert.equal((await res.json()).delivered, 1);
+  // 같은 그룹 멤버끼리는 친구가 아니어도 직접 이벤트 가능
+  res = await handle(req('/events', { method: 'POST', token: b.token, body: { to: a.user.id, type: 'grow' } }), env);
+  assert.equal(res.status, 201);
+  const direct = await (await handle(req('/events?since=0', { token: a.token }), env)).json();
+  assert.equal(direct.events[0].group_id, null);
+  assert.equal(direct.events[0].group_name, null);
+  // 그룹도 친구도 아니면 직접 이벤트 거부, 개수 공유도 그룹만으로는 불가
+  const outsider = (await register(env, 'd@example.com')).json;
+  res = await handle(req('/events', { method: 'POST', token: outsider.token, body: { to: a.user.id, type: 'ball' } }), env);
+  assert.equal(res.status, 403);
+  res = await handle(req(`/friends/${a.user.id}/count?date=2026-12-19`, { token: b.token }), env);
+  assert.equal(res.status, 403);
+});
+
+test('그룹 이름 변경/추방/삭제, 생성 하루 5개·멤버십 20 상한', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const { json: created } = await createGroup(env, a, '옛 이름');
+  await joinGroup(env, b, created.inviteCode);
+  const gid = created.group.id;
+  let res = await handle(req(`/groups/${gid}`, { method: 'PATCH', token: a.token, body: { name: '새 이름' } }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).group.name, '새 이름');
+  res = await handle(req(`/groups/${gid}`, { method: 'PATCH', token: a.token, body: { name: '' } }), env);
+  assert.equal(res.status, 400);
+  // 본인(방장) 추방 불가, 멤버 추방 가능
+  res = await handle(req(`/groups/${gid}/members/${a.user.id}`, { method: 'DELETE', token: a.token }), env);
+  assert.equal(res.status, 400);
+  res = await handle(req(`/groups/${gid}/members/${b.user.id}`, { method: 'DELETE', token: a.token }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await myGroups(env, b), []);
+  // 방장 그룹 삭제
+  res = await handle(req(`/groups/${gid}`, { method: 'DELETE', token: a.token }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await myGroups(env, a), []);
+  // 생성 하루 5개 제한(위에서 1개 만들었으므로 4개 더 가능, 6번째 거부)
+  for (let i = 0; i < 4; i++) assert.equal((await createGroup(env, a, `그룹${i}`)).res.status, 201);
+  assert.equal((await createGroup(env, a, '여섯째')).res.status, 429);
+  // 멤버십 상한 20: DB에 직접 20개 멤버십을 채우면 생성/가입 모두 409
+  const c = (await register(env, 'c@example.com')).json;
+  const now = Date.now();
+  for (let i = 0; i < 20; i++) {
+    env._sqlite.prepare(
+      'INSERT INTO groups (id, name, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(`seed-group-${i}`, '씨앗', a.user.id, now, now);
+    env._sqlite.prepare(
+      "INSERT INTO group_members (group_id, user_id, role, visible, joined_at) VALUES (?, ?, 'member', 0, ?)")
+      .run(`seed-group-${i}`, c.user.id, now);
+  }
+  res = await handle(req('/groups', { method: 'POST', token: c.token, body: { name: '넘침' } }), env);
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, 'membership_limit');
+  const { json: another } = await createGroup(env, b, '초대용');
+  const joined = await joinGroup(env, c, another.inviteCode);
+  assert.equal(joined.res.status, 409);
+  assert.equal(joined.json.error, 'membership_limit');
+});
+
+// ---------- 닉네임 동기화 / 활동 공유 / 파일 첨부 ----------
+test('닉네임 변경: 검증(길이·금칙) 후 그룹/친구/이벤트 from_name에 반영', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '옛이름')).json;
+  const b = (await register(env, 'b@example.com', '친구')).json;
+  await befriend(env, a, b);
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  // 검증 실패: 빈 값/공백만/21자/꺾쇠/줄바꿈/제어문자/타입 오류
+  for (const bad of ['', '   ', '가'.repeat(21), '<script>', 'a>b', '줄\n바꿈', '탭\t문자',
+    '제어\u0001문자', 123, null]) {
+    const res = await handle(req('/me/profile', {
+      method: 'PUT', token: a.token, body: { displayName: bad },
+    }), env);
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+  // trim 후 20자까지 허용
+  let res = await handle(req('/me/profile', {
+    method: 'PUT', token: a.token, body: { displayName: '  새 닉네임  ' },
+  }), env);
+  assert.equal(res.status, 200);
+  const { user } = await res.json();
+  assert.equal(user.name, '새 닉네임');
+  assert.equal(user.displayName, '새 닉네임');
+  // 그룹 멤버 이름 반영
+  const groups = await myGroups(env, b);
+  assert.equal(groups[0].members.find((m) => m.id === a.user.id).name, '새 닉네임');
+  // 친구 목록 반영
+  res = await handle(req('/friends', { token: b.token }), env);
+  assert.equal((await res.json()).friends.find((f) => f.id === a.user.id).display_name, '새 닉네임');
+  // 이벤트 from_name 반영 (변경 전에 보낸 이벤트도 조회 시점 이름으로)
+  await handle(req('/events', { method: 'POST', token: a.token, body: { to: b.user.id, type: 'chat', body: '안녕' } }), env);
+  await handle(req('/me/profile', { method: 'PUT', token: a.token, body: { displayName: '또바뀜' } }), env);
+  res = await handle(req('/events?since=0', { token: b.token }), env);
+  assert.equal((await res.json()).events[0].from_name, '또바뀜');
+  // 내 정보에도 반영
+  res = await handle(req('/me', { token: a.token }), env);
+  assert.equal((await res.json()).user.displayName, '또바뀜');
+});
+
+test('활동 공유: 기본 꺼짐, 켜면 그룹/친구에게 보이고 끄면 숨김+문구 삭제', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  await befriend(env, a, b);
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  const memberOf = async () =>
+    (await myGroups(env, b))[0].members.find((m) => m.id === a.user.id);
+  const friendOf = async () =>
+    (await (await handle(req('/friends', { token: b.token }), env)).json())
+      .friends.find((f) => f.id === a.user.id);
+  // 기본 꺼짐
+  assert.deepEqual(
+    { s: (await memberOf()).activityShare, t: (await memberOf()).activity },
+    { s: false, t: null });
+  assert.equal((await friendOf()).activity, null);
+  const me0 = await (await handle(req('/me', { token: a.token }), env)).json();
+  assert.equal(me0.user.activityShare, false);
+  // 검증: 41자/꺾쇠/줄바꿈/share 타입 오류 거부
+  for (const bad of [{ share: true, activity: '가'.repeat(41) },
+    { share: true, activity: '<b>코딩</b>' }, { share: true, activity: '줄\n바꿈' },
+    { share: 'yes', activity: '코딩 중' }, { activity: '코딩 중' }]) {
+    const res = await handle(req('/me/activity', { method: 'PUT', token: a.token, body: bad }), env);
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+  // 켜면 보임 (40자 경계 허용, trim)
+  let res = await handle(req('/me/activity', {
+    method: 'PUT', token: a.token, body: { share: true, activity: '  Chrome 하는 중  ' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.clone().json().then((j) => [j.activityShare, j.activity]),
+    [true, 'Chrome 하는 중']);
+  assert.equal((await memberOf()).activityShare, true);
+  assert.equal((await memberOf()).activity, 'Chrome 하는 중');
+  assert.equal((await friendOf()).activity, 'Chrome 하는 중');
+  // 끄면 즉시 숨고 문구는 DB에서도 삭제
+  res = await handle(req('/me/activity', {
+    method: 'PUT', token: a.token, body: { share: false, activity: '남으면 안 됨' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activityShare, false);
+  assert.equal((await memberOf()).activity, null);
+  assert.equal((await friendOf()).activity, null);
+  const row = env._sqlite.prepare('SELECT activity_share, activity_text FROM users WHERE id = ?')
+    .get(a.user.id);
+  assert.deepEqual([row.activity_share, row.activity_text], [0, null]);
+  // 문구 없이 켜는 것도 가능(activity null)
+  res = await handle(req('/me/activity', { method: 'PUT', token: a.token, body: { share: true } }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await memberOf()).activityShare, true);
+  assert.equal((await memberOf()).activity, null);
+});
+
+test('첨부 직접 전송: 업로드→파일 이벤트→메타 조회→수신자 다운로드, 비수신자 404', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  const outsider = (await register(env, 'c@example.com', '씨')).json;
+  await befriend(env, a, b);
+  // 허용 형식 전부 업로드 가능 (한글 파일명 포함)
+  const cases = [
+    ['사진.png', 'image/png', PNG_BYTES], ['사진.jpg', 'image/jpeg', JPEG_BYTES],
+    ['움짤.gif', 'image/gif', GIF_BYTES], ['그림.webp', 'image/webp', WEBP_BYTES],
+    ['문서.pdf', 'application/pdf', PDF_BYTES], ['메모.txt', 'text/plain', TXT_BYTES],
+    ['영상.mp4', 'video/mp4', MP4_BYTES], ['영상.webm', 'video/webm', WEBM_BYTES],
+    ['영상.mov', 'video/quicktime', MOV_BYTES],
+  ];
+  let first = null;
+  for (const [name, mime, bytes] of cases) {
+    const { res, json } = await upload(env, a, { name, mime, bytes, recipientId: b.user.id });
+    assert.equal(res.status, 201, name);
+    assert.equal(json.attachment.fileName, name);
+    assert.equal(json.attachment.mimeType, mime);
+    assert.equal(json.attachment.size, bytes.byteLength);
+    assert.equal(json.attachment.recipientId, b.user.id);
+    assert.ok(json.attachment.expiresAt > Date.now() + 29 * 86400_000);
+    first ??= json.attachment;
+  }
+  // 파일명 sanitize: 경로/이중 확장자 제거
+  const sneaky = await upload(env, a, {
+    name: '../../evil.exe.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: b.user.id,
+  });
+  assert.equal(sneaky.res.status, 201);
+  assert.equal(sneaky.json.attachment.fileName, 'evil_exe.png');
+  // 파일 이벤트 전송 + 메타 포함 조회
+  let res = await handle(req('/events', {
+    method: 'POST', token: a.token,
+    body: { to: b.user.id, type: 'file', attachmentId: first.id, body: '사진 봐봐' },
+  }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/events?since=0', { token: b.token }), env);
+  const { events } = await res.json();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'file');
+  assert.equal(events[0].body, '사진 봐봐');
+  assert.deepEqual(
+    [events[0].attachment.id, events[0].attachment.fileName,
+     events[0].attachment.mimeType, events[0].attachment.size],
+    [first.id, '사진.png', 'image/png', PNG_BYTES.byteLength]);
+  // 수신자 다운로드: 원본 바이트 + 안전 헤더
+  res = await handle(req(`/attachments/${first.id}`, { token: b.token }), env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Type'), 'image/png');
+  assert.match(res.headers.get('Content-Disposition'), /^attachment;/);
+  assert.ok(res.headers.get('Content-Disposition').includes(encodeURIComponent('사진.png')));
+  assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(res.headers.get('Content-Security-Policy'), 'sandbox');
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), PNG_BYTES);
+  // 소유자도 다운로드 가능, 제3자는 404(존재 숨김), 없는 id도 404
+  res = await handle(req(`/attachments/${first.id}`, { token: a.token }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req(`/attachments/${first.id}`, { token: outsider.token }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req('/attachments/00000000-0000-4000-8000-000000000000', { token: b.token }), env);
+  assert.equal(res.status, 404);
+  // 남의 첨부를 내 이벤트에 실을 수 없음, 대상 불일치 거부
+  res = await handle(req('/events', {
+    method: 'POST', token: b.token, body: { to: a.user.id, type: 'file', attachmentId: first.id },
+  }), env);
+  assert.equal(res.status, 404);
+  await befriend(env, a, outsider);
+  res = await handle(req('/events', {
+    method: 'POST', token: a.token, body: { to: outsider.user.id, type: 'file', attachmentId: first.id },
+  }), env);
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, 'attachment_target_mismatch');
+});
+
+test('첨부 차단: 악성 형식/위장/초과 용량/쿼터/권한 없는 대상', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const stranger = (await register(env, 'c@example.com')).json;
+  await befriend(env, a, b);
+  const enc = new TextEncoder();
+  const malicious = [
+    // svg/html/js/실행파일/zip 확장자 자체 차단
+    ['그림.svg', 'image/svg+xml', enc.encode('<svg onload=alert(1)>')],
+    ['페이지.html', 'text/html', enc.encode('<html><script>alert(1)</script>')],
+    ['코드.js', 'text/javascript', enc.encode('alert(1)')],
+    ['설치.exe', 'application/octet-stream', new Uint8Array([0x4d, 0x5a, 1, 2, 3])],
+    ['압축.zip', 'application/zip', new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2])],
+    // 확장자/MIME 위장: 내용은 HTML인데 png로 선언
+    ['사진.png', 'image/png', enc.encode('<html><script>alert(1)</script></html>')],
+    // MIME 불일치: png 파일에 jpeg 선언
+    ['사진.png', 'image/jpeg', PNG_BYTES],
+    // txt로 위장한 HTML/SVG/스크립트/바이너리
+    ['메모.txt', 'text/plain', enc.encode('<!DOCTYPE html><script>alert(1)</script>')],
+    ['메모.txt', 'text/plain', enc.encode('<svg onload=alert(1)>')],
+    ['메모.txt', 'text/plain', enc.encode('#!/bin/sh\nrm -rf /')],
+    ['메모.txt', 'text/plain', new Uint8Array([0x4d, 0x5a, 0x90, 0x00, 0x03])],
+    ['메모.txt', 'text/plain', new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])],
+    // pdf 매직 없음
+    ['문서.pdf', 'application/pdf', enc.encode('그냥 텍스트')],
+    // 영상 위장: MIME 불일치, 브랜드/DocType 불일치, 구조 없음
+    ['영상.mp4', 'video/webm', MP4_BYTES],
+    ['영상.webm', 'video/mp4', WEBM_BYTES],
+    ['영상.mov', 'video/quicktime', MP4_BYTES], // isom 브랜드를 mov로 선언
+    ['영상.mp4', 'video/mp4', MOV_BYTES], // qt 브랜드를 mp4로 선언
+    ['영상.webm', 'video/webm', MATROSKA_BYTES], // DocType matroska
+    ['영상.mp4', 'video/mp4', enc.encode('<html><script>alert(1)</script></html>')],
+    ['영상.webm', 'video/webm', new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x84, 1, 2, 3])],
+  ];
+  for (const [name, mime, bytes] of malicious) {
+    const { res } = await upload(env, a, { name, mime, bytes, recipientId: b.user.id });
+    assert.equal(res.status, 415, name);
+  }
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM attachments').get().c, 0);
+  // 2MB 초과 차단, 빈 파일 거부, 대상 헤더 누락/중복 거부
+  const big = new Uint8Array(2 * 1024 * 1024 + 1);
+  big.set(PNG_BYTES);
+  let up = await upload(env, a, { name: '큰사진.png', mime: 'image/png', bytes: big, recipientId: b.user.id });
+  assert.equal(up.res.status, 413);
+  assert.equal(up.json.error, 'file_too_large');
+  up = await upload(env, a, { name: '빈파일.txt', mime: 'text/plain', bytes: new Uint8Array(0), recipientId: b.user.id });
+  assert.equal(up.res.status, 400);
+  up = await upload(env, a, { name: '사진.png', mime: 'image/png', bytes: PNG_BYTES });
+  assert.equal(up.res.status, 400);
+  const both = await handle(req('/attachments', {
+    method: 'POST', token: a.token, rawBody: PNG_BYTES,
+    headers: {
+      'X-File-Name': 'a.png', 'X-Mime-Type': 'image/png',
+      'X-Group-Id': 'whatever-group', 'X-Recipient-Id': b.user.id,
+    },
+  }), env);
+  assert.equal(both.status, 400);
+  // 친구도 같은 그룹도 아닌 상대에게는 업로드 불가, 비멤버 그룹은 404
+  up = await upload(env, a, { name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: stranger.user.id });
+  assert.equal(up.res.status, 403);
+  const { json: created } = await createGroup(env, b);
+  up = await upload(env, a, { name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, groupId: created.group.id });
+  assert.equal(up.res.status, 404);
+  // 사용자 총량 쿼터: 합계 20MB를 채우면 추가 업로드 413
+  const now = Date.now();
+  env._sqlite.prepare(
+    `INSERT INTO attachments (id, owner_id, recipient_id, file_name, mime_type, size, data, created_at, expires_at)
+     VALUES (?, ?, ?, 'seed.png', 'image/png', ?, ?, ?, ?)`)
+    .run('seed-quota-1', a.user.id, b.user.id, 20 * 1024 * 1024, PNG_BYTES, now, now + 86400_000);
+  up = await upload(env, a, { name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: b.user.id });
+  assert.equal(up.res.status, 413);
+  assert.equal(up.json.error, 'attachment_quota_exceeded');
+  env._sqlite.prepare('DELETE FROM attachments').run();
+  // 개수 쿼터: 30개 채우면 413
+  for (let i = 0; i < 30; i++) {
+    env._sqlite.prepare(
+      `INSERT INTO attachments (id, owner_id, recipient_id, file_name, mime_type, size, data, created_at, expires_at)
+       VALUES (?, ?, ?, 'seed.png', 'image/png', 1, ?, ?, ?)`)
+      .run(`seed-count-${i}`, a.user.id, b.user.id, PNG_BYTES, now, now + 86400_000);
+  }
+  up = await upload(env, a, { name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: b.user.id });
+  assert.equal(up.res.status, 413);
+});
+
+test('그룹 파일 fan-out: 멤버 전원 수신·다운로드, 비멤버 차단, 차단 멤버 제외', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  const c = (await register(env, 'c@example.com', '씨')).json;
+  const outsider = (await register(env, 'd@example.com', '디')).json;
+  const { json: created } = await createGroup(env, a, '파일방');
+  await joinGroup(env, b, created.inviteCode);
+  await joinGroup(env, c, created.inviteCode);
+  const up = await upload(env, a, {
+    name: '단체사진.png', mime: 'image/png', bytes: PNG_BYTES, groupId: created.group.id,
+  });
+  assert.equal(up.res.status, 201);
+  const attId = up.json.attachment.id;
+  assert.equal(up.json.attachment.groupId, created.group.id);
+  // 그룹 첨부를 직접 이벤트로 보내는 것은 거부(그룹 이벤트로만)
+  let res = await handle(req('/events', {
+    method: 'POST', token: a.token, body: { to: b.user.id, type: 'file', attachmentId: attId },
+  }), env);
+  assert.equal(res.status, 403);
+  // fan-out: 다른 멤버 2명에게 전달
+  res = await handle(req(`/groups/${created.group.id}/events`, {
+    method: 'POST', token: a.token, body: { type: 'file', attachmentId: attId },
+  }), env);
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).delivered, 2);
+  for (const member of [b, c]) {
+    const ev = await (await handle(req('/events?since=0', { token: member.token }), env)).json();
+    assert.equal(ev.events.length, 1);
+    assert.equal(ev.events[0].type, 'file');
+    assert.equal(ev.events[0].group_id, created.group.id);
+    assert.equal(ev.events[0].attachment.id, attId);
+    assert.equal(ev.events[0].attachment.fileName, '단체사진.png');
+    const dl = await handle(req(`/attachments/${attId}`, { token: member.token }), env);
+    assert.equal(dl.status, 200);
+  }
+  // 비멤버는 다운로드 404, 그룹 파일 이벤트도 404
+  res = await handle(req(`/attachments/${attId}`, { token: outsider.token }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req(`/groups/${created.group.id}/events`, {
+    method: 'POST', token: outsider.token, body: { type: 'file', attachmentId: attId },
+  }), env);
+  assert.equal(res.status, 404);
+  // c가 a를 차단하면 다음 fan-out에서 제외되고 다운로드도 차단
+  await handle(req('/blocks', { method: 'POST', token: c.token, body: { targetId: a.user.id } }), env);
+  const up2 = await upload(env, a, {
+    name: '두번째.png', mime: 'image/png', bytes: PNG_BYTES, groupId: created.group.id,
+  });
+  assert.equal(up2.res.status, 201);
+  res = await handle(req(`/groups/${created.group.id}/events`, {
+    method: 'POST', token: a.token, body: { type: 'file', attachmentId: up2.json.attachment.id },
+  }), env);
+  assert.equal((await res.json()).delivered, 1);
+  res = await handle(req(`/attachments/${up2.json.attachment.id}`, { token: c.token }), env);
+  assert.equal(res.status, 404);
+  // 차단 관계인 개인 상대에게는 업로드도 차단(같은 그룹이어도)
+  const up3 = await upload(env, a, {
+    name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: c.user.id,
+  });
+  assert.equal(up3.res.status, 403);
+});
+
+test('첨부 만료·export 메타·계정 삭제 시 첨부 삭제', async () => {
+  const { cleanup } = await import('./worker.js');
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  await befriend(env, a, b);
+  const up = await upload(env, a, {
+    name: '메모.txt', mime: 'text/plain', bytes: TXT_BYTES, recipientId: b.user.id,
+  });
+  assert.equal(up.res.status, 201);
+  const attId = up.json.attachment.id;
+  await handle(req('/events', {
+    method: 'POST', token: a.token, body: { to: b.user.id, type: 'file', attachmentId: attId },
+  }), env);
+  // export에는 메타만, 원본 바이트 없음
+  let res = await handle(req('/me/export', { token: a.token }), env);
+  const exported = await res.json();
+  assert.equal(exported.attachments.length, 1);
+  assert.equal(exported.attachments[0].fileName, '메모.txt');
+  assert.ok(!('data' in exported.attachments[0]));
+  assert.ok(!JSON.stringify(exported).includes('안녕하세요 메모'));
+  // 만료되면 다운로드 404 + 이벤트 메타 null + cleanup이 행 삭제
+  env._sqlite.prepare('UPDATE attachments SET expires_at = ? WHERE id = ?')
+    .run(Date.now() - 1000, attId);
+  res = await handle(req(`/attachments/${attId}`, { token: b.token }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req('/events?since=0', { token: b.token }), env);
+  assert.equal((await res.json()).events[0].attachment, null);
+  await cleanup(env);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM attachments').get().c, 0);
+  // 계정 삭제하면 본인 첨부도 삭제
+  const up2 = await upload(env, a, {
+    name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: b.user.id,
+  });
+  assert.equal(up2.res.status, 201);
+  res = await handle(req('/me', {
+    method: 'DELETE', token: a.token, body: { password: 'password-1234' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM attachments').get().c, 0);
+  res = await handle(req(`/attachments/${up2.json.attachment.id}`, { token: b.token }), env);
+  assert.equal(res.status, 404);
+});
+
+test('카카오 클라이언트 시크릿: 있으면 토큰 교환에 포함, 없으면 기존 동작', async () => {
+  const realFetch = globalThis.fetch;
+  const tokenBodies = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('kauth.kakao.com/oauth/token')) {
+      tokenBodies.push(new URLSearchParams(init.body));
+      return Response.json({ access_token: 'kakao-access-token' });
+    }
+    if (String(url).includes('kapi.kakao.com/v2/user/me')) {
+      return Response.json({ id: 424242, kakao_account: { profile: { nickname: '카카오친구' } } });
+    }
+    throw new Error('unexpected fetch: ' + url);
+  };
+  try {
+    for (const [extra, expectSecret] of [
+      [{ KAKAO_REST_API_KEY: 'rest-key', KAKAO_CLIENT_SECRET: 'the-secret' }, 'the-secret'],
+      [{ KAKAO_REST_API_KEY: 'rest-key' }, null],
+    ]) {
+      const env = makeEnv(extra);
+      const start = await handle(req('/auth/oauth/kakao/start'), env);
+      assert.equal(start.status, 302);
+      const state = new URL(start.headers.get('Location')).searchParams.get('state');
+      const cb = await handle(req(`/auth/oauth/kakao/callback?code=auth-code&state=${state}`), env);
+      assert.equal(cb.status, 302);
+      assert.ok(cb.headers.get('Location').includes('code='), '교환 코드로 복귀');
+      const body = tokenBodies.at(-1);
+      assert.equal(body.get('client_id'), 'rest-key');
+      assert.equal(body.get('grant_type'), 'authorization_code');
+      assert.equal(body.get('client_secret'), expectSecret);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('그룹코드 무차별 대입: 실패 10회 누적 시 사용자+IP 잠금, 다른 IP는 가능', async () => {
+  const env = makeEnv();
+  const owner = (await register(env, 'owner@example.com')).json;
+  const guest = (await register(env, 'guest@example.com')).json;
+  const created = await (await handle(req('/groups', {
+    method: 'POST', token: owner.token, body: { name: '우리 그룹' },
+  }), env)).json();
+  const ip = '203.0.113.7';
+  // 틀린 코드 10회 → 전부 404, 11번째부터 잠금(맞는 코드여도)
+  for (let i = 0; i < 10; i++) {
+    const res = await handle(req('/groups/join', {
+      method: 'POST', token: guest.token, ip, body: { code: 'AAAA-AAAA-AAAA' },
+    }), env);
+    assert.equal(res.status, 404, `시도 ${i + 1}`);
+  }
+  const locked = await handle(req('/groups/join', {
+    method: 'POST', token: guest.token, ip, body: { code: created.inviteCode },
+  }), env);
+  assert.equal(locked.status, 429);
+  assert.equal((await locked.json()).error, 'join_locked');
+  // IP 원문이 DB에 남지 않는다(해시 키만)
+  const keys = env._sqlite.prepare('SELECT key FROM login_attempts').all().map((r) => r.key);
+  assert.ok(keys.length >= 2 && keys.every((k) => /^[0-9a-f]{64}$/.test(k) && !k.includes(ip)));
+  // 다른 IP에서는 정상 가입되고, 성공하면 본인 실패 카운트가 지워진다
+  const joined = await handle(req('/groups/join', {
+    method: 'POST', token: guest.token, ip: '203.0.113.8', body: { code: created.inviteCode },
+  }), env);
+  assert.equal(joined.status, 201);
+});
+
+test('그룹코드 무차별 대입: 같은 IP 다계정 실패 30회면 IP 잠금', async () => {
+  const env = makeEnv();
+  const ip = '203.0.113.99';
+  // 계정 3개가 각자 10회씩 실패하면 IP 카운트가 30에 닿는다
+  for (let u = 0; u < 3; u++) {
+    const user = (await register(env, `attacker${u}@example.com`)).json;
+    for (let i = 0; i < 10; i++) {
+      const res = await handle(req('/groups/join', {
+        method: 'POST', token: user.token, ip, body: { code: 'BBBB-BBBB-BBBB' },
+      }), env);
+      assert.equal(res.status, 404);
+    }
+  }
+  // 새 계정이라도 같은 IP면 잠긴다
+  const fresh = (await register(env, 'fresh@example.com')).json;
+  const res = await handle(req('/groups/join', {
+    method: 'POST', token: fresh.token, ip, body: { code: 'CCCC-CCCC-CCCC' },
+  }), env);
+  assert.equal(res.status, 429);
+  assert.equal((await res.json()).error, 'join_locked');
+  // 다른 IP의 새 계정은 영향 없음
+  const ok = await handle(req('/groups/join', {
+    method: 'POST', token: fresh.token, ip: '203.0.113.100', body: { code: 'CCCC-CCCC-CCCC' },
+  }), env);
+  assert.equal(ok.status, 404);
+});
+
+test('첨부 폴리글롯 차단: 정상 파일 뒤에 붙인 ZIP/스크립트 거부', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  await befriend(env, a, b);
+  const enc = new TextEncoder();
+  const zipTail = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+  const concat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let off = 0;
+    for (const p of parts) { out.set(p, off); off += p.length; }
+    return out;
+  };
+  const polyglots = [
+    ['사진.png', 'image/png', concat(PNG_BYTES, zipTail)], // PNG 뒤 ZIP
+    ['사진.png', 'image/png', concat(PNG_BYTES, enc.encode('<script>alert(1)</script>'))],
+    ['움짤.gif', 'image/gif', concat(GIF_BYTES, zipTail)], // GIFAR
+    ['그림.webp', 'image/webp', concat(WEBP_BYTES, zipTail)], // RIFF 크기 불일치
+    ['사진.jpg', 'image/jpeg', concat(JPEG_BYTES, zipTail)], // JPEG 뒤 ZIP
+    ['문서.pdf', 'application/pdf', enc.encode('%PDF-1.7\n본문만 있고 EOF 없음')],
+    // 머리말만 흉내 낸 가짜 PNG(IHDR 없음)
+    ['사진.png', 'image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])],
+    // 영상 뒤에 붙인 ZIP/스크립트, moov/mdat 없는 ftyp만, 잘린 박스
+    ['영상.mp4', 'video/mp4', concat(MP4_BYTES, zipTail)],
+    ['영상.mp4', 'video/mp4', concat(MP4_BYTES, enc.encode('<script>alert(1)</script>'))],
+    ['영상.mov', 'video/quicktime', concat(MOV_BYTES, zipTail)],
+    ['영상.webm', 'video/webm', concat(WEBM_BYTES, zipTail)],
+    ['영상.webm', 'video/webm', concat(WEBM_SIZED_BYTES, zipTail)],
+    ['영상.webm', 'video/webm', concat(WEBM_BYTES, enc.encode('<script>alert(1)</script>'))],
+    ['영상.mp4', 'video/mp4', new Uint8Array(bmffBox('ftyp',
+      [...ascii('isom'), 0, 0, 2, 0, ...ascii('isom')]))],
+    ['영상.mp4', 'video/mp4', MP4_BYTES.slice(0, MP4_BYTES.length - 3)],
+    ['영상.webm', 'video/webm', WEBM_BYTES.slice(0, WEBM_BYTES.length - 2)],
+  ];
+  for (const [name, mime, bytes] of polyglots) {
+    const { res } = await upload(env, a, { name, mime, bytes, recipientId: b.user.id });
+    assert.equal(res.status, 415, name);
+  }
+  // 정상 파일과 0 패딩만 붙은 파일은 통과
+  for (const [name, mime, bytes] of [
+    ['사진.png', 'image/png', PNG_BYTES],
+    ['사진.png', 'image/png', concat(PNG_BYTES, new Uint8Array([0, 0, 0]))],
+    ['사진.jpg', 'image/jpeg', JPEG_BYTES],
+    ['움짤.gif', 'image/gif', GIF_BYTES],
+    ['그림.webp', 'image/webp', WEBP_BYTES],
+    ['문서.pdf', 'application/pdf', PDF_BYTES],
+    ['영상.mp4', 'video/mp4', MP4_BYTES],
+    ['영상.mp4', 'video/mp4', concat(MP4_BYTES, new Uint8Array([0, 0, 0]))],
+    ['영상.mov', 'video/quicktime', MOV_BYTES],
+    ['영상.webm', 'video/webm', WEBM_BYTES],
+    ['영상.webm', 'video/webm', WEBM_SIZED_BYTES],
+  ]) {
+    const { res } = await upload(env, a, { name, mime, bytes, recipientId: b.user.id });
+    assert.equal(res.status, 201, name);
+  }
+});
+
+test('첨부 영상 다운로드: inline + Range(206/416) + HEAD, 2MB 제한 유지', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com', '에이')).json;
+  const b = (await register(env, 'b@example.com', '비')).json;
+  const outsider = (await register(env, 'c@example.com', '씨')).json;
+  await befriend(env, a, b);
+  const up = await upload(env, a, {
+    name: '영상.mp4', mime: 'video/mp4', bytes: MP4_BYTES, recipientId: b.user.id,
+  });
+  assert.equal(up.res.status, 201);
+  const id = up.json.attachment.id;
+  const total = MP4_BYTES.byteLength;
+  const download = (user, headers = {}, method = 'GET') =>
+    handle(req(`/attachments/${id}`, { method, token: user.token, headers }), env);
+  // 전체 다운로드: inline + 정확한 Content-Type + Accept-Ranges/ETag
+  let res = await download(b);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Type'), 'video/mp4');
+  assert.match(res.headers.get('Content-Disposition'), /^inline;/);
+  assert.equal(res.headers.get('Accept-Ranges'), 'bytes');
+  assert.equal(res.headers.get('Content-Length'), String(total));
+  assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(res.headers.get('Content-Security-Policy'), 'sandbox');
+  const etag = res.headers.get('ETag');
+  assert.ok(etag);
+  assert.deepEqual(new Uint8Array(await res.arrayBuffer()), MP4_BYTES);
+  // Range: 닫힌 구간/열린 구간/suffix/끝 초과 clamp
+  for (const [range, start, end] of [
+    ['bytes=4-11', 4, 11], ['bytes=10-', 10, total - 1],
+    ['bytes=-5', total - 5, total - 1], [`bytes=0-${total + 999}`, 0, total - 1],
+  ]) {
+    res = await download(b, { Range: range });
+    assert.equal(res.status, 206, range);
+    assert.equal(res.headers.get('Content-Range'), `bytes ${start}-${end}/${total}`);
+    assert.equal(res.headers.get('Content-Length'), String(end - start + 1));
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), MP4_BYTES.slice(start, end + 1));
+  }
+  // 범위 밖은 416, 다중 Range/형식 오류는 무시하고 200 전체
+  res = await download(b, { Range: `bytes=${total}-` });
+  assert.equal(res.status, 416);
+  assert.equal(res.headers.get('Content-Range'), `bytes */${total}`);
+  for (const range of ['bytes=0-1,3-4', 'items=0-1', 'bytes=9-3']) {
+    res = await download(b, { Range: range });
+    assert.equal(res.status, 200, range);
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), MP4_BYTES);
+  }
+  // If-Range: ETag 일치 시에만 Range 적용
+  res = await download(b, { Range: 'bytes=0-3', 'If-Range': etag });
+  assert.equal(res.status, 206);
+  res = await download(b, { Range: 'bytes=0-3', 'If-Range': '"stale"' });
+  assert.equal(res.status, 200);
+  // HEAD: 본문 없이 헤더만
+  res = await download(b, {}, 'HEAD');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Length'), String(total));
+  assert.equal((await res.arrayBuffer()).byteLength, 0);
+  // 권한 없는 사용자는 Range 요청이어도 404
+  res = await download(outsider, { Range: 'bytes=0-3' });
+  assert.equal(res.status, 404);
+  // webm/mov도 inline + 정확한 Content-Type
+  for (const [name, mime, bytes] of [
+    ['영상.webm', 'video/webm', WEBM_BYTES],
+    ['영상.mov', 'video/quicktime', MOV_BYTES],
+  ]) {
+    const video = await upload(env, a, { name, mime, bytes, recipientId: b.user.id });
+    assert.equal(video.res.status, 201, name);
+    res = await handle(req(`/attachments/${video.json.attachment.id}`, { token: b.token }), env);
+    assert.equal(res.status, 200, name);
+    assert.equal(res.headers.get('Content-Type'), mime);
+    assert.match(res.headers.get('Content-Disposition'), /^inline;/);
+  }
+  // 영상도 2MB(약 1.99MB) 제한 그대로
+  const big = new Uint8Array(2 * 1024 * 1024 + 1);
+  big.set(MP4_BYTES);
+  const tooBig = await upload(env, a, {
+    name: '큰영상.mp4', mime: 'video/mp4', bytes: big, recipientId: b.user.id,
+  });
+  assert.equal(tooBig.res.status, 413);
+  assert.equal(tooBig.json.error, 'file_too_large');
+});
+
+// ---------- 자체 캐릭터 공유 ----------
+function pixelCharacter(name, filled = 10, size = 14) {
+  const total = size * size;
+  return {
+    name, size, palette: ['#ff0000', '#00FF00'],
+    pixels: '0'.repeat(filled) + '1'.repeat(Math.max(0, total - filled - 1)) + '.',
+  };
+}
+async function shareCharacter(env, author, body) {
+  const res = await handle(req('/shared-characters', {
+    method: 'POST', token: author.token, body,
+  }), env);
+  return { res, json: await res.json() };
+}
+async function approveCharacter(env, admin, id) {
+  const res = await handle(req(`/admin/shared-characters/${id}/approve`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+  return (await res.json()).character;
+}
+async function makeAdmin(env, email = 'admin@example.com') {
+  const admin = (await register(env, email, '관리자')).json;
+  env.ADMIN_USER_IDS = admin.user.id;
+  return admin;
+}
+
+test('자체 캐릭터: 등록은 심사 대기 비노출, 관리자 승인 후 목록/랭킹/좋아요/즐겨찾기', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'author@example.com', '작가')).json;
+  const fan = (await register(env, 'fan@example.com', '팬')).json;
+  const fan2 = (await register(env, 'fan2@example.com', '팬둘')).json;
+
+  const first = await shareCharacter(env, author, pixelCharacter('첫째', 10));
+  assert.equal(first.res.status, 201);
+  assert.equal(first.json.character.status, 'pending_review');
+  assert.deepEqual(first.json.character.palette, ['#FF0000', '#00FF00']); // 대문자 정규화
+  const second = await shareCharacter(env, author, pixelCharacter('둘째', 20));
+  const third = await shareCharacter(env, author, pixelCharacter('셋째', 30));
+
+  // 승인 전: 목록/랭킹 비노출, 타인 상세/좋아요 404, 본인은 상태 확인 가능
+  let res = await handle(req('/shared-characters', { token: fan.token }), env);
+  let list = await res.json();
+  assert.deepEqual(list.characters, []);
+  assert.deepEqual(list.ranking, []);
+  res = await handle(req(`/shared-characters/${first.json.character.id}`, { token: fan.token }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req(`/shared-characters/${first.json.character.id}/like`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req('/me/shared-characters', { token: author.token }), env);
+  assert.equal((await res.json()).characters.length, 3);
+  // 일반 회원은 승인 불가
+  res = await handle(req(`/admin/shared-characters/${first.json.character.id}/approve`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+  assert.equal(res.status, 403);
+  // 심사 큐: 오래된 순
+  res = await handle(req('/admin/shared-characters', { token: admin.token }), env);
+  const queue = await res.json();
+  assert.equal(queue.status, 'pending_review');
+  assert.deepEqual(queue.characters.map((c) => c.name), ['첫째', '둘째', '셋째']);
+  assert.equal(queue.characters[0].aiVerdict, 'unavailable'); // AI 바인딩 없음
+
+  for (const c of [first, second, third]) {
+    const approved = await approveCharacter(env, admin, c.json.character.id);
+    assert.equal(approved.status, 'visible');
+  }
+  // 좋아요: 셋째 2, 첫째 1, 둘째 0 → 랭킹 셋째>첫째>둘째
+  for (const [user, target] of [[fan, third], [fan2, third], [fan, first]]) {
+    res = await handle(req(`/shared-characters/${target.json.character.id}/like`, {
+      method: 'POST', token: user.token, body: {},
+    }), env);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).liked, true);
+  }
+  res = await handle(req('/shared-characters?sort=likes', { token: fan.token }), env);
+  list = await res.json();
+  assert.deepEqual(list.characters.map((c) => c.name), ['셋째', '첫째', '둘째']);
+  assert.deepEqual(list.ranking.map((c) => [c.rank, c.name]),
+    [[1, '셋째'], [2, '첫째'], [3, '둘째']]);
+  assert.equal(list.characters[0].likeCount, 2);
+  assert.equal(list.characters[0].liked, true);
+  assert.equal(list.characters[0].author.name, '작가');
+  assert.equal(list.total, 3);
+  // 최신순은 등록 역순, rank는 랭킹 기준으로 붙는다
+  res = await handle(req('/shared-characters?sort=latest&limit=2', { token: fan.token }), env);
+  list = await res.json();
+  assert.deepEqual(list.characters.map((c) => c.name), ['셋째', '둘째']);
+  assert.equal(list.characters[0].rank, 1);
+  assert.equal(list.nextOffset, 2);
+  // 좋아요 토글 해제
+  res = await handle(req(`/shared-characters/${third.json.character.id}/like`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+  assert.deepEqual(await res.json(), { ok: true, liked: false, likeCount: 1 });
+  // 즐겨찾기 토글 + 내 즐겨찾기 목록
+  res = await handle(req(`/shared-characters/${second.json.character.id}/favorite`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+  assert.deepEqual(await res.json(), { ok: true, favorited: true, favoriteCount: 1 });
+  res = await handle(req('/me/favorite-characters', { token: fan.token }), env);
+  const favorites = await res.json();
+  assert.deepEqual(favorites.characters.map((c) => c.name), ['둘째']);
+  assert.equal(favorites.characters[0].favorited, true);
+  res = await handle(req(`/shared-characters/${second.json.character.id}/favorite`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+  assert.equal((await res.json()).favorited, false);
+  // 잘못된 정렬/페이징
+  for (const path of ['/shared-characters?sort=new', '/shared-characters?limit=0',
+    '/shared-characters?limit=51', '/shared-characters?offset=-1']) {
+    res = await handle(req(path, { token: fan.token }), env);
+    assert.equal(res.status, 400, path);
+  }
+  // 차단한 작성자의 캐릭터는 목록에서 숨김
+  await handle(req('/blocks', {
+    method: 'POST', token: fan.token, body: { targetId: author.user.id },
+  }), env);
+  res = await handle(req('/shared-characters', { token: fan.token }), env);
+  assert.deepEqual((await res.json()).characters, []);
+});
+
+test('자체 캐릭터 검증: 크기/팔레트/픽셀/이름 금칙, 개인 사용은 금칙 없음', async () => {
+  const env = makeEnv();
+  const user = (await register(env, 'a@example.com')).json;
+  const good = pixelCharacter('정상', 10);
+  const badBodies = [
+    { ...good, size: 15, pixels: '0'.repeat(225) },
+    { ...good, size: '14' },
+    { ...good, palette: [] },
+    { ...good, palette: Array.from({ length: 37 }, () => '#FF0000') },
+    { ...good, palette: ['red'] },
+    { ...good, palette: ['#FF00'] },
+    { ...good, pixels: '0'.repeat(195) },
+    { ...good, pixels: '2' + '0'.repeat(195) }, // 팔레트 범위 밖 인덱스
+    { ...good, pixels: 'x' + '0'.repeat(195) },
+    { ...good, pixels: '.'.repeat(196) }, // 전부 투명
+    { ...good, name: '' },
+    { ...good, name: '가'.repeat(21) },
+    { ...good, name: '<b>이름</b>' },
+    { ...good, name: '시 발이' }, // 공백 우회 금칙어
+    { ...good, name: '관리자' }, // 사칭
+    { ...good, name: 'official cat' },
+  ];
+  for (const body of badBodies) {
+    const { res } = await shareCharacter(env, user, body);
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 80));
+  }
+  // 인증 없으면 등록/목록 차단
+  let res = await handle(req('/shared-characters', { method: 'POST', body: good }), env);
+  assert.equal(res.status, 401);
+  res = await handle(req('/shared-characters'), env);
+  assert.equal(res.status, 401);
+  // 개인 복사본은 이름 금칙 심사 없음(본인 사용 제한 없음)
+  res = await handle(req('/me/custom-characters', {
+    method: 'POST', token: user.token, body: { ...good, name: '시발이' },
+  }), env);
+  assert.equal(res.status, 201);
+  // 28/56 크기도 가능
+  for (const size of [28, 56]) {
+    const body = pixelCharacter('크기' + size, 5, size);
+    res = await handle(req('/me/custom-characters', {
+      method: 'POST', token: user.token, body,
+    }), env);
+    assert.equal(res.status, 201, 'size ' + size);
+    assert.equal((await res.json()).character.pixels.length, size * size);
+  }
+});
+
+test('공유 등록 제한: 하루 5개(삭제 포함), 중복 등록은 기존 반환', async () => {
+  const env = makeEnv();
+  const user = (await register(env, 'a@example.com')).json;
+  let last;
+  for (let i = 0; i < 5; i++) {
+    last = await shareCharacter(env, user, pixelCharacter('캐릭' + i, 10 + i));
+    assert.equal(last.res.status, 201);
+  }
+  const over = await shareCharacter(env, user, pixelCharacter('여섯째', 99));
+  assert.equal(over.res.status, 429);
+  assert.equal(over.json.error, 'daily_character_limit');
+  // 동일 캐릭터 재등록은 제한과 무관하게 기존 행 반환
+  const dup = await shareCharacter(env, user, pixelCharacter('캐릭0', 10));
+  assert.equal(dup.res.status, 200);
+  assert.equal(dup.json.duplicate, true);
+  // 삭제해도 하루 제한은 풀리지 않는다
+  let res = await handle(req(`/shared-characters/${last.json.character.id}`, {
+    method: 'DELETE', token: user.token,
+  }), env);
+  assert.equal(res.status, 200);
+  const afterDelete = await shareCharacter(env, user, pixelCharacter('새캐릭', 77));
+  assert.equal(afterDelete.res.status, 429);
+  // 타인 캐릭터 삭제 시도 404
+  const other = (await register(env, 'b@example.com')).json;
+  res = await handle(req(`/shared-characters/${dup.json.character.id}`, {
+    method: 'DELETE', token: other.token,
+  }), env);
+  assert.equal(res.status, 404);
+});
+
+test('즐겨찾기 수정본은 본인 복사본으로만 저장, 그룹 멤버에 적용 반영', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'author@example.com', '작가')).json;
+  const fan = (await register(env, 'fan@example.com', '팬')).json;
+  const shared = await shareCharacter(env, author, pixelCharacter('원본', 10));
+  await approveCharacter(env, admin, shared.json.character.id);
+  const sharedId = shared.json.character.id;
+  await handle(req(`/shared-characters/${sharedId}/favorite`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+
+  // 그룹을 만들어 멤버 조회로 확인
+  const { json: created } = await createGroup(env, fan);
+  await joinGroup(env, author, created.inviteCode);
+  const fanMember = async () =>
+    (await myGroups(env, author))[0].members.find((m) => m.id === fan.user.id);
+
+  // 공유 캐릭터 그대로 적용
+  let res = await handle(req('/me/character', {
+    method: 'PUT', token: fan.token, body: { custom: { source: 'shared', id: sharedId } },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).character.custom.name, '원본');
+  assert.equal((await fanMember()).customCharacter.pixels, shared.json.character.pixels);
+  // 내 정보에도 적용 캐릭터 포함
+  res = await handle(req('/me', { token: fan.token }), env);
+  assert.equal((await res.json()).user.customCharacter.id, sharedId);
+
+  // 수정본을 복사본으로 저장+적용: 원본은 그대로
+  const modified = pixelCharacter('내수정본', 50);
+  res = await handle(req('/me/custom-characters', {
+    method: 'POST', token: fan.token,
+    body: { ...modified, sourceSharedCharacterId: sharedId, apply: true },
+  }), env);
+  assert.equal(res.status, 201);
+  const copy = (await res.json()).character;
+  assert.equal(copy.sourceSharedCharacterId, sharedId);
+  assert.equal(copy.applied, true);
+  assert.equal((await fanMember()).customCharacter.name, '내수정본');
+  res = await handle(req(`/shared-characters/${sharedId}`, { token: author.token }), env);
+  assert.equal((await res.json()).character.pixels, shared.json.character.pixels);
+  // 복사본 수정은 그룹에 바로 반영, 원본 무영향
+  res = await handle(req(`/me/custom-characters/${copy.id}`, {
+    method: 'PUT', token: fan.token, body: pixelCharacter('또수정', 60),
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await fanMember()).customCharacter.name, '또수정');
+  // 타인은 복사본 수정/삭제/적용 불가
+  for (const [method, path, body] of [
+    ['PUT', `/me/custom-characters/${copy.id}`, pixelCharacter('탈취', 1)],
+    ['DELETE', `/me/custom-characters/${copy.id}`, undefined],
+    ['PUT', '/me/character', { custom: { source: 'mine', id: copy.id } }],
+  ]) {
+    res = await handle(req(path, { method, token: author.token, body }), env);
+    assert.equal(res.status, 404, method + ' ' + path);
+  }
+  // 없는 출처 지정 404
+  res = await handle(req('/me/custom-characters', {
+    method: 'POST', token: fan.token,
+    body: { ...pixelCharacter('출처없음', 3), sourceSharedCharacterId: 'no-such-id-1234' },
+  }), env);
+  assert.equal(res.status, 404);
+  // 프리셋 선택 시 커스텀 적용 해제
+  res = await handle(req('/me/character', {
+    method: 'PUT', token: fan.token, body: { variant: 'bun', color: '#112233' },
+  }), env);
+  assert.equal((await res.json()).character.custom, null);
+  assert.equal((await fanMember()).customCharacter, null);
+  assert.equal((await fanMember()).characterVariant, 'bun');
+  // 다시 공유본 적용 후 작성자가 삭제하면 그룹은 프리셋 폴백, 즐겨찾기에서도 제외
+  await handle(req('/me/character', {
+    method: 'PUT', token: fan.token, body: { custom: { source: 'shared', id: sharedId } },
+  }), env);
+  assert.ok((await fanMember()).customCharacter);
+  res = await handle(req(`/shared-characters/${sharedId}`, {
+    method: 'DELETE', token: author.token,
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await fanMember()).customCharacter, null);
+  res = await handle(req('/me/favorite-characters', { token: fan.token }), env);
+  assert.deepEqual((await res.json()).characters, []);
+  // 복사본은 원본 삭제와 무관하게 남아 있다
+  res = await handle(req('/me/custom-characters', { token: fan.token }), env);
+  assert.equal((await res.json()).characters.length, 1);
+});
+
+test('신고 누적 5명 자동 숨김, 관리자 해제 시 카운트 리셋', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'author@example.com', '작가')).json;
+  const shared = await shareCharacter(env, author, pixelCharacter('신고대상', 10));
+  const id = shared.json.character.id;
+  await approveCharacter(env, admin, id);
+  // 본인 신고 불가
+  let res = await handle(req(`/shared-characters/${id}/report`, {
+    method: 'POST', token: author.token, body: { reason: '내꺼' },
+  }), env);
+  assert.equal(res.status, 400);
+  const reporters = [];
+  for (let i = 0; i < 5; i++) {
+    reporters.push((await register(env, `r${i}@example.com`)).json);
+  }
+  for (let i = 0; i < 4; i++) {
+    res = await handle(req(`/shared-characters/${id}/report`, {
+      method: 'POST', token: reporters[i].token, body: { reason: '부적절해요' },
+    }), env);
+    assert.deepEqual(await res.json(), { ok: true, hidden: false });
+  }
+  // 중복 신고는 카운트에 안 들어간다
+  res = await handle(req(`/shared-characters/${id}/report`, {
+    method: 'POST', token: reporters[0].token, body: {},
+  }), env);
+  assert.deepEqual(await res.json(), { ok: true, alreadyReported: true, hidden: false });
+  // 5번째 신고자에서 자동 숨김
+  res = await handle(req(`/shared-characters/${id}/report`, {
+    method: 'POST', token: reporters[4].token, body: {},
+  }), env);
+  assert.deepEqual(await res.json(), { ok: true, hidden: true });
+  res = await handle(req('/shared-characters', { token: reporters[0].token }), env);
+  assert.deepEqual((await res.json()).characters, []);
+  res = await handle(req('/me/shared-characters', { token: author.token }), env);
+  const mine = (await res.json()).characters[0];
+  assert.equal(mine.status, 'hidden');
+  assert.match(mine.moderationNote, /자동으로 숨김/);
+  assert.equal(mine.openReportCount, 5);
+  // 관리자 해제 → 다시 공개, 신고 카운트 리셋이라 같은 사람이 다시 신고 가능
+  res = await handle(req(`/admin/shared-characters/${id}/unhide`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal((await res.json()).character.status, 'visible');
+  res = await handle(req(`/shared-characters/${id}/report`, {
+    method: 'POST', token: reporters[0].token, body: {},
+  }), env);
+  assert.equal(res.status, 201);
+});
+
+test('관리자 심사: AI 플래그는 자동 거절 아님, 거절/승인 번복/숨김/삭제', async () => {
+  const env = makeEnv({
+    AI: { run: async () => ({ response: '{"flagged": true, "reason": "possible nudity"}' }) },
+  });
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'author@example.com', '작가')).json;
+  const shared = await shareCharacter(env, author, pixelCharacter('의심캐릭', 10));
+  const id = shared.json.character.id;
+  // AI가 플래그해도 자동 거절 없이 심사 대기 상태
+  assert.equal(shared.json.character.status, 'pending_review');
+  let res = await handle(req('/admin/shared-characters', { token: admin.token }), env);
+  const queue = await res.json();
+  assert.equal(queue.characters[0].aiVerdict, 'flagged');
+  assert.equal(queue.characters[0].aiReason, 'possible nudity');
+  // 작성자에게는 AI 판정이 보이지 않는다
+  res = await handle(req('/me/shared-characters', { token: author.token }), env);
+  assert.equal((await res.json()).characters[0].aiVerdict, undefined);
+  // 거절 + 사유 노출
+  res = await handle(req(`/admin/shared-characters/${id}/reject`, {
+    method: 'POST', token: admin.token, body: { reason: '성적 표현이 있어요' },
+  }), env);
+  assert.equal((await res.json()).character.status, 'rejected');
+  res = await handle(req('/me/shared-characters', { token: author.token }), env);
+  const mine = (await res.json()).characters[0];
+  assert.equal(mine.status, 'rejected');
+  assert.equal(mine.moderationNote, '성적 표현이 있어요');
+  // 거절된 동일 그림 재등록은 기존 거절 행 반환
+  const again = await shareCharacter(env, author, pixelCharacter('의심캐릭', 10));
+  assert.equal(again.json.character.status, 'rejected');
+  assert.equal(again.json.duplicate, true);
+  // 승인으로 번복 가능 → 공개, 관리자 숨김 → 비노출, 삭제 → 본인 목록에서도 제외
+  await approveCharacter(env, admin, id);
+  res = await handle(req('/shared-characters', { token: author.token }), env);
+  assert.equal((await res.json()).characters.length, 1);
+  res = await handle(req(`/admin/shared-characters/${id}/hide`, {
+    method: 'POST', token: admin.token, body: { reason: '확인 중' },
+  }), env);
+  assert.equal((await res.json()).character.status, 'hidden');
+  res = await handle(req('/shared-characters', { token: author.token }), env);
+  assert.deepEqual((await res.json()).characters, []);
+  res = await handle(req(`/admin/shared-characters/${id}`, {
+    method: 'DELETE', token: admin.token,
+  }), env);
+  assert.equal((await res.json()).character.status, 'deleted');
+  res = await handle(req('/me/shared-characters', { token: author.token }), env);
+  assert.deepEqual((await res.json()).characters, []);
+  // 감사 로그 기록
+  res = await handle(req('/admin/audit', { token: admin.token }), env);
+  const actions = (await res.json()).audit.map((a) => a.action);
+  for (const action of ['reject_character', 'approve_character', 'hide_character', 'delete_character']) {
+    assert.ok(actions.includes(action), action);
+  }
+  // 심사 대기 캐릭터에 hide는 상태 오류(거절을 써야 함)
+  const pending = await shareCharacter(env, author, pixelCharacter('대기중', 33));
+  res = await handle(req(`/admin/shared-characters/${pending.json.character.id}/hide`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 409);
+});
+
+test('AI 사전 심사 clear여도 관리자 승인 전에는 비노출, AI 오류 시 큐로', async () => {
+  const env = makeEnv({
+    AI: { run: async () => ({ response: '{"flagged": false, "reason": "cute cat"}' }) },
+  });
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'author@example.com')).json;
+  const shared = await shareCharacter(env, author, pixelCharacter('고양이', 10));
+  assert.equal(shared.json.character.status, 'pending_review');
+  let res = await handle(req('/shared-characters', { token: author.token }), env);
+  assert.deepEqual((await res.json()).characters, []);
+  res = await handle(req('/admin/shared-characters', { token: admin.token }), env);
+  assert.equal((await res.json()).characters[0].aiVerdict, 'clear');
+
+  const env2 = makeEnv({ AI: { run: async () => { throw new Error('quota'); } } });
+  const admin2 = await makeAdmin(env2);
+  const author2 = (await register(env2, 'author@example.com')).json;
+  const shared2 = await shareCharacter(env2, author2, pixelCharacter('고양이', 10));
+  assert.equal(shared2.res.status, 201);
+  res = await handle(req('/admin/shared-characters', { token: admin2.token }), env2);
+  assert.equal((await res.json()).characters[0].aiVerdict, 'unavailable');
+});
+
+test('내 복사본 상한 50개, 적용 해제(custom:null)', async () => {
+  const env = makeEnv();
+  const user = (await register(env, 'a@example.com')).json;
+  const now = Date.now();
+  const insert = env._sqlite.prepare(
+    `INSERT INTO my_custom_characters (id, owner_id, name, size, palette, pixels, created_at, updated_at)
+     VALUES (?, ?, 'x', 14, '["#FF0000"]', ?, ?, ?)`);
+  for (let i = 0; i < 50; i++) {
+    insert.run('copy-' + i + '-abcdefgh', user.user.id, '0'.repeat(196), now, now);
+  }
+  let res = await handle(req('/me/custom-characters', {
+    method: 'POST', token: user.token, body: pixelCharacter('초과', 5),
+  }), env);
+  assert.equal(res.status, 409);
+  // 기존 복사본 적용 후 해제
+  res = await handle(req('/me/character', {
+    method: 'PUT', token: user.token,
+    body: { custom: { source: 'mine', id: 'copy-0-abcdefgh' } },
+  }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/me/character', {
+    method: 'PUT', token: user.token, body: { custom: null },
+  }), env);
+  assert.equal((await res.json()).character.custom, null);
+  res = await handle(req('/me', { token: user.token }), env);
+  assert.equal((await res.json()).user.customCharacter, null);
+  // 프리셋+커스텀 동시 지정은 거부
+  res = await handle(req('/me/character', {
+    method: 'PUT', token: user.token,
+    body: { variant: 'bun', color: '#112233', custom: null },
+  }), env);
+  assert.equal(res.status, 400);
+});

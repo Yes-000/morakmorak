@@ -1,21 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { bubbleDurationMs, bubbleLifts, canShowAmbientBubble, demoReply } from './chat';
+import { bubbleDurationMs, bubbleLifts, canShowAmbientBubble, residentReply } from './chat';
 
-describe('demoReply', () => {
-  it('흔들린다는 말에는 같이 앉자는 답장이 온다', () => {
-    expect(demoReply('지금 너무 흔들려', () => 0)).toBe('3분만 같이 앉아 있어요');
+describe('residentReply', () => {
+  it('피우고 싶다는 말에는 같이 앉자는 답장이 온다', () => {
+    expect(residentReply('지금 한 대 피우고 싶어', () => 0)).toBe('옆에 앉아 있어요');
   });
 
   it('인사에는 인사로 답한다', () => {
-    expect(demoReply('안녕!', () => 0)).toContain('안녕하세요');
+    expect(residentReply('안녕!', () => 0)).toContain('안녕하세요');
   });
 
   it('문맥이 없으면 기본 답장 풀에서 고른다', () => {
-    expect(demoReply('오늘 날씨 좋다', () => 0)).toBe('옆에 앉아 있어요');
+    expect(residentReply('오늘 날씨 좋다', () => 0)).toBe('옆에 앉아 있어요');
   });
 
   it('random이 1에 가까워도 풀 범위를 넘지 않는다', () => {
-    expect(demoReply('고마워', () => 0.999)).toBe('돌아와줘서 고마워요');
+    expect(residentReply('고마워', () => 0.999)).toBe('돌아와줘서 고마워요');
   });
 });
 

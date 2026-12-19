@@ -11,7 +11,7 @@
       "allowToChangeInstallationDirectory": true,
       "oneClick": false
     },
-    "productName": "모락모락",
+    "productName": "UnM",
     "win": {
       "icon": "assets/icon.png",
       "target": [
@@ -24,7 +24,7 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
-  "description": "결정은 미루고, 옆자리는 지킨다. 화면 가장자리에 머무는 감연 동행 데스크톱 앱",
+  "description": "화면 가장자리에 상주하는 캐릭터 메신저. 혼자가 아니라, 옆자리에서 함께해요. 감연 캠페인은 설정에서 켜는 선택 기능이에요.",
   "devDependencies": {
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
@@ -46,5 +46,5 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit"
   },
-  "version": "0.1.0"
+  "version": "0.14.8"
 }

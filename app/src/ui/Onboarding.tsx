@@ -1,118 +1,210 @@
 import { useState } from 'react';
-import { CELL_PRESETS, cellSentence, type Cell } from '../domain/model';
-import { Character } from './Character';
+import type { QuitMode } from '../domain/model';
+import { Character, pixelColor } from './Character';
+import { CHARACTER_COLORS, VARIANTS, type CharacterVariant } from './prefs';
+import { SocialLoginButtons } from './SocialButtons';
+import { LineIcon } from './LineIcon';
 
-// 첫 실행 온보딩: ① 첫 한 칸 제안(프리셋 선택) ② 캐릭터 탭 리허설
-// ③ 활동 공유 기본 OFF·개수 기본 비공개 안내. 건너뛰기 가능(MASTER_PLAN §5.2).
+// 첫 실행 온보딩 2단계. 기본은 친구·회사 동료·연인·가족 캐릭터
+// 메신저다: 나 + 친구 캐릭터가 히어로 장면에서 주인공으로 서고,
+// 감연 캠페인은 2단계에서 선택 기능으로만 소개한다(기본 꺼짐).
+// 로그인은 강요하지 않되 첫 화면 하단에서 바로 닿게 둔다
+// (카카오/구글은 OAuth로, 이메일은 계정 탭으로).
+// 카드 1탭이 곧 완료다. 하루 개비·목표는 묻지 않는다.
+export interface OnboardingResult {
+  variant: CharacterVariant;
+  cushionColor: string;
+  mode: QuitMode;
+}
+
 export function Onboarding(props: {
-  initialCell: Cell;
+  variant: CharacterVariant;
   cushionColor: string;
   swirl: boolean;
-  stitches: number;
-  onComplete: (cell: Cell) => void;
+  /** 설정에서 다시 보는 경우: 닫기는 현재 설정을 유지하고 닫는다. */
+  reviewing?: boolean;
+  onComplete: (result: OnboardingResult) => void;
+  onClose: () => void;
+  /** 로그인 상태면 로그인/회원가입 진입점을 어디에도 남기지 않는다. */
+  loggedIn?: boolean;
+  onSocialLogin?: (provider: 'kakao' | 'google') => void;
+  onEmailLogin?: () => void;
 }) {
   const [step, setStep] = useState(0);
-  const [cell, setCell] = useState<Cell>(
-    CELL_PRESETS.find((c) => c.trigger === props.initialCell.trigger) ?? CELL_PRESETS[0],
-  );
-  const [bubble, setBubble] = useState<string | null>(null);
-  const [tapped, setTapped] = useState(false);
+  const [variant, setVariant] = useState<CharacterVariant>(props.variant);
+  const [color, setColor] = useState(props.cushionColor);
 
   return (
     <section className="screen onboarding">
-      <p className="core-line">결정은 미루고, 옆자리는 지킨다.</p>
+      <header className="onboarding-brand">
+        <span className="brand-mark" aria-hidden="true">
+          <Character bare label="" size={30} bodyColor={color} variant={variant} swirl={false} />
+        </span>
+        <span className="brand-name">UnM</span>
+        <span className="step-dots" aria-label={`${step + 1}단계 / 2단계`}>
+          {[0, 1].map((i) => (
+            <span key={i} className={i === step ? 'dot active' : 'dot'} />
+          ))}
+        </span>
+      </header>
+
+      {/* 히어로 장면: 나와 친구 캐릭터가 옆자리에서 만나는 장면이 주인공. */}
+      <div className="onboarding-hero" aria-hidden="true">
+        <span className="hero-sun" />
+        <span className="hero-cloud hero-cloud-a" />
+        <span className="hero-cloud hero-cloud-b" />
+        <span className="hero-bubble">옆자리에서 얘기해요!</span>
+        <span className="hero-ground" />
+        <span className="hero-actor hero-actor-me">
+          <Character bare label="나" size={118} swirl={props.swirl} bodyColor={color} variant={variant} pose="walk" />
+          <span className="nameplate stage-nameplate">나</span>
+        </span>
+        <span className="hero-actor hero-actor-pace">
+          <Character
+            bare
+            label="친구"
+            size={118}
+            swirl={false}
+            bodyColor="#afd0ee"
+            variant={variant === 'sprout' ? 'cloud' : 'sprout'}
+            pose="walk"
+          />
+          <span className="nameplate stage-nameplate">친구</span>
+        </span>
+      </div>
 
       {step === 0 && (
         <>
-          <h1>오늘 지킬 건 한 칸이면 돼요</h1>
-          <p className="entrusted">
-            전부 바꾸지 않아도 돼요. 하루에 한 칸만 골라서, 그 한 개비를 미루는 연습을 해요.
-          </p>
-          <div className="chips">
-            {CELL_PRESETS.map((c) => (
+          <div className="onboarding-copy">
+            <h1>혼자가 아니라,<br />옆자리에서 함께</h1>
+            <p className="entrusted">친구·회사 동료·연인·가족 캐릭터가 화면 가장자리에서 채팅하고 응원해요.</p>
+          </div>
+          <span className="cell-label">내 캐릭터</span>
+          <div className="variant-row" role="radiogroup" aria-label="캐릭터 종류">
+            {VARIANTS.map((v) => (
               <button
-                key={c.trigger}
-                className={cell.trigger === c.trigger ? 'chip picked' : 'chip'}
-                onClick={() => setCell(c)}
+                key={v.id}
+                type="button"
+                role="radio"
+                aria-checked={variant === v.id}
+                className={variant === v.id ? 'variant-chip picked' : 'variant-chip'}
+                onClick={() => setVariant(v.id)}
               >
-                {c.trigger}
+                <Character bare label={v.label} size={44} bodyColor={color} variant={v.id} swirl={false} />
+                <span className="variant-label">{v.label}</span>
               </button>
             ))}
           </div>
-          <div className="cell-card">
-            <span className="cell-label">첫 한 칸 제안</span>
-            <p className="cell-sentence">{cellSentence(cell)}</p>
+          <div className="color-row" role="radiogroup" aria-label="캐릭터 색상">
+            {CHARACTER_COLORS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={pixelColor(color) === c.color}
+                aria-label={c.label}
+                className={pixelColor(color) === c.color ? 'color-swatch picked' : 'color-swatch'}
+                style={{ background: c.color }}
+                onClick={() => setColor(c.color)}
+              />
+            ))}
           </div>
-          <button className="primary" onClick={() => setStep(1)}>
-            이 한 칸으로 시작하기
+          <button className="primary onboarding-cta" onClick={() => setStep(1)}>
+            이 모습으로 시작하기
           </button>
+          {!props.reviewing && !props.loggedIn && props.onSocialLogin && (
+            <div className="onboarding-login">
+              <span className="login-divider"><i />이미 계정이 있어요<i /></span>
+              <SocialLoginButtons
+                onSocialLogin={props.onSocialLogin}
+                onEmailLogin={props.onEmailLogin}
+              />
+              <p className="hint">로그인 없이 바로 시작할 수 있어요.</p>
+            </div>
+          )}
         </>
       )}
 
       {step === 1 && (
         <>
-          <h1>캐릭터를 눌러보세요</h1>
-          <div className="stage">
-            <Character
-              label="샘플 친구"
-              bubble={bubble}
-              swirl={props.swirl}
-              bodyColor="#E4EBE2"
-              onTap={() => {
-                setBubble('음악 듣는 중 (샘플)');
-                setTapped(true);
-              }}
-            />
+          <div className="onboarding-copy">
+            <h1>어떻게 쓸까요?</h1>
+            <p className="entrusted">기본은 캐릭터 메신저예요. 설정에서 언제든 바꿀 수 있어요.</p>
           </div>
-          <p className="hint">
-            {tapped
-              ? '이렇게 눌렀을 때만 보여요. 허락한 친구만, 눌렀을 때만 보여요.'
-              : '방석을 한 번 눌러보세요. 활동 표시는 이렇게만 나타나요.'}
-          </p>
-          <p className="entrusted">
-            내 활동은 기본으로 꺼져 있어요. 켜지 않으면 누구에게도 보이지 않아요.
-          </p>
-          <button className="primary" onClick={() => setStep(2)}>
-            다음
+          <div className="mode-choices" role="radiogroup" aria-label="사용 방식">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={false}
+              className="mode-choice mode-choice-primary"
+              onClick={() =>
+                props.onComplete({ variant, cushionColor: color, mode: 'messenger' })
+              }
+            >
+              <span className="mode-preview" aria-hidden="true">
+                <Character bare label="나" size={52} bodyColor={color} variant={variant} swirl={false} pose="walk" />
+                <span className="mode-preview-pace">
+                  <Character
+                    bare
+                    label="친구"
+                    size={52}
+                    bodyColor="#afd0ee"
+                    variant={variant === 'sprout' ? 'cloud' : 'sprout'}
+                    swirl={false}
+                    pose="walk"
+                  />
+                </span>
+              </span>
+              <span className="mode-text">
+                <span className="mode-choice-label">
+                  캐릭터 메신저로 시작하기
+                  <em className="mode-badge">기본</em>
+                </span>
+                <span className="hint block">
+                  친구·동료·연인·가족과 옆자리에서 채팅하고 응원해요.
+                </span>
+              </span>
+              <span className="mode-chevron" aria-hidden="true"><LineIcon name="chevronRight" size={20} /></span>
+            </button>
+            {(['reduce', 'quit'] as QuitMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={false}
+                className="mode-choice mode-choice-minor"
+                onClick={() =>
+                  props.onComplete({ variant, cushionColor: color, mode })
+                }
+              >
+                <span className="mode-text">
+                  <span className="mode-choice-label">
+                    감연 캠페인도 켜기 · {mode === 'reduce' ? '줄이는 연습' : '끊는 중'}
+                  </span>
+                  <span className="hint block">
+                    선택 기능이에요. 피웠을 때 +1만 누르면 요즘의 나도 옆에서 같이 걸어요.
+                  </span>
+                </span>
+                <span className="mode-chevron" aria-hidden="true"><LineIcon name="chevronRight" size={20} /></span>
+              </button>
+            ))}
+          </div>
+          <button className="text-btn onboarding-back" onClick={() => setStep(0)}>
+            <LineIcon name="arrowLeft" size={15} /> 캐릭터 다시 고르기
           </button>
         </>
       )}
 
-      {step === 2 && (
-        <>
-          <h1>숫자는 배경이에요</h1>
-          <div className="stage">
-            <Character
-              label="나"
-              swirl={props.swirl}
-              bodyColor={props.cushionColor}
-              stitches={props.stitches}
-            />
-          </div>
-          <div className="card">
-            <p>피운 개수는 기본 비공개예요. 기록해도 친구 화면에서는 아무 일도 일어나지 않아요.</p>
-            <p>
-              원하면 봉인 카드로 맡겨서, 친구가 다음 날에야 열 수 있게 보낼 수 있어요. 열었는지는
-              알려주지 않아요.
-            </p>
-            <p>보상은 안 피운 것이 아니라 돌아온 것에 붙어요. 피워도 한 땀은 회수되지 않아요.</p>
-          </div>
-          <button className="primary" onClick={() => props.onComplete(cell)}>
-            시작하기
-          </button>
-        </>
-      )}
-
-      <div className="onboarding-foot">
-        <span className="step-dots" aria-label={`${step + 1}단계 / 3단계`}>
-          {[0, 1, 2].map((i) => (
-            <span key={i} className={i === step ? 'dot active' : 'dot'} />
-          ))}
-        </span>
-        <button className="text-btn" onClick={() => props.onComplete(cell)}>
-          건너뛰기
+      {props.reviewing && (
+        <button className="text-btn" onClick={props.onClose}>
+          닫기
         </button>
-      </div>
+      )}
+      <p className="legal-note">
+        감연 캠페인은 선택 기능이고 기본 꺼짐이에요 · 개수는 기본 비공개,
+        기록은 이 기기에만 남아요 · 의료 서비스를 대신하지 않아요 ·
+        금연상담 1544-9030
+      </p>
     </section>
   );
 }

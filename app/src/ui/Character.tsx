@@ -1,27 +1,51 @@
-// 캐릭터 4종(방석/떡/구름/새싹) — 28x26 픽셀 아트.
+// 캐릭터 16종(방석/떡/구름/새싹/찐빵/푸딩/감자/밤/붕어빵/호떡/약과/마카롱/도넛/컵케이크/젤리/솜사탕) — 28열 픽셀 아트.
 // Sidey 실물 기준: 배경 없이 캐릭터만, 작게, 또렷한 픽셀.
 // 렌더링은 SVG rect, 표시 너비는 28의 정수 배율로 맞춘다.
-// 머리 위 김(a 픽셀)은 전원 동일, 개수·한 땀·결과와 무관하다. 담배 그림 없음.
-// 방석 무늬는 누적 한 땀 단계(0/7/21/50)마다 테두리 점 픽셀로 달라진다.
+// 머리 위 김(a 픽셀)은 전원 동일, 개수와 무관하다. 담배 그림 없음.
+// 페이스메이커("요즘의 나")는 김 없이, 채도를 낮춘 같은 색으로 구분한다.
 // pose: walk(발 교대+몸통 1px 바운스), idle(뜬 눈), doze(가로선 눈),
-//       sleep(감긴 눈 + Zzz).
-import { seasonStage } from '../domain/model';
+//       sleep(감긴 눈 + Zzz), sit(앉기: 발을 양옆으로 벌리고 몸통을
+//       낮춘다 — 요즘의 나 앞섬/주민 옆 앉기), flop/spin/stretch/
+//       hide(주민 시그니처, CSS 애니메이션은 Stage가 건다).
 import type { CharacterVariant } from './prefs';
+import {
+  PIXEL_ALPHABET,
+  desaturatedCharacter,
+  normalizeCustomCharacterData,
+  type CustomCharacterData,
+} from '../domain/customCharacter';
 
-export type CharacterPose = 'walk' | 'idle' | 'doze' | 'sleep';
+export type { CustomCharacterData };
+
+export type CharacterPose =
+  | 'walk'
+  | 'idle'
+  | 'doze'
+  | 'sleep'
+  | 'sit'
+  | 'flop'
+  | 'spin'
+  | 'stretch'
+  | 'hide';
 export type { CharacterVariant };
 
 interface Props {
   size?: number;
   bodyColor?: string;
   swirl?: boolean;
-  stitches?: number;
   label: string;
   bubble?: string | null;
   onTap?: () => void;
   nameplate?: boolean;
   pose?: CharacterPose;
   variant?: CharacterVariant;
+  /**
+   * 자체 도트 캐릭터. 있으면 프리셋(variant/bodyColor) 대신 이 그림을
+   * 그린다. 깨진 데이터면 프리셋으로 폴백한다.
+   */
+  custom?: CustomCharacterData | null;
+  /** 페이스메이커 구분: 커스텀 팔레트 채도를 낮춘다(투명도는 그대로). */
+  customDesaturated?: boolean;
   /** 무대처럼 바깥에서 말풍선·이름표·버튼을 감쌀 때 쓰는 맨몸 렌더링. */
   bare?: boolean;
 }
@@ -43,6 +67,13 @@ const PALETTE: Record<string, string> = {
   a: '#bec4cd',
   N: '#8c6950',
   L: '#ffffff',
+  C: '#d99a4e',
+  c: '#b5762f',
+  T: '#e3b77e',
+  t: '#c08a4e',
+  y: '#eab54f',
+  R: '#e86a6a',
+  V: '#b79ce0',
 };
 
 // 28x26 픽셀 맵 (직접 디자인·검수 완료본 그대로). '.'은 투명,
@@ -161,6 +192,343 @@ const PIXEL_MAPS: Record<CharacterVariant, string[]> = {
     '.......KKK......KKK.........',
     '............................',
   ],
+  bun: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '...........KKKKKK...........',
+    '.........KKWWWWWWKK.........',
+    '........KWWWWKKWWWWK........',
+    '.......KWWWWWWWWWWWWK.......',
+    '......KWWWWWWWWWWWWWWK......',
+    '.....KWWLLWWWWWWWWWWWWK.....',
+    '....KWWLWWWWWWWWWWWWWWWK....',
+    '...KWWWWWWWWWWWWWWWWWWWWK...',
+    '..KWWWWWWWEEWWWWEEWWWWWWWK..',
+    '..KWWWWWWWEEWWWWEEWWWWWWWK..',
+    '..KWWWWWWWEEWWWWEEWWWWWWWK..',
+    '..KWWWWWWWW..KK..WWWWWWWWK..',
+    '..KWWWW..PP......PP..WWWWK..',
+    '...KWWWWWWWWWWWWWWWWWWWWK...',
+    '....KwwwwwwwwwwwwwwwwwwK....',
+    '.....KKKKKKKKKKKKKKKKKK.....',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+    '............................',
+  ],
+  pudding: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '.........KKKKKKKKKK.........',
+    '.......KKCCCCCCCCCCKK.......',
+    '......KCCCCCCCCCCCCCCK......',
+    '.....KCCcCCCCCCCCCCcCCK.....',
+    '....KKKKKKKKKKKKKKKKKKKK....',
+    '....KYYYYYYYYYYYYYYYYYYK....',
+    '....KYLLYYYYYYYYYYYYYYYK....',
+    '....KYYYYYYYYYYYYYYYYYYK....',
+    '....KYYYYYEEYYYYEEYYYYYK....',
+    '....KYYYYYEEYYYYEEYYYYYK....',
+    '....KYYYYYEEYYYYEEYYYYYK....',
+    '....KYYYYYY..KK..YYYYYYK....',
+    '....KYYY.PP......PP.YYYK....',
+    '....KYYYYYYYYYYYYYYYYYYK....',
+    '.....KyyyyyyyyyyyyyyyyK.....',
+    '......KKKKKKKKKKKKKKKK......',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+    '............................',
+  ],
+  potato: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '.........KKKKKKKKKK.........',
+    '.......KKTTTTTTTTTTKK.......',
+    '......KTTTtTTTTTTTTtTTK.....',
+    '.....KTTTTTTTTTTTTTTTTK.....',
+    '....KTTLLTTTTtTTTTTTTTTK....',
+    '...KTTLTTTTTTTTTTTTtTTTTK...',
+    '..KTTTTTTTTTTTTTTTTTTTTTK...',
+    '..KTTTTTTTTEETTTTEETTTTTK...',
+    '..KTTTTTTTTEETTTTEETTTTTK...',
+    '..KTTTTTTTTEETTTTEETTTTTK...',
+    '..KTTTTTTTTT..KK..TTTTTTK...',
+    '..KTTTT..PP......PP.TTTTK...',
+    '...KTTTTtTTTTTTTTTTTTTTK....',
+    '....KttttttttttttttttttK....',
+    '.....KKKKKKKKKKKKKKKKKK.....',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+    '............................',
+  ],
+  chestnut: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '.............KK.............',
+    '............KNNK............',
+    '...........KNNNNK...........',
+    '..........KNNccNNK..........',
+    '.........KNNccccNNK.........',
+    '........KNNccccccNNK........',
+    '.......KNNccccccccNNK.......',
+    '......KKKKKKKKKKKKKKKK......',
+    '.....KTTTTTTTTTTTTTTTTK.....',
+    '....KTTLLTTTTTTTTTTTTTTK....',
+    '...KTTLTTTTTTTTTTTTTTTTK....',
+    '..KTTTTTTTEETTTTEETTTTTTK...',
+    '..KTTTTTTTEETTTTEETTTTTTK...',
+    '..KTTTTTTTEETTTTEETTTTTTK...',
+    '..KTTTTTTTT..KK..TTTTTTTK...',
+    '..KTTTTT.PP......PP.TTTTTK..',
+    '...KTTTTTTTTTTTTTTTTTTTTK...',
+    '....KttttttttttttttttttK....',
+    '.....KKKKKKKKKKKKKKKKKK.....',
+    '............................',
+    '.......KKK......KKK.........',
+    '......KNNNK....KNNNK........',
+    '.......KKK......KKK.........',
+  ],
+  fishbread: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '........KKKKKKKKKK..........',
+    '......KKTTTTTTTTTTKK........',
+    '.....KTTTtTTTTTTTTTTK.....KK',
+    '....KTTLLTTTTTTtTTTTTK...KTK',
+    '...KTTtLTTTTTTTTTTTTTTK.KTTK',
+    '...KTTTTTTTTTTTTTTtTTTKKTTTK',
+    '...KTTTTTEETTTTTTEETTTKTTTTK',
+    '...KTTTTTEETTTTTTEETTTKTTTTK',
+    '...KTTTTTEETTTTTTEETTTKKTTTK',
+    '...KTTTTTTTTTKKTTTTTTTK.KTTK',
+    '....KTPPTTTTTTTTTTTTPP...KTK',
+    '.....KTtTTTTTTTTTTTTK.....KK',
+    '......KKTTTTTTTTtTKK........',
+    '........KKKKKKKKKK..........',
+    '............................',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  hotteok: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '............................',
+    '..........KKKKKKKK..........',
+    '.......KKKSScSSSSSKKK.......',
+    '.....KKLLSSSSSSSSSSSSKK.....',
+    '....KSSLcSSSSSSSScSSSSSK....',
+    '...KSSSSSSSSSScSSSSSSSSSK...',
+    '...KSSSSSEESSSSSSEESSSSSK...',
+    '..KSSSSSSEESSSSSSEEScSSSSK..',
+    '...KSSSSSEESSSSSSEESSSSSK...',
+    '...KSSScSSSSSKKSSSSSSSSSK...',
+    '....KSPPSSSSSSSSSSSSPPSK....',
+    '.....KKSSSSSSSSSSScSSKK.....',
+    '.......KKKscssssssKKK.......',
+    '..........KKKKKKKK..........',
+    '............................',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  yakgwa: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '....KKKKKKKKKKKKKKKKKKKK....',
+    '....KKKCCCCCCCCCCCCCCKKK....',
+    '....KKKCCCCCCccCCCCCCKKK....',
+    '....KCCCCCCCCCCCCCCCCCCK....',
+    '....KCCCCCcCCCCCCcCCCCCK....',
+    '....KCCCCCCCCCCCCCCCCCCK....',
+    '....KCCCCEECCCCCCEECCCCK....',
+    '....KCCcCEECCCCCCEECcCCK....',
+    '....KCCCCEECCCCCCEECCCCK....',
+    '....KCCCCCCCCKKCCCCCCCCK....',
+    '....KCPPCCCCCCCCCCCCPPCK....',
+    '....KCCCCCCCCCCCCCCCCCCK....',
+    '....KKKCCCCCCccCCCCCCKKK....',
+    '....KKKccccccccccccccKKK....',
+    '....KKKKKKKKKKKKKKKKKKKK....',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  macaron: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '.......KKKKKKKKKKKKKK.......',
+    '.....KKPPPPPPPPPPPPPPKK.....',
+    '....KPPPPEEPPPPPPEEPPPPK....',
+    '...KPPPLLEEPPPPPPEEPPPPPK...',
+    '...KPPPLPEEPPPPPPEEPPPPPK...',
+    '...KPPPPPPPPPKKPPPPPPPPPK...',
+    '....KPppPPPPPPPPPPPPppPK....',
+    '..KWWWWWWWWWWWWWWWWWWWWWWK..',
+    '..KWWWWWWWWWWWWWWWWWWWWWWK..',
+    '....KPPPPPPPPPPPPPPPPPPK....',
+    '...KPPPPPPPPPPPPPPPPPPPPK...',
+    '...KPPPPPPPPPPPPPPPPPPPPK...',
+    '....KPPPPPPPPPPPPPPPPPPK....',
+    '.....KKPPPPPPPPPPPPPPKK.....',
+    '.......KKKKKKKKKKKKKK.......',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  donut: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '.........KKKKKKKKKK.........',
+    '.......KKPPPGPPPPPPKK.......',
+    '.....KKPBPPPPPPPPYPPPKK.....',
+    '....KKPLLPPPPPPPPPPPPPKK....',
+    '....KPPLPPPPPPPBPPPPVPPK....',
+    '...KPPYPPPRPPPPPPPPPPPPPK...',
+    '...KTTTTTTTTTTTTTTTTTTTTK...',
+    '...KTTTTTEETTTTTTEETTTTTK...',
+    '...KTTTTTEETTTTTTEETTTTTK...',
+    '....KTTTTEETTTTTTEETTTTK....',
+    '....KKTTTTTTTKKTTTTTTTKK....',
+    '.....KPPTTTTTTTTTTTTPPK.....',
+    '.......KKTTTTTTTTTTKK.......',
+    '.........KKKKKKKKKK.........',
+    '............................',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  cupcake: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............g............',
+    '.............RRK............',
+    '..........KKKRRKKK..........',
+    '.......KKKPPPPPPPPKKK.......',
+    '......KKPPPPPPPPPPPPKK......',
+    '.....KPPPPPPPPPPPPPPPPK.....',
+    '.....KPLLEEPPPPPPEEPPPK.....',
+    '....KPPLPEEPPPPPPEEPPPPK....',
+    '.....KPPPEEPPPPPPEEPPPK.....',
+    '.....KPPPPPPPKKPPPPPPPK.....',
+    '......KppPPPPPPPPPPppK......',
+    '.....KbBBbBBbBBbBBbBBbK.....',
+    '.....KbBBbBBbBBbBBbBBbK.....',
+    '......KBBbBBbBBbBBbBBK......',
+    '......KBBbBBbBBbBBbBBK......',
+    '.......KBbBBbBBbBBbBK.......',
+    '.......KBbBBbBBbBBbBK.......',
+    '........KKKKKKKKKKKK........',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  jelly: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '...............a............',
+    '............................',
+    '............................',
+    '..........KBBBBBBK..........',
+    '.......KBBBBBBBBBBBBK.......',
+    '......KBBBBBBBBBBBBBBK......',
+    '.....KBBLLBBBBBBBBBBBBK.....',
+    '....KBBBLLBBBBBBBBBBBBBK....',
+    '...KBBBBBBBBBBBBBBbBBBBBK...',
+    '...KBBBBBEEBBBBBBEEBBBBBK...',
+    '...KBBBBBEEBBBBBBEEBBBBBK...',
+    '...KBBBBBEEBBBBBBEEBBBBBK...',
+    '...KBBBBBBBBBKKBBBBBbBBBK...',
+    '...KBBPPBBBBBBBBBBBBPPBBK...',
+    '...KBBBBBBBBBBBBBBBBBBBBK...',
+    '...KBBBBBBBBBBBBBBBBBBBBK...',
+    '...KbbbbbbbbbbbbbbbbbbbbK...',
+    '...KKKKKKKKKKKKKKKKKKKKKK...',
+    '............................',
+    '.......KKK........KKK.......',
+    '......KNNNK......KNNNK......',
+    '.......KKK........KKK.......',
+    '............................',
+  ],
+  cottoncandy: [
+    '............................',
+    '...............a............',
+    '..............a.............',
+    '............KKKPK...........',
+    '...........KPPPPPK..........',
+    '.........KKPPPPPPPKK........',
+    '......KKKPPPPPPPPPPKKKK.....',
+    '.....KKPPPPPKKPPPPPPPPKK....',
+    '.....KPPPPPPPPPPPPPPPPPK....',
+    '.....KPPPPPPPPPPPPPPPPPK....',
+    '....KPPPPEEPPPPPPEEPPPPPK...',
+    '.....KPPPEEPPPPPPEEPPPPK....',
+    '.....KPPPEEPPPPPPEEPPPPK....',
+    '.....KPPPPPPPKKPPPPPPPPK....',
+    '......PPPPPPPPPPPPPPPP......',
+    '.......KPPPPPPPPPPPPK.......',
+    '..........KKKKNKKK..........',
+    '.............KNK............',
+    '...........K.KNK.K..........',
+    '.............KNK............',
+    '.............KNK............',
+    '.............KNK............',
+    '.......KKK...KNK..KKK.......',
+    '......KNNNK..KNK.KNNNK......',
+    '.......KKK...KNK..KKK.......',
+    '............................',
+  ],
 };
 
 const MAP_W = 28;
@@ -171,6 +539,19 @@ const BODY_CHARS: Record<CharacterVariant, { main: string; shade: string; face: 
   tteok: { main: 'W', shade: 'w', face: 'W' },
   cloud: { main: 'B', shade: 'b', face: 'B' },
   sprout: { main: 'G', shade: 'g', face: 'G' },
+  // 밤 모자(c/N)·푸딩 카라멜(C/c)은 main/shade 글자가 아니라 bodyColor 교체에서 유지된다.
+  bun: { main: 'W', shade: 'w', face: 'W' },
+  pudding: { main: 'Y', shade: 'y', face: 'Y' },
+  potato: { main: 'T', shade: 't', face: 'T' },
+  chestnut: { main: 'T', shade: 't', face: 'T' },
+  fishbread: { main: 'T', shade: 't', face: 'T' },
+  hotteok: { main: 'S', shade: 's', face: 'S' },
+  yakgwa: { main: 'C', shade: 'c', face: 'C' },
+  macaron: { main: 'P', shade: 'p', face: 'P' },
+  donut: { main: 'T', shade: 't', face: 'T' },
+  cupcake: { main: 'P', shade: 'p', face: 'P' },
+  jelly: { main: 'B', shade: 'b', face: 'B' },
+  cottoncandy: { main: 'P', shade: 'p', face: 'P' },
 };
 
 /** 구 파스텔 색상값을 픽셀 팔레트 색으로 옮긴다 (저장된 설정·초대 링크 호환). */
@@ -224,6 +605,25 @@ export function shade(hex: string, delta: number): string {
   return `#${to(rr)}${to(gg)}${to(bb)}`;
 }
 
+/**
+ * 채도를 낮춘 색. 페이스메이커("요즘의 나") 구분용 — 투명도는 건드리지
+ * 않고 사용자 설정을 다른 캐릭터와 똑같이 따른다.
+ */
+export function desaturate(hex: string, amount = 0.62): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(pixelColor(hex).trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+  const mix = (v: number) =>
+    Math.round(v + (gray - v) * amount)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${mix(r)}${mix(g)}${mix(b)}`;
+}
+
 interface Pixel {
   x: number;
   y: number;
@@ -243,10 +643,9 @@ function resolvePixels(
   bodyColor: string,
   pose: CharacterPose,
   swirl: boolean,
-  stitches: number,
 ): { body: Pixel[]; steam: Pixel[]; footL: Pixel[]; footR: Pixel[] } {
   const map = PIXEL_MAPS[variant];
-  const mapH = map.length; // 방석/떡/구름 26행, 새싹은 잎 때문에 27행
+  const mapH = map.length; // 대부분 26행, 새싹(잎)·밤(모자)은 27행
   const chars = BODY_CHARS[variant];
   const main = pixelColor(bodyColor);
   const mainShade = shade(main, -0.14);
@@ -317,22 +716,6 @@ function resolvePixels(
     }
   }
 
-  // season 무늬: 방석 테두리 점 픽셀만 최소 반영 (남은 수·빈칸 표시 없음).
-  if (variant === 'cushion') {
-    const stage = seasonStage(stitches).stage;
-    const dots: { x: number; y: number; fill: string }[] = [];
-    if (stage >= 1)
-      for (let x = 7; x <= 20; x += 3) dots.push({ x, y: 19, fill: PALETTE.g });
-    if (stage >= 2)
-      for (let x = 8; x <= 20; x += 3) dots.push({ x, y: 6, fill: PALETTE.g });
-    if (stage >= 3)
-      for (let x = 7; x <= 20; x += 3) dots.push({ x, y: 19, fill: PALETTE.p });
-    for (const d of dots) {
-      const i = body.findIndex((p) => p.x === d.x && p.y === d.y);
-      if (i >= 0) body[i] = d;
-    }
-  }
-
   return { body, steam, footL, footR };
 }
 
@@ -361,25 +744,118 @@ function rects(pixels: Pixel[]) {
   return out;
 }
 
+/** 커스텀 도트 캐릭터 픽셀 목록. '.'은 투명이라 그리지 않는다. */
+function customPixels(data: CustomCharacterData): Pixel[] {
+  const out: Pixel[] = [];
+  for (let i = 0; i < data.pixels.length; i += 1) {
+    const ch = data.pixels[i];
+    if (ch === '.') continue;
+    const fill = data.palette[PIXEL_ALPHABET.indexOf(ch)];
+    if (!fill) continue;
+    out.push({ x: i % data.size, y: Math.floor(i / data.size), fill });
+  }
+  return out;
+}
+
 export function Character({
   size = 168,
   bodyColor = '#fdeeda',
   swirl = true,
-  stitches = 0,
   label,
   bubble = null,
   onTap,
   nameplate = true,
   pose = 'idle',
   variant = 'cushion',
+  custom = null,
+  customDesaturated = false,
   bare = false,
 }: Props) {
+  const walking = pose === 'walk';
+  // 자체 도트 캐릭터: 격자 크기(14/28/56)와 무관하게 같은 표시 크기로
+  // 정수 배율 렌더링한다. 김은 전원 동일하게 머리 위에 얹고, 걷기 바운스·
+  // 앉기·Zzz는 프리셋과 같은 연출을 쓴다(눈 감기만 그림 자체를 존중해 생략).
+  const customData = custom ? normalizeCustomCharacterData(custom) : null;
+  if (customData) {
+    const shown = customDesaturated ? desaturatedCharacter(customData) : customData;
+    const scale = Math.max(1, Math.round(size / shown.size));
+    const width = shown.size * scale;
+    const height = width;
+    const sprite = (
+      <span className="pixel-sprite" style={{ width, height }}>
+        {swirl && (
+          // 김은 격자 크기와 무관하게 전원 같은 작은 도트로 머리 위에 얹는다.
+          <svg
+            className="custom-steam pixel-steam"
+            viewBox="0 0 5 7"
+            width={10}
+            height={14}
+            shapeRendering="crispEdges"
+            aria-hidden="true"
+          >
+            <rect x={2} y={0} width={1.6} height={1.6} fill={PALETTE.a} />
+            <rect x={1} y={2.4} width={1.6} height={1.6} fill={PALETTE.a} />
+            <rect x={2} y={4.8} width={1.6} height={1.6} fill={PALETTE.a} />
+          </svg>
+        )}
+        <svg
+          viewBox={`0 0 ${shown.size} ${shown.size}`}
+          width={width}
+          height={height}
+          shapeRendering="crispEdges"
+          role="img"
+          aria-hidden="true"
+        >
+          <g
+            className={walking ? 'pixel-body pixel-walk-bounce' : 'pixel-body'}
+            transform={pose === 'sit' ? `translate(0 ${shown.size / 18})` : undefined}
+          >
+            {rects(customPixels(shown))}
+          </g>
+        </svg>
+        {pose === 'sleep' && (
+          <span className="zzz" aria-hidden="true">
+            <i>Z</i>
+            <i>z</i>
+            <i>z</i>
+          </span>
+        )}
+      </span>
+    );
+    if (bare) {
+      return (
+        <span className="character-bare" style={{ width, height }} aria-hidden="true">
+          {sprite}
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        className="character"
+        style={{ width: Math.max(width, 64) }}
+        aria-label={bubble ? `${label}, ${bubble}` : label}
+        onClick={onTap}
+      >
+        <span className="bubble-slot" aria-hidden={!bubble}>
+          {bubble ? <span className="bubble">{bubble}</span> : null}
+        </span>
+        {sprite}
+        {nameplate && (
+          <span className="nameplate">
+            <span className="presence-dot presence-online" aria-hidden="true" />
+            {label}
+          </span>
+        )}
+      </button>
+    );
+  }
+
   // 정수 배율로만 키운다 (28px 원본의 1x/2x/3x…).
   const scale = Math.max(1, Math.round(size / MAP_W));
   const width = MAP_W * scale;
   const height = PIXEL_MAPS[variant].length * scale;
-  const { body, steam, footL, footR } = resolvePixels(variant, bodyColor, pose, swirl, stitches);
-  const walking = pose === 'walk';
+  const { body, steam, footL, footR } = resolvePixels(variant, bodyColor, pose, swirl);
 
   const sprite = (
     <span className="pixel-sprite" style={{ width, height }}>
@@ -392,9 +868,24 @@ export function Character({
         aria-hidden="true"
       >
         {steam.length > 0 && <g className="pixel-steam">{rects(steam)}</g>}
-        <g className={walking ? 'pixel-body pixel-walk-bounce' : 'pixel-body'}>{rects(body)}</g>
-        <g className={walking ? 'pixel-foot pixel-foot-l' : 'pixel-foot'}>{rects(footL)}</g>
-        <g className={walking ? 'pixel-foot pixel-foot-r' : 'pixel-foot'}>{rects(footR)}</g>
+        <g
+          className={walking ? 'pixel-body pixel-walk-bounce' : 'pixel-body'}
+          transform={pose === 'sit' ? 'translate(0 1.6)' : undefined}
+        >
+          {rects(body)}
+        </g>
+        <g
+          className={walking ? 'pixel-foot pixel-foot-l' : 'pixel-foot'}
+          transform={pose === 'sit' ? 'translate(-2.4 0.4)' : undefined}
+        >
+          {rects(footL)}
+        </g>
+        <g
+          className={walking ? 'pixel-foot pixel-foot-r' : 'pixel-foot'}
+          transform={pose === 'sit' ? 'translate(2.4 0.4)' : undefined}
+        >
+          {rects(footR)}
+        </g>
       </svg>
       {pose === 'sleep' && (
         <span className="zzz" aria-hidden="true">

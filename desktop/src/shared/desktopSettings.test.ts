@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHARACTER_COLORS,
+  CHARACTER_KINDS,
   activeGroup,
   defaultDesktopSettings,
   normalizeDesktopSettings,
+  resolveTheme,
   stageMemberIds,
 } from './desktopSettings';
 
@@ -21,12 +24,29 @@ describe('데스크톱 설정 정규화', () => {
       stageEdge: 'left',
       darkMode: 'yes',
     });
-    expect(s.charSize).toBe(1.5);
+    expect(s.charSize).toBe(2); // 아주 크게(112px)까지 허용
     expect(s.bubbleOpacity).toBe(0.55);
     expect(s.soundVolume).toBe(0);
     expect(s.characterKind).toBe('cushion');
     expect(s.stageEdge).toBe('bottom');
     expect(s.darkMode).toBe(false);
+  });
+
+  it('캐릭터 종류 16종과 새 색상 4종을 제공하고 저장값을 유지한다', () => {
+    expect(CHARACTER_KINDS.map((k) => k.id)).toEqual([
+      'cushion', 'tteok', 'sprout', 'cloud', 'bun', 'pudding', 'potato', 'chestnut', 'fishbread', 'hotteok', 'yakgwa', 'macaron', 'donut', 'cupcake', 'jelly', 'cottoncandy',
+    ]);
+    expect(CHARACTER_KINDS.map((k) => k.label)).toEqual([
+      '방석', '떡', '새싹', '구름', '찐빵', '푸딩', '감자', '밤', '붕어빵', '호떡', '약과', '마카롱', '도넛', '컵케이크', '젤리', '솜사탕',
+    ]);
+    for (const c of ['#fcd878', '#9fd8c9', '#f6a08c', '#d9b48f']) {
+      expect(CHARACTER_COLORS).toContain(c);
+    }
+    for (const kind of ['bun', 'pudding', 'potato', 'chestnut']) {
+      expect(normalizeDesktopSettings({ characterKind: kind }).characterKind).toBe(kind);
+    }
+    // 알 수 없는 종류는 방석으로 폴백한다(기존 저장값 호환)
+    expect(normalizeDesktopSettings({ characterKind: 'dragon' }).characterKind).toBe('cushion');
   });
 
   it('구버전 배경 테마 값은 무시한다(무대는 항상 투명)', () => {
@@ -61,8 +81,76 @@ describe('그룹별 무대 멤버', () => {
   it('등록 친구가 그룹에 없으면 등록 친구 전체를 보여준다', () => {
     const s = defaultDesktopSettings();
     expect(stageMemberIds(s, ['friend-1'], true)).toEqual(['friend-1']);
-    // 데모만 있을 때 그룹이 비면 빈 무대 그대로 (사용자가 비운 선택 존중)
+    // 주민만 있을 때 그룹이 비면 빈 무대 그대로 (사용자가 비운 선택 존중)
     s.groups[0].memberIds = [];
     expect(stageMemberIds(s, ['seoyeon'], false)).toEqual([]);
+  });
+});
+
+describe('상태 자동/수동 설정', () => {
+  it('기본값은 자동이다', () => {
+    expect(defaultDesktopSettings().presenceMode).toBe('auto');
+    expect(normalizeDesktopSettings(null).presenceMode).toBe('auto');
+  });
+
+  it('presenceMode가 없는 구버전 설정은 자동이 되고 기존 수동 값은 보존한다', () => {
+    const s = normalizeDesktopSettings({ manualPresence: 'offline' });
+    expect(s.presenceMode).toBe('auto');
+    expect(s.manualPresence).toBe('offline');
+  });
+
+  it('수동으로 바꿔 둔 설정은 그대로 유지한다', () => {
+    const s = normalizeDesktopSettings({ presenceMode: 'manual', manualPresence: 'away' });
+    expect(s.presenceMode).toBe('manual');
+    expect(s.manualPresence).toBe('away');
+  });
+
+  it('모르는 presenceMode 값은 자동으로 보정한다', () => {
+    expect(normalizeDesktopSettings({ presenceMode: 'sometimes' }).presenceMode).toBe('auto');
+  });
+});
+
+describe('캐릭터 크기 범위', () => {
+  it('보통 1 · 크게 1.5 · 아주 크게 2를 그대로 유지하고 아래쪽은 1로 보정한다', () => {
+    expect(normalizeDesktopSettings({ charSize: 1.5 }).charSize).toBe(1.5);
+    expect(normalizeDesktopSettings({ charSize: 2 }).charSize).toBe(2);
+    expect(normalizeDesktopSettings({ charSize: 0.5 }).charSize).toBe(1);
+  });
+});
+
+describe('가림 모드', () => {
+  it('기본값은 꺼짐이고 저장된 값은 유지한다', () => {
+    expect(defaultDesktopSettings().conceal).toBe(false);
+    expect(normalizeDesktopSettings({ conceal: true }).conceal).toBe(true);
+    expect(normalizeDesktopSettings({ conceal: 'yes' }).conceal).toBe(false);
+  });
+});
+
+describe('테마(시스템/라이트/다크)와 머리 위 김', () => {
+  it('새 설치 기본값은 시스템 테마, 김 표시 켜짐이다', () => {
+    const d = defaultDesktopSettings();
+    expect(d.themeMode).toBe('system');
+    expect(d.showSteam).toBe(true);
+  });
+
+  it('구버전 darkMode 선택을 themeMode로 이어받는다', () => {
+    expect(normalizeDesktopSettings({ darkMode: true }).themeMode).toBe('dark');
+    expect(normalizeDesktopSettings({ darkMode: true }).darkMode).toBe(true);
+    expect(normalizeDesktopSettings({ darkMode: false }).themeMode).toBe('light');
+    expect(normalizeDesktopSettings({ themeMode: 'system', darkMode: true }).themeMode)
+      .toBe('system');
+    expect(normalizeDesktopSettings({ themeMode: 'neon' }).themeMode).toBe('light');
+  });
+
+  it('resolveTheme는 시스템일 때만 OS 설정을 따른다', () => {
+    expect(resolveTheme('system', true)).toBe('dark');
+    expect(resolveTheme('system', false)).toBe('light');
+    expect(resolveTheme('dark', false)).toBe('dark');
+    expect(resolveTheme('light', true)).toBe('light');
+  });
+
+  it('showSteam 저장값을 유지하고 깨진 값은 켜짐으로 보정한다', () => {
+    expect(normalizeDesktopSettings({ showSteam: false }).showSteam).toBe(false);
+    expect(normalizeDesktopSettings({ showSteam: 'no' }).showSteam).toBe(true);
   });
 });

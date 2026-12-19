@@ -1,12 +1,14 @@
-// 무대 채팅 답장 풀. 데모 친구가 문맥에 맞게 짧게 답한다.
-// 실제 사람인 척하지 않는다 — 이름표의 "데모" 배지와 입력창 안내로 구분한다.
+// 무대 채팅 답장 풀. 상주 주민이 문맥에 맞게 짧은 반응만 한다.
+// 실제 사람인 척하지 않는다 — 주민 소개 문구로 구분하고, 대화가 아니라
+// 짧은 반응이라는 기대치를 유지한다(PLAN_ADDITIONS 2-1). 개수·흡연을
+// 잔소리처럼 언급하지 않는다.
 
 const REPLIES: { keywords: string[]; lines: string[] }[] = [
   {
-    keywords: ['흔들', '피우', '담배', '한 대', '못 참', '참기'],
+    keywords: ['피우', '담배', '한 대', '못 참', '참기'],
     lines: [
-      '3분만 같이 앉아 있어요',
-      '지금 흔들려 눌러봐요, 옆에 있을게요',
+      '옆에 앉아 있어요',
+      '천천히 가도 돼요',
       '물 한 모금 먼저 어때요?',
     ],
   },
@@ -16,7 +18,7 @@ const REPLIES: { keywords: string[]; lines: string[] }[] = [
   },
   {
     keywords: ['안녕', '하이', '왔어', '왔어요', 'ㅎㅇ'],
-    lines: ['안녕하세요, 옆자리 비어 있어요', '왔네요. 오늘도 한 칸이면 돼요'],
+    lines: ['안녕하세요, 옆자리 비어 있어요', '왔네요. 옆자리 지켜요'],
   },
   {
     keywords: ['고마', '감사', '덕분'],
@@ -24,23 +26,19 @@ const REPLIES: { keywords: string[]; lines: string[] }[] = [
   },
   {
     keywords: ['밥', '점심', '저녁', '커피', '먹'],
-    lines: ['먹고 나면 물 먼저 마셔봐요', '식후 한 칸, 같이 미뤄봐요'],
-  },
-  {
-    keywords: ['미뤘', '버텼', '지켰', '성공'],
-    lines: ['한 땀 수놓아졌겠네요', '돌아온 게 제일 커요'],
+    lines: ['먹고 나면 물 먼저 마셔봐요', '식후 산책 어때요?'],
   },
 ];
 
 const DEFAULT_REPLIES = [
   '옆에 앉아 있어요',
-  '들었어요. 오늘도 한 칸이면 돼요',
+  '들었어요. 옆자리 지켜요',
   '천천히 가도 돼요',
   '옆자리 지킬게요',
 ];
 
-/** 메시지 문맥에 맞는 데모 답장 한 줄. random은 테스트 주입용. */
-export function demoReply(message: string, random: () => number = Math.random): string {
+/** 메시지 문맥에 맞는 주민의 짧은 반응 한 줄. random은 테스트 주입용. */
+export function residentReply(message: string, random: () => number = Math.random): string {
   const text = message.trim();
   const matched = REPLIES.find((r) => r.keywords.some((k) => text.includes(k)));
   const pool = matched ? matched.lines : DEFAULT_REPLIES;
@@ -56,14 +54,14 @@ export function bubbleDurationMs(message: string): number {
  * 말풍선 출처.
  * - ambient: 자동으로 뜨는 일상 말풍선
  * - mine: 내가 보낸 채팅·스티커·사진
- * - typing / reply: 데모 친구의 입력 중 표시와 답장
- * - interaction: 탭 활동·콕·인사·말랑공 같은 상호작용 반응
+ * - typing / reply: 주민의 입력 중 표시와 짧은 반응
+ * - interaction: 호버 활동·말랑공 같은 상호작용 반응
  */
 export type BubbleOrigin = 'ambient' | 'mine' | 'typing' | 'reply' | 'interaction';
 
 /**
  * 자동 일상 말풍선은 무대에 다른 말풍선이 하나도 없을 때만 띄운다.
- * 그래서 자동 말풍선은 동시에 최대 1개이고, 내 채팅·데모 답장·입력 중
+ * 그래서 자동 말풍선은 동시에 최대 1개이고, 내 채팅·주민 반응·입력 중
  * 표시가 떠 있는 동안에는 겹쳐 뜨지 않는다.
  */
 export function canShowAmbientBubble(

@@ -5,3 +5,5 @@ build-manual/
 local.properties
 app/build/
 *.apk
+*.aab
+build-aab/

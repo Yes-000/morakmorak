@@ -1,153 +1,177 @@
 import {
   AppState,
-  CardPayload,
-  Cell,
   InvitePayload,
-  ShareMode,
+  QuitMode,
   addFriendFromInvite,
-  addReceivedCard,
-  changeCell,
+  clearRecords,
   completeOnboarding,
-  declineInvite,
-  foldEvening,
-  grantStitchIfFirstReturn,
+  demoSeedState,
   initialState,
   normalizeState,
-  openCard,
-  receiveMorning,
+  recordMinus,
   recordPlus,
-  recordPostponed,
-  recordUncounted,
+  setMode,
+  setQuitCampaign,
   todayKey,
-  undoPlus,
 } from '../domain/model';
 
-const KEY = 'morakmorak:v1';
+export const STATE_KEY = 'morakmorak:v1';
+const KEY = STATE_KEY;
+
+/**
+ * 심사 데모 모드(?demo=1 또는 #demo): 데모 시계 15:00 고정 seed로 시작하고
+ * 실제 기록(localStorage)을 읽지도 쓰지도 않는다. 새로고침하면
+ * seed로 돌아간다.
+ */
+export function isDemoMode(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === '1') return true;
+    return /(^|[#&])demo(=1)?(&|$)/.test(window.location.hash);
+  } catch {
+    return false;
+  }
+}
+
+export function serializeState(state: AppState): string {
+  return JSON.stringify(state);
+}
+
+/** 저장 문자열을 상태로 읽는다. 깨졌으면 null(호출 쪽이 기존 상태를 유지). */
+export function parseStoredState(raw: string | null): AppState | null {
+  if (!raw) return null;
+  try {
+    return normalizeState(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 멀티탭 storage 이벤트를 적용할지 판정한다. 같은 키의 새 값이 있고,
+ * 내가 방금 저장/적용한 값과 다를 때만 적용한다(자기 저장의 메아리와
+ * 무한 핑퐁 방지). 데모 모드에서는 실제 기록을 건드리지 않는다.
+ */
+export function shouldApplyStorageEvent(input: {
+  key: string | null;
+  newValue: string | null;
+  lastSerialized: string | null;
+  demo: boolean;
+}): boolean {
+  if (input.demo) return false;
+  if (input.key !== STATE_KEY) return false;
+  if (!input.newValue) return false;
+  return input.newValue !== input.lastSerialized;
+}
 
 export function loadState(): AppState {
+  if (isDemoMode()) return demoSeedState();
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return initialState();
-    const normalized = normalizeState(JSON.parse(raw));
-    if (!normalized) return initialState();
-    return receiveMorning(normalized, todayKey());
+    return parseStoredState(localStorage.getItem(KEY)) ?? initialState();
   } catch {
     return initialState();
   }
 }
 
 export function saveState(state: AppState): void {
+  if (isDemoMode()) return; // 데모 기록은 실제 기록을 덮지 않는다
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(KEY, serializeState(state));
   } catch {
     // 저장 실패 시에도 화면은 계속 동작한다.
   }
 }
 
 export type Action =
-  | { type: 'plus' }
-  | { type: 'undoPlus' }
-  | { type: 'postponed' }
-  | { type: 'uncounted' }
-  | { type: 'changeCell'; cell: Cell }
-  | { type: 'startCraving' }
-  | { type: 'fold'; tomorrowCell: Cell; line: string | null }
+  | { type: 'plus'; nowMs?: number }
+  | { type: 'minus'; nowMs?: number }
   | { type: 'toggleSwirl' }
-  | { type: 'toggleHide' }
-  | { type: 'completeOnboarding'; cell: Cell }
+  | { type: 'setHide'; hide: boolean }
+  | { type: 'completeOnboarding'; mode: QuitMode }
+  | { type: 'setMode'; mode: QuitMode }
+  | { type: 'setQuitCampaign'; on: boolean }
   | { type: 'setProfile'; name: string; cushionColor: string }
   | { type: 'addFriend'; payload: InvitePayload }
-  | { type: 'declineInvite' }
-  | { type: 'setShareMode'; mode: ShareMode }
   | { type: 'toggleActivityShare' }
-  | { type: 'addCard'; payload: CardPayload }
-  | { type: 'openCard'; cardId: string }
+  | { type: 'setActivityShare'; share: boolean }
+  | { type: 'toggleShareCount' }
+  | { type: 'togglePacemaker' }
+  | { type: 'togglePacemakerNameplate' }
+  | { type: 'togglePacemakerInHide' }
+  | { type: 'clearRecords' }
   | { type: 'replaceState'; state: AppState }
   | { type: 'reset' };
 
-export interface ReduceResult {
-  state: AppState;
-  stitchGranted: boolean;
-}
-
-export function reduce(state: AppState, action: Action, date = todayKey()): ReduceResult {
+export function reduce(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'plus':
-      return { state: recordPlus(state, date), stitchGranted: false };
-    case 'undoPlus':
-      return { state: undoPlus(state, date), stitchGranted: false };
-    case 'postponed':
-      return { state: recordPostponed(state, date), stitchGranted: false };
-    case 'uncounted':
-      return { state: recordUncounted(state, date), stitchGranted: false };
-    case 'changeCell':
-      return { state: changeCell(state, action.cell), stitchGranted: false };
-    case 'startCraving': {
-      const r = grantStitchIfFirstReturn(state, date);
-      return { state: r.state, stitchGranted: r.granted };
-    }
-    case 'fold': {
-      const r = foldEvening(state, date, action.tomorrowCell, action.line);
-      return { state: r.state, stitchGranted: r.granted };
-    }
+      return recordPlus(state, action.nowMs ?? Date.now());
+    case 'minus':
+      return recordMinus(state, action.nowMs ?? Date.now());
     case 'toggleSwirl':
-      return {
-        state: { ...state, settings: { ...state.settings, swirl: !state.settings.swirl } },
-        stitchGranted: false,
-      };
-    case 'toggleHide':
-      return {
-        state: { ...state, settings: { ...state.settings, hide: !state.settings.hide } },
-        stitchGranted: false,
-      };
+      return { ...state, settings: { ...state.settings, swirl: !state.settings.swirl } };
+    case 'setHide':
+      return { ...state, settings: { ...state.settings, hide: action.hide } };
     case 'completeOnboarding':
-      return { state: completeOnboarding(state, action.cell), stitchGranted: false };
+      return completeOnboarding(state, action.mode);
+    case 'setMode':
+      return setMode(state, action.mode);
+    case 'setQuitCampaign':
+      return setQuitCampaign(state, action.on);
     case 'setProfile':
       return {
-        state: { ...state, profile: { name: action.name, cushionColor: action.cushionColor } },
-        stitchGranted: false,
+        ...state,
+        profile: { name: action.name, cushionColor: action.cushionColor },
       };
-    case 'addFriend': {
-      const next = addFriendFromInvite(state, action.payload, date).state;
-      return {
-        state: {
-          ...next,
-          countModes: {
-            ...next.countModes,
-            [action.payload.id]:
-              next.countModes?.[action.payload.id] ?? state.settings.shareMode,
-          },
-        },
-        stitchGranted: false,
-      };
-    }
-    case 'declineInvite':
-      return { state: declineInvite(state, date), stitchGranted: false };
-    case 'setShareMode':
-      // 전역 모드를 바꾸면 친구별 모드(데스크톱 보존분)도 함께 맞춘다.
-      return {
-        state: {
-          ...state,
-          settings: { ...state.settings, shareMode: action.mode },
-          countModes: Object.fromEntries(state.friends.map((f) => [f.id, action.mode])),
-        },
-        stitchGranted: false,
-      };
+    case 'addFriend':
+      return addFriendFromInvite(state, action.payload, todayKey()).state;
     case 'toggleActivityShare':
       return {
-        state: {
-          ...state,
-          settings: { ...state.settings, activityShare: !state.settings.activityShare },
+        ...state,
+        settings: {
+          ...state.settings,
+          activityShare: !state.settings.activityShare,
         },
-        stitchGranted: false,
       };
-    case 'addCard':
-      return { state: addReceivedCard(state, action.payload).state, stitchGranted: false };
-    case 'openCard':
-      return { state: openCard(state, action.cardId, date), stitchGranted: false };
+    case 'setActivityShare':
+      // 로그인 시 서버 원본(다른 기기 자동 감지 포함)을 로컬 토글에 맞춘다.
+      return state.settings.activityShare === action.share
+        ? state
+        : {
+            ...state,
+            settings: { ...state.settings, activityShare: action.share },
+          };
+    case 'toggleShareCount':
+      return {
+        ...state,
+        settings: { ...state.settings, shareCount: !state.settings.shareCount },
+      };
+    case 'togglePacemaker':
+      return {
+        ...state,
+        settings: { ...state.settings, pacemaker: !state.settings.pacemaker },
+      };
+    case 'togglePacemakerNameplate':
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          pacemakerNameplate: !state.settings.pacemakerNameplate,
+        },
+      };
+    case 'togglePacemakerInHide':
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          pacemakerInHide: !state.settings.pacemakerInHide,
+        },
+      };
+    case 'clearRecords':
+      return clearRecords(state);
     case 'replaceState':
-      return { state: action.state, stitchGranted: false };
+      return action.state;
     case 'reset':
-      return { state: initialState(), stitchGranted: false };
+      return initialState();
   }
 }

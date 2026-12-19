@@ -10,6 +10,12 @@ const bridge: MorakBridge = {
   },
   setSettings: (patch: Partial<ActivitySettings>) =>
     ipcRenderer.invoke('morak:set-settings', patch),
+  getSystemIdleSeconds: () => ipcRenderer.invoke('morak:get-system-idle'),
+  onSystemIdleSeconds: (cb) => {
+    const listener = (_e: unknown, idleSeconds: number) => cb(idleSeconds);
+    ipcRenderer.on('morak:system-idle', listener);
+    return () => ipcRenderer.removeListener('morak:system-idle', listener);
+  },
   setInteractive: (interactive) => ipcRenderer.send('morak:set-interactive', interactive),
   setPanelOpen: (open) => ipcRenderer.send('morak:set-panel-open', open),
   setStageEdge: (edge) => ipcRenderer.send('morak:set-stage-edge', edge),
@@ -17,6 +23,9 @@ const bridge: MorakBridge = {
   setLaunchAtLogin: (on) => ipcRenderer.send('morak:set-launch-at-login', on),
   hideWindow: () => ipcRenderer.send('morak:hide-window'),
   quit: () => ipcRenderer.send('morak:quit'),
+  openExternal: (url) => ipcRenderer.send('morak:open-external', url),
+  getDisplays: () => ipcRenderer.invoke('morak:get-displays'),
+  selectDisplay: (id) => ipcRenderer.invoke('morak:select-display', id),
 };
 
 contextBridge.exposeInMainWorld('morak', bridge);

@@ -1,0 +1,584 @@
+// UnM 계정 API 클라이언트.
+// - 로그인 없이도 앱은 그대로 쓸 수 있다. 친구 동기화만 로그인이 필요하다.
+// - 토큰은 localStorage에 보관한다(CSP로 스크립트 출처를 제한해 위험 완화).
+// - 캐릭터 위치/드래그는 서버로 보내지 않는다.
+import type {
+  AppliedCustomCharacter,
+  CustomCharacterData,
+  MyCustomCharacter,
+  SharedCharacter,
+} from '../domain/customCharacter';
+
+export type {
+  AppliedCustomCharacter,
+  CustomCharacterData,
+  MyCustomCharacter,
+  SharedCharacter,
+};
+
+const BASE = 'https://morakmorak-api.minminy1346.workers.dev';
+const TOKEN_KEY = 'morakmorak:auth-token';
+const USER_KEY = 'morakmorak:auth-user';
+const EVENT_CURSOR_KEY = 'morakmorak:event-cursor';
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  name: string;
+  friendCode: string;
+  /** 활동 공유 여부(서버 원본, 기본 꺼짐). 다른 기기 자동 감지가 켰을 수 있다. */
+  activityShare?: boolean;
+  /** 공유를 켠 경우에만 현재 활동 문구, 아니면 null. */
+  activity?: string | null;
+  /** 프리셋 캐릭터 종류/색(커스텀 적용 중이어도 폴백으로 유지된다). */
+  characterVariant?: string;
+  characterColor?: string;
+  /** 적용 중인 자체 도트 캐릭터. 없거나 숨김/삭제됐으면 null(프리셋 사용). */
+  customCharacter?: AppliedCustomCharacter | null;
+}
+export interface Providers { email: boolean; kakao: boolean; google: boolean }
+export interface ServerFriend {
+  id: string;
+  display_name: string;
+  status: 'pending' | 'accepted';
+  direction: 'incoming' | 'outgoing';
+  i_share: number;
+  /** 수락된 친구이고 상대가 활동 공유를 켠 경우에만 문구가 온다. */
+  activityShare?: boolean;
+  activity?: string | null;
+}
+export interface AttachmentMeta {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+}
+
+export type ServerEventType = 'ball' | 'grow' | 'chat' | 'file';
+
+export interface ServerEvent {
+  id: number;
+  from_id: string;
+  from_name: string;
+  type: ServerEventType;
+  body: string | null;
+  created_at: number;
+  /** 그룹 이벤트면 그룹 id/이름, 1:1 친구 이벤트면 null/없음. */
+  group_id?: string | null;
+  group_name?: string | null;
+  /** type='file'이면 첨부 메타(서버 응답 형태가 달라도 유연하게 파싱해 채운다). */
+  attachment?: AttachmentMeta | null;
+  attachment_id?: string | null;
+}
+
+/**
+ * 첨부 메타 유연 파싱. 서버가 {attachment:{...}}로 주든 평평하게 주든,
+ * camelCase/snake_case 어느 쪽이든 읽는다. id가 없으면 null.
+ */
+export function parseAttachmentMeta(raw: unknown): AttachmentMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const outer = raw as Record<string, unknown>;
+  const inner =
+    outer.attachment && typeof outer.attachment === 'object'
+      ? (outer.attachment as Record<string, unknown>)
+      : outer;
+  const idRaw = inner.id ?? inner.attachmentId ?? inner.attachment_id ?? outer.attachmentId ?? outer.attachment_id;
+  if (idRaw === null || idRaw === undefined || String(idRaw) === '') return null;
+  const nameRaw = inner.fileName ?? inner.file_name ?? inner.name;
+  const mimeRaw = inner.mimeType ?? inner.mime_type ?? inner.contentType ?? inner.content_type;
+  const sizeRaw = inner.size;
+  return {
+    id: String(idRaw),
+    fileName: typeof nameRaw === 'string' && nameRaw ? nameRaw : '첨부 파일',
+    mimeType: typeof mimeRaw === 'string' && mimeRaw ? mimeRaw : 'application/octet-stream',
+    size: typeof sizeRaw === 'number' && Number.isFinite(sizeRaw) ? sizeRaw : 0,
+  };
+}
+
+/** 이벤트 한 건의 첨부 메타를 정규화해 채운다(GET /events 응답 보정). */
+export function normalizeServerEvent(event: ServerEvent): ServerEvent {
+  // 이벤트 자체의 id와 첨부 id를 혼동하지 않는다: attachment 객체가
+  // 있으면 그걸, 없으면 attachment_id/attachmentId를 첨부 id로 쓴다.
+  const raw = event as unknown as Record<string, unknown>;
+  const attachment =
+    parseAttachmentMeta(event.attachment) ??
+    (raw.attachment_id || raw.attachmentId
+      ? parseAttachmentMeta({
+          id: raw.attachment_id ?? raw.attachmentId,
+          fileName: raw.fileName ?? raw.file_name,
+          mimeType: raw.mimeType ?? raw.mime_type,
+          size: raw.size,
+        })
+      : null);
+  return {
+    ...event,
+    attachment,
+    attachment_id: attachment?.id ?? event.attachment_id ?? null,
+  };
+}
+
+export type GroupRole = 'owner' | 'member';
+export interface ServerGroupMember {
+  id: string;
+  name: string;
+  role: GroupRole;
+  characterVariant: string | null;
+  characterColor: string | null;
+  /** 멤버가 적용 중인 자체 도트 캐릭터. 없으면 null(프리셋 렌더링). */
+  customCharacter?: AppliedCustomCharacter | null;
+  presence: string | null;
+  /** 활동 공유 여부. 꺼져 있으면 activity는 null로 온다(서버 계약). */
+  activityShare?: boolean | number | null;
+  activity_share?: boolean | number | null;
+  /** 공유를 켠 경우에만 현재 활동 문구, 아니면 null. */
+  activity?: string | null;
+}
+export interface ServerGroup {
+  id: string;
+  name: string;
+  ownerId: string;
+  role: GroupRole;
+  memberCount: number;
+  /** 정원. 본인 포함 4명(본인 외 초대 최대 3명). */
+  capacity: 4;
+  /** 내 무대에 표시 중인지(개인 설정, 최대 2개). */
+  visible: boolean;
+  inviteExpiresAt: string | number | null;
+  members: ServerGroupMember[];
+}
+
+export function loadToken(): string | null {
+  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+export function loadUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch { return null; }
+}
+function saveAuth(token: string, user: AuthUser) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
+  } catch { /* 저장 실패 무시 */ }
+}
+/** 저장된 로그인 사용자의 표시 이름을 바꾼다(닉네임 동기화 후). */
+export function updateStoredUserName(name: string): AuthUser | null {
+  const user = loadUser();
+  if (!user) return null;
+  const next = { ...user, name };
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(next));
+  } catch { /* 저장 실패 무시 */ }
+  return next;
+}
+/** 저장된 로그인 사용자의 적용 캐릭터를 바꾼다(새로고침 뒤에도 무대가 맞게). */
+export function updateStoredUserCharacter(
+  customCharacter: AppliedCustomCharacter | null,
+): AuthUser | null {
+  const user = loadUser();
+  if (!user) return null;
+  const next = { ...user, customCharacter };
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(next));
+  } catch { /* 저장 실패 무시 */ }
+  return next;
+}
+export function clearAuth() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(EVENT_CURSOR_KEY);
+  } catch { /* 무시 */ }
+}
+
+export class ApiError extends Error {
+  constructor(public code: string, public status: number) { super(code); }
+}
+
+async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const token = loadToken();
+  const res = await fetch(BASE + path, {
+    method: init.method ?? 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Platform': 'web',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new ApiError(String(data.error ?? 'unknown'), res.status);
+  return data as T;
+}
+
+export const api = {
+  providers: () => call<Providers>('/auth/providers'),
+  async register(email: string, password: string, name: string) {
+    const r = await call<{ token: string; user: AuthUser; recoveryCode: string }>('/auth/register', {
+      method: 'POST', body: { email, password, name },
+    });
+    saveAuth(r.token, r.user);
+    return { user: r.user, recoveryCode: r.recoveryCode };
+  },
+  resetPassword: (email: string, recoveryCode: string, newPassword: string) =>
+    call<{ ok: boolean; recoveryCode: string }>('/auth/reset-password', {
+      method: 'POST', body: { email, recoveryCode, newPassword },
+    }),
+  appConfig: () => call<{
+    minVersionCode: number; latestVersionCode: number;
+    notice: { id: number; title: string; body: string } | null;
+  }>('/app-config'),
+  block: (targetId: string) => call('/blocks', { method: 'POST', body: { targetId } }),
+  unblock: (id: string) => call(`/blocks/${id}`, { method: 'DELETE' }),
+  blocks: () => call<{ blocks: { id: string; display_name: string }[] }>('/blocks'),
+  putBackup: (data: string) => call('/me/backup', { method: 'PUT', body: { data } }),
+  getBackup: () => call<{ data: string | null; updatedAt?: number }>('/me/backup'),
+  deleteBackup: () => call('/me/backup', { method: 'DELETE' }),
+  reportError: (code: string) => call('/errors', { method: 'POST', body: { code } }),
+  adminCreateNotice: (title: string, body: string) =>
+    call('/admin/notices', { method: 'POST', body: { title, body } }),
+  async login(email: string, password: string) {
+    const r = await call<{ token: string; user: AuthUser }>('/auth/login', {
+      method: 'POST', body: { email, password },
+    });
+    saveAuth(r.token, r.user);
+    return r.user;
+  },
+  async logout() {
+    try { await call('/auth/logout', { method: 'POST', body: {} }); } catch { /* 무시 */ }
+    clearAuth();
+  },
+  me: () => call<{ user: AuthUser }>('/me'),
+  exportData: () => call<Record<string, unknown>>('/me/export'),
+  deleteAccount: (body: { password?: string; confirm?: string }) =>
+    call('/me', { method: 'DELETE', body }),
+  friends: () => call<{ friends: ServerFriend[] }>('/friends'),
+  requestFriend: (code: string) =>
+    call<{ ok: boolean; status: string; name?: string }>('/friends/request', { method: 'POST', body: { code } }),
+  acceptFriend: (id: string) => call(`/friends/${id}/accept`, { method: 'POST', body: {} }),
+  removeFriend: (id: string) => call(`/friends/${id}`, { method: 'DELETE' }),
+  setShare: (friendId: string, enabled: boolean) =>
+    call('/share', { method: 'PUT', body: { friendId, enabled } }),
+  uploadCount: (date: string, count: number) =>
+    call('/counts', { method: 'PUT', body: { date, count } }),
+  friendCount: (id: string, date: string) =>
+    call<{ shared: boolean; count?: number | null }>(`/friends/${id}/count?date=${date}`),
+  sendEvent: (to: string, type: ServerEventType, body?: string, attachmentId?: string) =>
+    call('/events', {
+      method: 'POST',
+      body: {
+        to,
+        type,
+        ...(body !== undefined ? { body } : {}),
+        ...(attachmentId !== undefined ? { attachmentId } : {}),
+      },
+    }),
+  // 실제 친구 그룹(정원 4명, 표시 그룹 최대 2개)
+  groups: () => call<{ groups: ServerGroup[] }>('/groups'),
+  // clientRequestId: 중복 클릭·재시도에도 그룹이 한 번만 만들어지게 하는
+  // 멱등키(UUID). 같은 의도의 재시도는 같은 키를 다시 보낸다.
+  createGroup: (name: string, clientRequestId: string) =>
+    // 멱등 재요청(중복 생성 방지)이면 inviteCode가 null로 온다.
+    call<{ group: ServerGroup; inviteCode: string | null }>('/groups', {
+      method: 'POST', body: { name, clientRequestId },
+    }),
+  joinGroup: (code: string) =>
+    call<{ group?: ServerGroup; ok?: boolean }>('/groups/join', {
+      method: 'POST', body: { code },
+    }),
+  rotateGroupInvite: (id: string) =>
+    call<{ inviteCode: string; inviteExpiresAt?: number }>(`/groups/${encodeURIComponent(id)}/invite/rotate`, {
+      method: 'POST', body: {},
+    }),
+  deleteGroupInvite: (id: string) =>
+    call(`/groups/${encodeURIComponent(id)}/invite`, { method: 'DELETE' }),
+  renameGroup: (id: string, name: string) =>
+    call<{ group: ServerGroup }>(`/groups/${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: { name },
+    }),
+  setGroupVisibility: (id: string, visible: boolean) =>
+    call(`/groups/${encodeURIComponent(id)}/visibility`, {
+      method: 'PUT', body: { visible },
+    }),
+  leaveGroup: (id: string) =>
+    call(`/groups/${encodeURIComponent(id)}/leave`, { method: 'POST', body: {} }),
+  removeGroupMember: (id: string, userId: string) =>
+    call(
+      `/groups/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' },
+    ),
+  deleteGroup: (id: string) =>
+    call(`/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  sendGroupEvent: (id: string, type: ServerEventType, body?: string, attachmentId?: string) =>
+    call(`/groups/${encodeURIComponent(id)}/events`, {
+      method: 'POST',
+      body: {
+        type,
+        ...(body !== undefined ? { body } : {}),
+        ...(attachmentId !== undefined ? { attachmentId } : {}),
+      },
+    }),
+  setMyCharacter: (variant: string, color: string) =>
+    call('/me/character', { method: 'PUT', body: { variant, color } }),
+  // ── 자체 도트 캐릭터 ──
+  // 개인 사용(내 복사본 저장·적용)은 심사 없음. 공유판 등록만 심사 대기라
+  // 승인 전에는 목록·랭킹에 노출되지 않는다(server/CHARACTER_MODERATION.md).
+  /** 커스텀 캐릭터 적용(공유는 공개 상태만, 내 복사본은 본인 것만). */
+  applyCustomCharacter: (source: 'shared' | 'mine', id: string) =>
+    call<{
+      ok: boolean;
+      character: { variant: string; color: string; custom: AppliedCustomCharacter };
+    }>('/me/character', { method: 'PUT', body: { custom: { source, id } } }),
+  /** 커스텀 적용 해제 → 프리셋으로 돌아간다. */
+  clearCustomCharacter: () =>
+    call('/me/character', { method: 'PUT', body: { custom: null } }),
+  /** 공유판 목록 + 좋아요 랭킹 1·2·3위(ranking은 정렬과 무관하게 함께 온다). */
+  sharedCharacters: (sort: 'latest' | 'likes', offset = 0, limit = 30) =>
+    call<{
+      characters: SharedCharacter[];
+      ranking: SharedCharacter[];
+      sort: string;
+      total: number;
+      nextOffset: number | null;
+    }>(`/shared-characters?sort=${sort}&limit=${limit}&offset=${offset}`),
+  /** 공유판 등록. 심사 대기(pending_review)로 들어가 승인 전 비노출이다. */
+  createSharedCharacter: (data: CustomCharacterData) =>
+    call<{ character: SharedCharacter; duplicate?: boolean }>('/shared-characters', {
+      method: 'POST',
+      body: data,
+    }),
+  deleteSharedCharacter: (id: string) =>
+    call(`/shared-characters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** 내가 등록한 공유 캐릭터(심사 대기/거절/숨김 상태 포함). */
+  mySharedCharacters: () =>
+    call<{ characters: SharedCharacter[] }>('/me/shared-characters'),
+  /** 즐겨찾기한 공유 캐릭터(공개 상태만). */
+  favoriteCharacters: (offset = 0, limit = 50) =>
+    call<{ characters: SharedCharacter[]; total: number; nextOffset: number | null }>(
+      `/me/favorite-characters?limit=${limit}&offset=${offset}`,
+    ),
+  likeSharedCharacter: (id: string) =>
+    call<{ ok: boolean; liked: boolean; likeCount: number }>(
+      `/shared-characters/${encodeURIComponent(id)}/like`,
+      { method: 'POST', body: {} },
+    ),
+  favoriteSharedCharacter: (id: string) =>
+    call<{ ok: boolean; favorited: boolean; favoriteCount: number }>(
+      `/shared-characters/${encodeURIComponent(id)}/favorite`,
+      { method: 'POST', body: {} },
+    ),
+  reportSharedCharacter: (id: string, reason?: string) =>
+    call<{ ok: boolean; hidden?: boolean; alreadyReported?: boolean }>(
+      `/shared-characters/${encodeURIComponent(id)}/report`,
+      { method: 'POST', body: reason ? { reason } : {} },
+    ),
+  /** 내 복사본 목록. */
+  myCustomCharacters: () =>
+    call<{ characters: MyCustomCharacter[] }>('/me/custom-characters'),
+  /**
+   * 내 복사본 저장(심사 없음). 즐겨찾기/공유 캐릭터 수정본은
+   * sourceSharedCharacterId를 함께 보내 출처를 남기고, 원본은 바뀌지 않는다.
+   * apply=true면 저장과 동시에 내 캐릭터로 적용한다.
+   */
+  createMyCustomCharacter: (
+    data: CustomCharacterData,
+    opts?: { sourceSharedCharacterId?: string | null; apply?: boolean },
+  ) =>
+    call<{ character: MyCustomCharacter; applied: boolean; duplicate?: boolean }>(
+      '/me/custom-characters',
+      {
+        method: 'POST',
+        body: {
+          ...data,
+          ...(opts?.sourceSharedCharacterId
+            ? { sourceSharedCharacterId: opts.sourceSharedCharacterId }
+            : {}),
+          ...(opts?.apply ? { apply: true } : {}),
+        },
+      },
+    ),
+  updateMyCustomCharacter: (id: string, data: CustomCharacterData) =>
+    call<{ character: MyCustomCharacter }>(
+      `/me/custom-characters/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: data },
+    ),
+  deleteMyCustomCharacter: (id: string) =>
+    call(`/me/custom-characters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** 닉네임 동기화. 응답 형태가 달라도 표시 이름을 유연하게 읽는다. */
+  async updateProfile(displayName: string): Promise<string> {
+    const r = await call<Record<string, unknown>>('/me/profile', {
+      method: 'PUT', body: { displayName },
+    });
+    const user = (r.user ?? {}) as Record<string, unknown>;
+    const name =
+      (typeof r.displayName === 'string' && r.displayName) ||
+      (typeof user.displayName === 'string' && user.displayName) ||
+      (typeof user.name === 'string' && user.name) ||
+      displayName;
+    updateStoredUserName(name);
+    return name;
+  },
+  /**
+   * 활동 공유 동기화. 켜면 현재 활동 문구를 보내고, 끄면 share:false만
+   * 보내 서버가 숨기게 한다(문구는 보내지 않는다).
+   */
+  setActivity: (share: boolean, activity?: string) =>
+    call<{ ok: boolean; activityShare: boolean; activity: string | null }>('/me/activity', {
+      method: 'PUT',
+      body: share ? { share: true, activity: activity ?? '' } : { share: false },
+    }),
+  /**
+   * 첨부 업로드: raw body + x-file-name/x-mime-type 헤더,
+   * 대상은 x-group-id 또는 x-recipient-id 중 하나.
+   */
+  async uploadAttachment(
+    file: File,
+    mimeType: string,
+    target: { groupId: string } | { recipientId: string },
+  ): Promise<AttachmentMeta> {
+    const token = loadToken();
+    // 헤더 값은 latin1만 안전하다. 한글 파일명은 인코딩해서 보낸다.
+    const headerName = /^[\x00-\x7f]*$/.test(file.name)
+      ? file.name
+      : encodeURIComponent(file.name);
+    const res = await fetch(BASE + '/attachments', {
+      method: 'POST',
+      headers: {
+        'X-Platform': 'web',
+        'x-file-name': headerName,
+        'x-mime-type': mimeType,
+        ...('groupId' in target
+          ? { 'x-group-id': target.groupId }
+          : { 'x-recipient-id': target.recipientId }),
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+      body: file,
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) throw new ApiError(String(data.error ?? 'upload_failed'), res.status);
+    const meta = parseAttachmentMeta(data);
+    if (!meta) throw new ApiError('upload_failed', res.status);
+    return meta;
+  },
+  /** 첨부 다운로드(인증 필요). blob으로 받아 미리보기/저장에 쓴다. */
+  async downloadAttachment(id: string): Promise<Blob> {
+    const token = loadToken();
+    const res = await fetch(`${BASE}/attachments/${encodeURIComponent(id)}`, {
+      headers: {
+        'X-Platform': 'web',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new ApiError(String(data.error ?? 'download_failed'), res.status);
+    }
+    return res.blob();
+  },
+  async pollEvents(): Promise<ServerEvent[]> {
+    let since = 0;
+    try { since = Number(localStorage.getItem(EVENT_CURSOR_KEY) ?? 0) || 0; } catch { /* 무시 */ }
+    const r = await call<{ events: ServerEvent[] }>(`/events?since=${since}`);
+    r.events = (r.events ?? []).map(normalizeServerEvent);
+    if (r.events.length > 0) {
+      try {
+        localStorage.setItem(EVENT_CURSOR_KEY, String(r.events[r.events.length - 1].id));
+      } catch { /* 무시 */ }
+    }
+    return r.events;
+  },
+  report: (targetId: string, reason: string) =>
+    call('/reports', { method: 'POST', body: { targetId, reason } }),
+  setStatsConsent: (enabled: boolean, mode?: string) =>
+    call('/me/stats-consent', { method: 'PUT', body: { enabled, mode } }),
+  sendAnalytics: (events: { name: string; count: number }[]) =>
+    call('/analytics', { method: 'POST', body: { events } }),
+  // 어드민
+  adminUsers: () => call<{ users: Record<string, unknown>[] }>('/admin/users'),
+  adminStats: () => call<Record<string, unknown>>('/admin/stats'),
+  adminReports: () => call<{ reports: Record<string, unknown>[] }>('/admin/reports'),
+  adminAudit: () => call<{ audit: Record<string, unknown>[] }>('/admin/audit'),
+  adminAction: (id: string, action: 'suspend' | 'unsuspend' | 'delete') =>
+    call(`/admin/users/${id}/${action}`, { method: 'POST', body: {} }),
+  adminResolveReport: (id: number) => call(`/admin/reports/${id}/resolve`, { method: 'POST', body: {} }),
+};
+
+/** 소셜 로그인 시작 주소. 키가 없으면 서버가 503을 주므로 버튼을 비활성화한다. */
+export function socialStartUrl(provider: 'kakao' | 'google'): string {
+  return `${BASE}/auth/oauth/${provider}/start?redirect=${encodeURIComponent(
+    'https://morakmorak.pages.dev/auth-callback')}`;
+}
+
+/** 소셜 로그인 복귀 시 URL의 1회용 코드를 세션으로 교환한다. */
+export async function handleAuthCallback(): Promise<AuthUser | null> {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const loginError = params.get('login_error');
+    if (loginError) {
+      window.history.replaceState(null, '', window.location.pathname);
+      throw new Error(loginError === 'access_denied'
+        ? '로그인을 취소했어요.'
+        : '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
+    }
+    const code = params.get('code');
+    if (!code) return null;
+    const r = await call<{ token: string; user: AuthUser }>('/auth/exchange', {
+      method: 'POST', body: { code },
+    });
+    saveAuth(r.token, r.user);
+    window.history.replaceState(null, '', window.location.pathname);
+    return r.user;
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('로그인')) throw e;
+    return null;
+  }
+}
+
+export const ERROR_MESSAGES: Record<string, string> = {
+  invalid_input: '입력값을 확인해 주세요. 비밀번호는 8자 이상이에요.',
+  email_taken: '이미 가입된 이메일이에요. 로그인해 주세요.',
+  invalid_credentials: '이메일이나 비밀번호가 맞지 않아요.',
+  invalid_recovery_code: '복구 코드가 맞지 않아요.',
+  blocked: '차단 관계라 할 수 없어요.',
+  login_locked: '로그인 시도가 많아 잠시 잠겼어요. 15분 뒤에 다시 해주세요.',
+  join_locked: '그룹코드 입력이 여러 번 틀려 잠시 잠겼어요. 15분 뒤에 다시 해주세요.',
+  rate_limited: '요청이 많아요. 잠시 뒤에 다시 해주세요.',
+  account_suspended: '정지된 계정이에요.',
+  not_found: '찾을 수 없어요. 입력한 내용을 확인해 주세요.',
+  provider_not_configured: '아직 준비 중인 로그인 방식이에요.',
+  unauthorized: '로그인이 필요해요.',
+  sharing_off: '개수 공유를 먼저 켜 주세요.',
+  consent_required: '통계 동의가 필요해요.',
+  visible_limit: '표시 그룹은 최대 2개예요. 다른 그룹 표시를 먼저 꺼 주세요.',
+  group_full: '그룹 정원이 찼어요. 정원 4명이라 본인 외 최대 3명까지 초대할 수 있어요.',
+  member_limit: '그룹 정원이 찼어요. 정원 4명이라 본인 외 최대 3명까지 초대할 수 있어요.',
+  invalid_invite: '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.',
+  invite_invalid: '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.',
+  invite_expired: '그룹코드가 만료됐어요. 방장에게 새 그룹코드를 받아 주세요.',
+  already_member: '이미 이 그룹의 멤버예요.',
+  not_member: '이 그룹의 멤버가 아니에요.',
+  not_owner: '방장만 할 수 있어요.',
+  forbidden: '권한이 없어요.',
+  owner_cannot_leave: '방장은 나가기 대신 그룹을 삭제해 주세요.',
+  group_limit: '만들 수 있는 그룹 수를 넘었어요.',
+  membership_limit: '참여할 수 있는 그룹 수를 넘었어요.',
+  invalid_group_name: '그룹 이름을 확인해 주세요.',
+  invalid_display_name: '닉네임을 확인해 주세요. 1~20자로 지어 주세요.',
+  invalid_name: '닉네임을 확인해 주세요. 1~20자로 지어 주세요.',
+  forbidden_name: '그 닉네임은 쓸 수 없어요. 다른 이름을 골라 주세요.',
+  file_too_large: '파일은 2MB까지 보낼 수 있어요.',
+  unsupported_file_type: '사진·영상·PDF·txt 파일만 보낼 수 있어요.',
+  invalid_file_type: '사진·영상·PDF·txt 파일만 보낼 수 있어요.',
+  upload_failed: '파일을 보내지 못했어요. 연결을 확인해 주세요.',
+  download_failed: '파일을 받지 못했어요. 연결을 확인해 주세요.',
+  daily_character_limit: '공유판 등록은 하루 5개까지예요. 내일 다시 올려 주세요.',
+  character_limit: '저장할 수 있는 캐릭터 수를 넘었어요. 안 쓰는 캐릭터를 먼저 지워 주세요.',
+  favorite_limit: '즐겨찾기는 100개까지예요. 안 쓰는 즐겨찾기를 먼저 풀어 주세요.',
+  source_not_found: '원본 캐릭터를 찾을 수 없어요. 숨김·삭제됐을 수 있어요.',
+  self: '내 캐릭터에는 할 수 없어요.',
+};
+export function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) return ERROR_MESSAGES[e.code] ?? '문제가 생겼어요. 잠시 뒤에 다시 해주세요.';
+  return '네트워크 문제가 생겼어요. 연결을 확인해 주세요.';
+}

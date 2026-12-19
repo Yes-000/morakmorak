@@ -1,0 +1,585 @@
+// 데스크톱 서버 연동 클라이언트.
+//
+// 데스크톱 지원 범위: 이메일 로그인(Account.tsx), 서버 그룹
+// 만들기·가입·나가기·삭제·표시·그룹코드(ServerGroups.tsx),
+// 닉네임·활동 공유 동기화, 선택한 서버 그룹으로의 커졌다 작아지기·
+// 파일 첨부 전송. 서버 채팅 수신(폴링)과 실시간 친구 무대는 아직
+// 데스크톱에 없다 — 받은 파일·메시지는 웹/앱에서 확인한다.
+// 토큰은 렌더러 localStorage에 보관한다. 캐릭터 위치는 보내지 않는다.
+
+import {
+  normalizeAppliedCustomCharacter,
+  normalizePixelCharacter,
+  type AppliedCustomCharacter,
+  type PixelCharacter,
+} from '../shared/customCharacter';
+
+export const API_BASE = 'https://morakmorak-api.minminy1346.workers.dev';
+export const WEB_BASE = 'https://morakmorak.pages.dev';
+export const TOKEN_KEY = 'morakmorak:auth-token';
+export const USER_KEY = 'morakmorak:auth-user';
+export const SERVER_GROUP_KEY = 'morakmorak:server-group-id';
+export const AUTH_CHANGED_EVENT = 'morak:auth-changed';
+
+export interface ServerGroupMember {
+  id: string;
+  name: string;
+  role: string;
+  characterVariant?: string;
+  characterColor?: string;
+  /** 적용 중인 도트 캐릭터. 숨김·삭제됐으면 서버가 null로 내려 프리셋 폴백 */
+  customCharacter?: AppliedCustomCharacter | null;
+  presence?: string;
+  /** 상대가 활동 공유를 켠 경우에만 서버가 내려주는 '○○ 하는 중' 문구. 아니면 null */
+  activity?: string | null;
+}
+
+export interface ServerGroup {
+  id: string;
+  name: string;
+  /** 내 역할('owner'면 방장) */
+  role: string;
+  memberCount: number;
+  capacity: number;
+  visible: boolean;
+  /** 그룹코드 만료 시각(ms). 코드가 없으면 null. 평문 코드는 응답에 없다 */
+  inviteExpiresAt: number | null;
+  members: ServerGroupMember[];
+}
+
+export function loadToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function isLoggedIn(): boolean {
+  return Boolean(loadToken());
+}
+
+async function call(
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+): Promise<Record<string, unknown>> {
+  const token = loadToken();
+  const res = await fetch(API_BASE + path, {
+    method: init.method ?? 'GET',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Platform': 'desktop',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new Error(String(data.error ?? `http_${res.status}`));
+  return data;
+}
+
+/** 닉네임 동기화: PUT /me/profile {displayName} */
+export async function putProfile(displayName: string): Promise<void> {
+  await call('/me/profile', { method: 'PUT', body: { displayName } });
+  // 계정 섹션이 보여주는 저장 사용자 이름도 맞춘다.
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (raw) {
+      const user = JSON.parse(raw) as Record<string, unknown>;
+      user.name = displayName;
+      localStorage.setItem(USER_KEY, JSON.stringify(user));
+    }
+  } catch {
+    /* 표시용 캐시라 실패해도 무시 */
+  }
+}
+
+/** 활동 공유 동기화: PUT /me/activity {share, activity?}. share=false면 서버 문구가 삭제된다. */
+export async function putActivity(share: boolean, activity?: string | null): Promise<void> {
+  await call('/me/activity', {
+    method: 'PUT',
+    body: share && activity ? { share, activity } : { share },
+  });
+}
+
+export interface ActivitySyncState {
+  sharing: boolean;
+  label: string | null;
+}
+
+/**
+ * 서버에 PUT /me/activity를 보내야 하는지 정한다.
+ * - 공유 켜짐: 문구가 바뀔 때 보낸다(처음 켠 경우 포함).
+ * - 공유 켜짐 → 꺼짐 전환: 삭제 PUT을 한 번 보낸다.
+ * - 처음부터 꺼짐(앱 시작 등): 보내지 않는다. 다른 기기에서 켠 공유를
+ *   데스크톱 시작만으로 지우지 않기 위해서다.
+ */
+export function shouldSyncActivity(
+  prev: ActivitySyncState | null,
+  next: ActivitySyncState,
+): boolean {
+  if (next.sharing) return prev === null || !prev.sharing || prev.label !== next.label;
+  return prev !== null && prev.sharing;
+}
+
+/** 서버 그룹 응답 하나를 표시 가능한 모양으로 추린다. 형식이 아니면 null. */
+export function parseServerGroup(item: unknown): ServerGroup | null {
+  if (!item || typeof item !== 'object') return null;
+  const g = item as Record<string, unknown>;
+  if (typeof g.id !== 'string' || typeof g.name !== 'string') return null;
+  const members = Array.isArray(g.members)
+    ? g.members
+        .filter(
+          (m): m is Record<string, unknown> =>
+            Boolean(m) && typeof m === 'object' && typeof (m as Record<string, unknown>).name === 'string',
+        )
+        .map((m) => ({
+          id: typeof m.id === 'string' ? m.id : '',
+          name: String(m.name),
+          role: typeof m.role === 'string' ? m.role : 'member',
+          characterVariant:
+            typeof m.characterVariant === 'string' ? m.characterVariant : undefined,
+          characterColor: typeof m.characterColor === 'string' ? m.characterColor : undefined,
+          customCharacter: normalizeAppliedCustomCharacter(m.customCharacter),
+          presence: typeof m.presence === 'string' ? m.presence : undefined,
+          activity:
+            typeof m.activity === 'string' && m.activity.trim() ? m.activity : null,
+        }))
+    : [];
+  return {
+    id: g.id,
+    name: g.name,
+    role: typeof g.role === 'string' ? g.role : 'member',
+    memberCount: typeof g.memberCount === 'number' ? g.memberCount : members.length,
+    capacity: typeof g.capacity === 'number' ? g.capacity : 4,
+    visible: g.visible !== false,
+    inviteExpiresAt: typeof g.inviteExpiresAt === 'number' ? g.inviteExpiresAt : null,
+    members,
+  };
+}
+
+/** 서버 그룹 목록. 응답 형식이 달라도 표시 가능한 것만 추린다. */
+export async function fetchServerGroups(): Promise<ServerGroup[]> {
+  const r = await call('/groups');
+  const raw = Array.isArray(r.groups) ? r.groups : [];
+  return raw
+    .map(parseServerGroup)
+    .filter((g): g is ServerGroup => g !== null);
+}
+
+/**
+ * 그룹 만들기: POST /groups {name, clientRequestId}.
+ * clientRequestId는 멱등 키라 같은 요청을 다시 보내도 그룹이 하나만 생긴다.
+ * inviteCode 평문은 이 응답에서만 오고, 중복 요청이면 null이다.
+ */
+export async function createServerGroup(
+  name: string,
+  clientRequestId: string,
+): Promise<{ group: ServerGroup; inviteCode: string | null }> {
+  const r = await call('/groups', { method: 'POST', body: { name, clientRequestId } });
+  const group = parseServerGroup(r.group);
+  if (!group) throw new Error('group_missing');
+  return { group, inviteCode: typeof r.inviteCode === 'string' ? r.inviteCode : null };
+}
+
+/** 그룹코드로 가입: POST /groups/join {code} */
+export async function joinServerGroup(code: string): Promise<ServerGroup> {
+  const r = await call('/groups/join', { method: 'POST', body: { code } });
+  const group = parseServerGroup(r.group);
+  if (!group) throw new Error('group_missing');
+  return group;
+}
+
+/** 그룹 삭제(방장만): DELETE /groups/:id */
+export async function deleteServerGroup(id: string): Promise<void> {
+  await call(`/groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** 그룹 나가기: POST /groups/:id/leave (방장이 나가면 승계되거나, 혼자면 삭제된다) */
+export async function leaveServerGroup(id: string): Promise<void> {
+  await call(`/groups/${encodeURIComponent(id)}/leave`, { method: 'POST', body: {} });
+}
+
+/** 화면 표시 토글: PUT /groups/:id/visibility {visible} (표시는 최대 2개) */
+export async function setServerGroupVisibility(id: string, visible: boolean): Promise<void> {
+  await call(`/groups/${encodeURIComponent(id)}/visibility`, {
+    method: 'PUT',
+    body: { visible },
+  });
+}
+
+/** 그룹코드 새로 만들기(방장만): 기존 코드는 쓸 수 없게 된다. */
+export async function rotateGroupInvite(
+  id: string,
+): Promise<{ inviteCode: string; inviteExpiresAt: number | null }> {
+  const r = await call(`/groups/${encodeURIComponent(id)}/invite/rotate`, {
+    method: 'POST',
+    body: {},
+  });
+  if (typeof r.inviteCode !== 'string') throw new Error('invite_missing');
+  return {
+    inviteCode: r.inviteCode,
+    inviteExpiresAt: typeof r.inviteExpiresAt === 'number' ? r.inviteExpiresAt : null,
+  };
+}
+
+/** 그룹코드 폐기(방장만): 그 코드로는 더 가입할 수 없다. */
+export async function revokeGroupInvite(id: string): Promise<void> {
+  await call(`/groups/${encodeURIComponent(id)}/invite`, { method: 'DELETE' });
+}
+
+/** 서버 연결 상태: GET /health */
+export async function checkServerHealth(): Promise<boolean> {
+  try {
+    const r = await call('/health');
+    return r.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 내 캐릭터 커졌다 작아지기를 선택한 서버 그룹에 전송한다. */
+export async function sendGroupGrow(groupId: string): Promise<void> {
+  await call(`/groups/${encodeURIComponent(groupId)}/events`, {
+    method: 'POST',
+    body: { type: 'grow' },
+  });
+}
+
+export interface UploadTarget {
+  groupId?: string;
+  recipientId?: string;
+}
+
+/**
+ * 파일 첨부 업로드: POST /attachments raw body,
+ * headers x-file-name/x-mime-type + x-group-id 또는 x-recipient-id.
+ * 응답에서 첨부 id를 꺼낸다({id}|{attachmentId}|{attachment:{id}}).
+ */
+export async function uploadAttachment(
+  file: File,
+  mimeType: string,
+  target: UploadTarget,
+): Promise<string> {
+  const token = loadToken();
+  const headers: Record<string, string> = {
+    'Content-Type': mimeType,
+    'X-Platform': 'desktop',
+    'x-file-name': encodeURIComponent(file.name),
+    'x-mime-type': mimeType,
+    ...(token ? { Authorization: 'Bearer ' + token } : {}),
+  };
+  if (target.groupId) headers['x-group-id'] = target.groupId;
+  if (target.recipientId) headers['x-recipient-id'] = target.recipientId;
+  const res = await fetch(API_BASE + '/attachments', {
+    method: 'POST',
+    headers,
+    body: file,
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new Error(String(data.error ?? `http_${res.status}`));
+  const nested =
+    data.attachment && typeof data.attachment === 'object'
+      ? (data.attachment as Record<string, unknown>)
+      : null;
+  const id = data.id ?? data.attachmentId ?? nested?.id;
+  if (typeof id !== 'string' && typeof id !== 'number') {
+    throw new Error('attachment_id_missing');
+  }
+  return String(id);
+}
+
+/** 업로드한 파일을 그룹 이벤트로 보낸다: type:'file', attachmentId. */
+export async function sendGroupFileEvent(groupId: string, attachmentId: string): Promise<void> {
+  await call(`/groups/${encodeURIComponent(groupId)}/events`, {
+    method: 'POST',
+    body: { type: 'file', attachmentId },
+  });
+}
+
+/** 첨부 다운로드: GET /attachments/:id (인증 필요). */
+export async function downloadAttachment(attachmentId: string): Promise<Blob> {
+  const token = loadToken();
+  const res = await fetch(`${API_BASE}/attachments/${encodeURIComponent(attachmentId)}`, {
+    headers: {
+      'X-Platform': 'desktop',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+  });
+  if (!res.ok) throw new Error(`http_${res.status}`);
+  return res.blob();
+}
+
+/** 외부 브라우저로 연다. Electron에서는 메인 프로세스 허용 목록을 거친다. */
+export function openExternal(url: string): void {
+  if (window.morak?.openExternal) window.morak.openExternal(url);
+  else window.open(url, '_blank');
+}
+
+// ---------- 자체 제작(도트) 캐릭터 ----------
+// 계약: 캐릭터 {name,size:14|28|56,palette≤36,pixels size² '.'투명·인덱스 문자}.
+// POST /shared-characters는 심사 대기(pending_review)로 들어가고 승인 뒤에만
+// GET /shared-characters 목록·랭킹에 뜬다. 즐겨찾기 수정은 내 복사본
+// (/me/custom-characters)에만 저장되고 원본은 바뀌지 않는다.
+// 적용은 PUT /me/character {custom:{source:'shared'|'mine',id}}, 해제는
+// {custom:null}, 프리셋 선택은 {variant,color}(서버가 커스텀 적용을 해제).
+
+export type { AppliedCustomCharacter, PixelCharacter };
+
+export interface SharedCharacter extends PixelCharacter {
+  id: string;
+  author: { id: string; name: string };
+  mine: boolean;
+  likeCount: number;
+  favoriteCount: number;
+  liked: boolean;
+  favorited: boolean;
+  /** 좋아요 랭킹 1~3위면 순위, 아니면 null */
+  rank: number | null;
+  /** 본인 캐릭터에만 온다: pending_review|visible|rejected|hidden */
+  status?: string;
+  moderationNote?: string | null;
+  openReportCount?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MyCustomCharacter extends PixelCharacter {
+  id: string;
+  sourceSharedCharacterId: string | null;
+  applied: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function parseSharedCharacter(item: unknown): SharedCharacter | null {
+  if (!item || typeof item !== 'object') return null;
+  const r = item as Record<string, unknown>;
+  const base = normalizePixelCharacter(r);
+  if (!base || typeof r.id !== 'string' || !r.id) return null;
+  const author =
+    r.author && typeof r.author === 'object' ? (r.author as Record<string, unknown>) : {};
+  return {
+    ...base,
+    id: r.id,
+    author: {
+      id: typeof author.id === 'string' ? author.id : '',
+      name: typeof author.name === 'string' ? author.name : '이름 없음',
+    },
+    mine: r.mine === true,
+    likeCount: typeof r.likeCount === 'number' ? r.likeCount : 0,
+    favoriteCount: typeof r.favoriteCount === 'number' ? r.favoriteCount : 0,
+    liked: r.liked === true,
+    favorited: r.favorited === true,
+    rank: typeof r.rank === 'number' ? r.rank : null,
+    status: typeof r.status === 'string' ? r.status : undefined,
+    moderationNote: typeof r.moderationNote === 'string' ? r.moderationNote : null,
+    openReportCount: typeof r.openReportCount === 'number' ? r.openReportCount : undefined,
+    createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
+    updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : 0,
+  };
+}
+
+export function parseMyCustomCharacter(item: unknown): MyCustomCharacter | null {
+  if (!item || typeof item !== 'object') return null;
+  const r = item as Record<string, unknown>;
+  const base = normalizePixelCharacter(r);
+  if (!base || typeof r.id !== 'string' || !r.id) return null;
+  return {
+    ...base,
+    id: r.id,
+    sourceSharedCharacterId:
+      typeof r.sourceSharedCharacterId === 'string' ? r.sourceSharedCharacterId : null,
+    applied: r.applied === true,
+    createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
+    updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : 0,
+  };
+}
+
+function parseCharacterList<T>(
+  raw: unknown,
+  parse: (item: unknown) => T | null,
+): T[] {
+  return (Array.isArray(raw) ? raw : [])
+    .map(parse)
+    .filter((c): c is T => c !== null);
+}
+
+export type SharedCharacterSort = 'latest' | 'likes';
+
+export interface SharedCharacterPage {
+  characters: SharedCharacter[];
+  /** 좋아요 상위 3개(정렬과 무관) */
+  ranking: SharedCharacter[];
+  total: number;
+  nextOffset: number | null;
+}
+
+/** 공유판 목록+랭킹: GET /shared-characters?sort=latest|likes */
+export async function fetchSharedCharacters(
+  sort: SharedCharacterSort,
+  offset = 0,
+): Promise<SharedCharacterPage> {
+  const r = await call(`/shared-characters?sort=${sort}&limit=30&offset=${offset}`);
+  return {
+    characters: parseCharacterList(r.characters, parseSharedCharacter),
+    ranking: parseCharacterList(r.ranking, parseSharedCharacter),
+    total: typeof r.total === 'number' ? r.total : 0,
+    nextOffset: typeof r.nextOffset === 'number' ? r.nextOffset : null,
+  };
+}
+
+/** 내가 등록한 공유 캐릭터(심사 대기·거절·숨김 포함): GET /me/shared-characters */
+export async function fetchMySharedCharacters(): Promise<SharedCharacter[]> {
+  const r = await call('/me/shared-characters');
+  return parseCharacterList(r.characters, parseSharedCharacter);
+}
+
+/** 즐겨찾기 목록: GET /me/favorite-characters */
+export async function fetchFavoriteCharacters(): Promise<SharedCharacter[]> {
+  const r = await call('/me/favorite-characters?limit=60&offset=0');
+  return parseCharacterList(r.characters, parseSharedCharacter);
+}
+
+/** 내 복사본 목록: GET /me/custom-characters */
+export async function fetchMyCustomCharacters(): Promise<MyCustomCharacter[]> {
+  const r = await call('/me/custom-characters');
+  return parseCharacterList(r.characters, parseMyCustomCharacter);
+}
+
+/** 공유판 등록(심사 대기): POST /shared-characters */
+export async function postSharedCharacter(
+  character: PixelCharacter,
+): Promise<SharedCharacter> {
+  const r = await call('/shared-characters', { method: 'POST', body: character });
+  const parsed = parseSharedCharacter(r.character);
+  if (!parsed) throw new Error('character_missing');
+  return parsed;
+}
+
+/** 내 공유 캐릭터 삭제: DELETE /shared-characters/:id */
+export async function deleteSharedCharacter(id: string): Promise<void> {
+  await call(`/shared-characters/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** 좋아요 토글: POST /shared-characters/:id/like */
+export async function toggleSharedLike(
+  id: string,
+): Promise<{ liked: boolean; likeCount: number }> {
+  const r = await call(`/shared-characters/${encodeURIComponent(id)}/like`, {
+    method: 'POST',
+    body: {},
+  });
+  return {
+    liked: r.liked === true,
+    likeCount: typeof r.likeCount === 'number' ? r.likeCount : 0,
+  };
+}
+
+/** 즐겨찾기 토글: POST /shared-characters/:id/favorite */
+export async function toggleSharedFavorite(
+  id: string,
+): Promise<{ favorited: boolean; favoriteCount: number }> {
+  const r = await call(`/shared-characters/${encodeURIComponent(id)}/favorite`, {
+    method: 'POST',
+    body: {},
+  });
+  return {
+    favorited: r.favorited === true,
+    favoriteCount: typeof r.favoriteCount === 'number' ? r.favoriteCount : 0,
+  };
+}
+
+/** 신고: POST /shared-characters/:id/report {reason?} */
+export async function reportSharedCharacter(
+  id: string,
+  reason?: string,
+): Promise<{ alreadyReported: boolean; hidden: boolean }> {
+  const r = await call(`/shared-characters/${encodeURIComponent(id)}/report`, {
+    method: 'POST',
+    body: reason?.trim() ? { reason: reason.trim().slice(0, 200) } : {},
+  });
+  return { alreadyReported: r.alreadyReported === true, hidden: r.hidden === true };
+}
+
+/**
+ * 내 복사본 만들기: POST /me/custom-characters.
+ * 즐겨찾기/공유 캐릭터를 수정한 결과는 sourceSharedCharacterId를 달아
+ * 복사본으로만 저장한다(원본 불변). apply면 바로 내 캐릭터로 적용된다.
+ */
+export async function createMyCustomCharacter(
+  character: PixelCharacter,
+  options: { sourceSharedCharacterId?: string | null; apply?: boolean } = {},
+): Promise<MyCustomCharacter> {
+  const r = await call('/me/custom-characters', {
+    method: 'POST',
+    body: {
+      ...character,
+      ...(options.sourceSharedCharacterId
+        ? { sourceSharedCharacterId: options.sourceSharedCharacterId }
+        : {}),
+      ...(options.apply ? { apply: true } : {}),
+    },
+  });
+  const parsed = parseMyCustomCharacter(r.character);
+  if (!parsed) throw new Error('character_missing');
+  return parsed;
+}
+
+/** 내 복사본 수정: PUT /me/custom-characters/:id (출처는 서버가 유지) */
+export async function updateMyCustomCharacter(
+  id: string,
+  character: PixelCharacter,
+): Promise<MyCustomCharacter> {
+  const r = await call(`/me/custom-characters/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: character,
+  });
+  const parsed = parseMyCustomCharacter(r.character);
+  if (!parsed) throw new Error('character_missing');
+  return parsed;
+}
+
+/** 내 복사본 삭제: DELETE /me/custom-characters/:id (적용 중이었으면 서버가 해제) */
+export async function deleteMyCustomCharacter(id: string): Promise<void> {
+  await call(`/me/custom-characters/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** 커스텀 캐릭터 적용: PUT /me/character {custom:{source,id}} */
+export async function applyCustomCharacter(
+  source: 'shared' | 'mine',
+  id: string,
+): Promise<AppliedCustomCharacter> {
+  const r = await call('/me/character', {
+    method: 'PUT',
+    body: { custom: { source, id } },
+  });
+  const character =
+    r.character && typeof r.character === 'object'
+      ? (r.character as Record<string, unknown>)
+      : {};
+  const applied = normalizeAppliedCustomCharacter(character.custom);
+  if (!applied) throw new Error('character_missing');
+  return applied;
+}
+
+/** 커스텀 적용 해제: PUT /me/character {custom:null} */
+export async function clearCustomCharacter(): Promise<void> {
+  await call('/me/character', { method: 'PUT', body: { custom: null } });
+}
+
+/** 프리셋 선택: PUT /me/character {variant,color} (커스텀 적용이 해제된다) */
+export async function putPresetCharacter(variant: string, color: string): Promise<void> {
+  await call('/me/character', { method: 'PUT', body: { variant, color } });
+}
+
+/**
+ * 서버에 적용된 내 커스텀 캐릭터: GET /me의 user.customCharacter.
+ * 숨김·삭제됐으면 null이라 프리셋으로 폴백한다.
+ */
+export async function fetchMyAppliedCharacter(): Promise<AppliedCustomCharacter | null> {
+  const r = await call('/me');
+  const user =
+    r.user && typeof r.user === 'object' ? (r.user as Record<string, unknown>) : {};
+  return normalizeAppliedCustomCharacter(user.customCharacter);
+}

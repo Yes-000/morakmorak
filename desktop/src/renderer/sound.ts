@@ -28,7 +28,7 @@ function tone(freq: number, at: number, dur: number, volume: number, type: Oscil
   osc.stop(start + dur + 0.02);
 }
 
-export type SoundKind = 'send' | 'receive' | 'poke' | 'throw' | 'hit' | 'greet';
+export type SoundKind = 'send' | 'receive' | 'throw' | 'hit' | 'grow';
 
 export function playSound(kind: SoundKind, enabled: boolean, volume: number): void {
   if (!enabled || volume <= 0) return;
@@ -42,10 +42,6 @@ export function playSound(kind: SoundKind, enabled: boolean, volume: number): vo
       tone(880, 0, 0.14, v, 'sine');
       tone(1174, 0.07, 0.18, v, 'sine');
       break;
-    case 'poke':
-      tone(520, 0, 0.09, v, 'triangle');
-      tone(520, 0.11, 0.09, v, 'triangle');
-      break;
     case 'throw':
       tone(400, 0, 0.16, v * 0.7, 'sine');
       break;
@@ -53,7 +49,7 @@ export function playSound(kind: SoundKind, enabled: boolean, volume: number): vo
       tone(240, 0, 0.14, v, 'triangle');
       tone(180, 0.04, 0.16, v * 0.8, 'triangle');
       break;
-    case 'greet':
+    case 'grow':
       tone(784, 0, 0.12, v, 'sine');
       tone(988, 0.09, 0.12, v, 'sine');
       tone(1318, 0.18, 0.2, v, 'sine');

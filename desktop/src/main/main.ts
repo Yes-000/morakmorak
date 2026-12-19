@@ -7,6 +7,8 @@ import {
   screen,
   nativeImage,
   globalShortcut,
+  powerMonitor,
+  shell,
 } from 'electron';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -20,11 +22,14 @@ import {
   WindowAnchor,
   anchorFromBounds,
   defaultAnchor,
+  isAllowedExternalUrl,
+  isAllowedNavigation,
   isFullscreenCover,
   pickWorkArea,
   stageWindowBounds,
 } from './windowLogic';
-import { ActivitySettings, DEFAULT_SETTINGS, MyActivity } from '../shared/types';
+import { ActivitySettings, DEFAULT_SETTINGS, DisplayInfo, MyActivity } from '../shared/types';
+import { POLL_INTERVAL_MS, PollGate } from './pollGuard';
 
 // 무대는 화면 전체 너비 하단 띠다. 높이는 windowLogic의 STAGE_STRIP_HEIGHT/PANEL_WINDOW_HEIGHT.
 /** 가림 전역 단축키 (OS 공식 API만 사용, 키보드 후킹 없음 §6.5) */
@@ -40,12 +45,33 @@ let alwaysOnTopPref = true;
 const confirmer = new ActivityConfirmer();
 let lastConfirmed: ReturnType<ActivityConfirmer['observe']> = null;
 let pollTimer: NodeJS.Timeout | null = null;
+const pollGate = new PollGate();
+let idleTimer: NodeJS.Timeout | null = null;
 let saveAnchorTimer: NodeJS.Timeout | null = null;
 const hideController = new HideController();
 
 // 스크린샷/개발 확인용: 사용자 데이터 폴더를 분리할 수 있다
 if (process.env.MORAK_USER_DATA) {
   app.setPath('userData', process.env.MORAK_USER_DATA);
+} else {
+  // 표시명을 모락모락→UnM으로 바꿔도(productName) 기존 설정·로그인·기록이
+  // 든 사용자 데이터 폴더는 그대로 쓴다. 폴더명은 내부 식별자로 유지한다.
+  const appData = app.getPath('appData');
+  const legacy = path.join(appData, '모락모락');
+  const candidates = [
+    legacy,
+    path.join(appData, 'morakmorak-desktop'),
+    app.getPath('userData'),
+  ];
+  const existing = candidates.find((dir) => {
+    try {
+      return fs.existsSync(path.join(dir, 'settings.json')) ||
+        fs.existsSync(path.join(dir, 'Local Storage'));
+    } catch {
+      return false;
+    }
+  });
+  app.setPath('userData', existing ?? legacy);
 }
 
 function settingsPath(): string {
@@ -59,7 +85,12 @@ function windowStatePath(): string {
 function loadSettings(): void {
   try {
     const raw = fs.readFileSync(settingsPath(), 'utf-8');
-    settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<ActivitySettings>;
+    // 옛 설정의 allowAppName 같은 제거된 키는 버린다. 공유는 명시적으로 켠 경우에만 true.
+    settings = {
+      sharing: parsed.sharing === true,
+      manualStatus: typeof parsed.manualStatus === 'string' ? parsed.manualStatus : null,
+    };
   } catch {
     settings = { ...DEFAULT_SETTINGS };
   }
@@ -93,6 +124,39 @@ function workAreas(): Rect[] {
   return screen.getAllDisplays().map((d) => d.workArea);
 }
 
+/** 설정 화면 배치·트레이가 함께 쓰는 모니터 목록. current는 앵커가 가리키는 모니터다. */
+function displayInfos(): DisplayInfo[] {
+  if (!anchor) anchor = loadAnchor();
+  const chosen = pickWorkArea(anchor, workAreas(), screen.getPrimaryDisplay().workArea);
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((display, i) => ({
+    id: display.id,
+    label: `모니터 ${i + 1}${display.id === primaryId ? ' (주)' : ''}`,
+    width: display.workArea.width,
+    height: display.workArea.height,
+    primary: display.id === primaryId,
+    current:
+      chosen.x === display.workArea.x &&
+      chosen.y === display.workArea.y &&
+      chosen.width === display.workArea.width &&
+      chosen.height === display.workArea.height,
+  }));
+}
+
+/** 무대를 고른 모니터로 옮긴다(트레이 메뉴와 설정 화면 배치가 같은 경로를 쓴다). */
+function selectDisplay(id: number): DisplayInfo[] {
+  const display = screen.getAllDisplays().find((d) => d.id === id);
+  if (display) {
+    anchor = {
+      right: display.workArea.x + display.workArea.width,
+      bottom: display.workArea.y + display.workArea.height,
+    };
+    positionWindow();
+    refreshTrayMenu();
+  }
+  return displayInfos();
+}
+
 /** 저장된 앵커가 가리키는 모니터의 전체 너비 하단 띠 경계. */
 function currentStageBounds(): Rect {
   if (!anchor) anchor = loadAnchor();
@@ -124,8 +188,8 @@ function saveAnchorSoon(): void {
 function currentActivity(): MyActivity {
   return {
     label: activityLabel(lastConfirmed, settings),
-    previewCategory:
-      lastConfirmed && lastConfirmed.kind === 'known' ? lastConfirmed.category : null,
+    previewLabel:
+      lastConfirmed && lastConfirmed.kind === 'app' ? lastConfirmed.label : null,
     settings,
   };
 }
@@ -226,23 +290,35 @@ function applyVisibility(): void {
 }
 
 async function pollOnce(): Promise<void> {
-  const info = await foregroundInfo(settings.sharing);
+  // in-flight 가드: 이전 PowerShell 폴링이 끝나지 않았으면 이번 차례는
+  // 건너뛴다(프로세스 중첩 방지). 멈춤/재시작 뒤 도착한 오래된
+  // 결과는 버려 상태가 과거로 되돌아가지 않게 한다.
+  const sequence = pollGate.tryBegin();
+  if (sequence === null) return;
+  const sharingAtStart = settings.sharing;
+  try {
+    const info = await foregroundInfo(sharingAtStart);
+    if (!pollGate.isCurrent(sequence)) return;
 
-  // 전체 화면 앱이 앞에 오면 자동으로 숨긴다. 감지 실패 시 아무 일도 하지 않는다.
-  const fullscreen = isFullscreenCover(
-    info.window,
-    screen.getAllDisplays().map((d) => d.bounds),
-  );
-  const wasHidden = hideController.hidden;
-  hideController.observeFullscreen(fullscreen);
-  if (hideController.hidden !== wasHidden) applyVisibility();
+    // 전체 화면 앱이 앞에 오면 자동으로 숨긴다. 감지 실패 시 아무 일도 하지 않는다.
+    const fullscreen = isFullscreenCover(
+      info.window,
+      screen.getAllDisplays().map((d) => d.bounds),
+    );
+    const wasHidden = hideController.hidden;
+    hideController.observeFullscreen(fullscreen);
+    if (hideController.hidden !== wasHidden) applyVisibility();
 
-  if (!settings.sharing) return;
-  // 분류 직후 원본 프로세스명은 버린다. 남는 것은 카테고리/허용 라벨뿐이다.
-  const classification = classifyProcess(info.processName);
-  const before = JSON.stringify(lastConfirmed);
-  lastConfirmed = confirmer.observe(classification, Date.now());
-  if (JSON.stringify(lastConfirmed) !== before) pushActivity();
+    // 폴링 도중 공유가 꺼졌으면 이 결과로 활동을 되살리지 않는다.
+    if (!sharingAtStart || !settings.sharing) return;
+    // 분류 직후 원본 프로세스명은 버린다. 남는 것은 '○○ 하는 중' 문구뿐이다.
+    const classification = classifyProcess(info.processName);
+    const before = JSON.stringify(lastConfirmed);
+    lastConfirmed = confirmer.observe(classification, Date.now());
+    if (JSON.stringify(lastConfirmed) !== before) pushActivity();
+  } finally {
+    pollGate.finish(sequence);
+  }
 }
 
 function startPolling(): void {
@@ -250,15 +326,48 @@ function startPolling(): void {
   // 전체 화면 감지는 활동 공유와 무관하게 Windows에서만 돈다(프로세스 이름은 공유 켜짐일 때만 읽음)
   if (process.platform !== 'win32') return;
   void pollOnce();
-  pollTimer = setInterval(() => void pollOnce(), 2000);
+  pollTimer = setInterval(() => void pollOnce(), POLL_INTERVAL_MS);
 }
 
 function stopPolling(): void {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = null;
+  pollGate.invalidate();
+}
+
+/**
+ * 시스템 전체 무입력 시간(초). 상태 자동 판정(활동중/자리비움/오프라인)에 쓴다.
+ * 활동 공유와 무관하게 항상 읽지만, 오가는 값은 초 단위 숫자뿐이라
+ * 어떤 앱을 쓰는지는 알 수 없다. 실패하면 null — 렌더러는 이 창 안
+ * 상호작용만으로 판정하는 쪽으로 폴백한다.
+ */
+function systemIdleSeconds(): number | null {
+  try {
+    const seconds = powerMonitor.getSystemIdleTime();
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+function pushSystemIdle(): void {
+  const seconds = systemIdleSeconds();
+  if (seconds !== null) win?.webContents.send('morak:system-idle', seconds);
+}
+
+function startIdlePush(): void {
+  stopIdlePush();
+  pushSystemIdle();
+  idleTimer = setInterval(pushSystemIdle, 10_000);
+}
+
+function stopIdlePush(): void {
+  if (idleTimer) clearInterval(idleTimer);
+  idleTimer = null;
 }
 
 function applySettings(patch: Partial<ActivitySettings>): MyActivity {
+  const wasSharing = settings.sharing;
   settings = { ...settings, ...patch };
   saveSettings();
   if (!settings.sharing) {
@@ -266,6 +375,8 @@ function applySettings(patch: Partial<ActivitySettings>): MyActivity {
     lastConfirmed = null;
   }
   pushActivity();
+  // 공유를 켠 순간에는 다음 폴링(최대 5초)을 기다리지 않고 바로 감지한다.
+  if (!wasSharing && settings.sharing) void pollOnce();
   return currentActivity();
 }
 
@@ -308,9 +419,39 @@ function createWindow(): void {
   if (process.platform === 'win32') win.setContentProtection(true);
   positionWindow();
 
-  // 무대는 전체 너비 띠라 드래그로 옮기지 않는다. 모니터 선택은 트레이 메뉴에서 한다.
+  // 무대는 전체 너비 띠라 드래그로 옮기지 않는다. 모니터 선택은 설정 화면 배치와 트레이 메뉴에서 한다.
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+  // 탐색 가드: 무대 창은 자기 화면 밖으로 나가지 않고 새 창도 열지 않는다.
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedNavigation(url, devUrl)) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  if (!devUrl) {
+    // CSP: 패키징된 렌더러는 자기 파일, data/blob 이미지, UnM
+    // API(로그인·그룹·첨부)만 쓴다.
+    // (개발 서버는 HMR 인라인 스크립트 때문에 제외한다.)
+    const csp = [
+      "default-src 'self' file: data: blob:",
+      "script-src 'self' file:",
+      "style-src 'self' file: 'unsafe-inline'",
+      "img-src 'self' file: data: blob:",
+      "font-src 'self' file: data:",
+      "connect-src 'self' file: https://morakmorak-api.minminy1346.workers.dev",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ].join('; ');
+    win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [csp],
+        },
+      });
+    });
+  }
   const query = process.env.MORAK_QUERY ?? (panelOpen ? 'panel=1' : '');
   if (devUrl) {
     void win.loadURL(query ? `${devUrl}?${query}` : devUrl);
@@ -382,54 +523,27 @@ function refreshTrayMenu(): void {
       },
       { type: 'separator' },
       {
-        label: '내 활동 공유',
+        label: '내 활동 공유 (앱 이름, 호버할 때만)',
         type: 'checkbox',
         checked: settings.sharing,
         click: (item) => applySettings({ sharing: item.checked }),
-      },
-      {
-        label: '앱 이름까지 표시 (허용 목록만)',
-        type: 'checkbox',
-        checked: settings.allowAppName,
-        enabled: settings.sharing,
-        click: (item) => applySettings({ allowAppName: item.checked }),
       },
       ...(screen.getAllDisplays().length > 1
         ? [
             { type: 'separator' as const },
             {
               label: '무대 모니터',
-              submenu: screen.getAllDisplays().map((display, i) => {
-                const primary = display.id === screen.getPrimaryDisplay().id;
-                const chosen =
-                  anchor === null
-                    ? null
-                    : pickWorkArea(anchor, workAreas(), screen.getPrimaryDisplay().workArea);
-                const current =
-                  chosen !== null &&
-                  chosen.x === display.workArea.x &&
-                  chosen.y === display.workArea.y &&
-                  chosen.width === display.workArea.width &&
-                  chosen.height === display.workArea.height;
-                return {
-                  label: `모니터 ${i + 1}${primary ? ' (주)' : ''} · ${display.workArea.width}×${display.workArea.height}`,
-                  type: 'radio' as const,
-                  checked: current,
-                  click: () => {
-                    anchor = {
-                      right: display.workArea.x + display.workArea.width,
-                      bottom: display.workArea.y + display.workArea.height,
-                    };
-                    positionWindow();
-                    refreshTrayMenu();
-                  },
-                };
-              }),
+              submenu: displayInfos().map((display) => ({
+                label: `${display.label} · ${display.width}×${display.height}`,
+                type: 'radio' as const,
+                checked: display.current,
+                click: () => selectDisplay(display.id),
+              })),
             },
           ]
         : []),
       { type: 'separator' },
-      { label: '모락모락 종료', click: () => app.quit() },
+      { label: 'UnM 종료', click: () => app.quit() },
     ]),
   );
 }
@@ -438,7 +552,7 @@ function createTray(): void {
   const iconPath = path.join(app.getAppPath(), 'assets', 'icon.png');
   const icon = nativeImage.createFromPath(iconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
-  tray.setToolTip('모락모락 — 결정은 미루고, 옆자리는 지킨다');
+  tray.setToolTip('UnM — 혼자가 아니라, 옆자리에서 함께');
   tray.on('click', () => {
     if (hideController.hidden) {
       hideController.toggleManual();
@@ -455,6 +569,7 @@ app.whenReady().then(() => {
   ipcMain.handle('morak:set-settings', (_e, patch: Partial<ActivitySettings>) =>
     applySettings(patch),
   );
+  ipcMain.handle('morak:get-system-idle', () => systemIdleSeconds());
   ipcMain.on('morak:set-interactive', (_e, interactive: boolean) => {
     win?.setIgnoreMouseEvents(!interactive, { forward: true });
   });
@@ -489,10 +604,24 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.on('morak:quit', () => app.quit());
+  ipcMain.handle('morak:get-displays', () => displayInfos());
+  ipcMain.handle('morak:select-display', (_e, id: unknown) =>
+    typeof id === 'number' ? selectDisplay(id) : displayInfos(),
+  );
+  ipcMain.on('morak:open-external', (_e, url: unknown) => {
+    // 그룹 관리(웹)·소셜 로그인만 기본 브라우저로 연다.
+    if (typeof url === 'string' && isAllowedExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
+  });
 
   createWindow();
   createTray();
   startPolling();
+  startIdlePush();
+  // 잠금 해제·절전 복귀 직후에는 다음 주기를 기다리지 않고 바로 활동중으로 돌아오게 한다
+  powerMonitor.on('unlock-screen', pushSystemIdle);
+  powerMonitor.on('resume', pushSystemIdle);
 
   // 전역 단축키. 등록 실패(다른 앱과 충돌)해도 앱은 계속 동작한다.
   const showWindow = () => {
@@ -554,6 +683,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopPolling();
+  stopIdlePush();
 });
 
 app.on('window-all-closed', () => {

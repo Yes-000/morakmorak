@@ -1,157 +1,110 @@
-// 모락모락 도메인 모델.
-// 기획 기준: MASTER_PLAN — 오늘의 한 칸, 한 땀(돌아온 것에 보상),
-// 저녁 맡기기/아침 받기, 초대(돌아온 날 3일째 제안·거절 시 14일 침묵),
-// 개수 공유 3종(비공개/봉인/공개)과 봉인 카드(다음 날 열람·열람 무알림),
-// 주간 패턴 피드백(미룬 횟수 먼저), 누적 한 땀 기준 시즌 무늬.
+// UnM 도메인 모델.
+// 기본은 친구·회사 동료·연인·가족 캐릭터 메신저다. 감연은 선택 기능인
+// "감연 캠페인"으로, 설정에서 켰을 때만 +1(피웠을 때)/-1(잘못 누른 수정)
+// 카운터와 "요즘의 나" 페이스메이커(최근 14일 기록일의 같은 시각 누적
+// 중앙값과 오늘 개수의 차이가 무대 위 앞뒤 거리)가 나타난다.
+// 한 칸·한 땀·흔들려·미뤘어요·세지 않을래·저녁 접기·봉인 카드는
+// 폐기되어 이 파일에 없다.
 //
-// 서버·계정이 없으므로 초대와 봉인 카드는 링크(URL 해시 페이로드)로 전달한다.
-// 페이로드는 암호화가 아니다 — 링크를 가진 사람은 내용을 풀어볼 수 있다.
-// 봉인은 "다음 날까지 열지 않기로 한 약속"을 화면으로 지키는 장치다.
+// 저장 항목(로컬 전용): 날짜별 +1 시각 목록, 모드, 공유·페이스메이커 토글.
+// 개수는 시각 목록에서 파생한다. 기록이 없는 날은 days에 항목 자체가 없고
+// (미기록 "—"), 기록된 0개비는 times가 빈 배열인 항목으로 구분한다.
 
-export interface Cell {
-  trigger: string;
-  action: string;
-}
+export type QuitMode = 'reduce' | 'quit' | 'messenger';
 
 export interface DayRecord {
   date: string; // YYYY-MM-DD (로컬)
-  count: number | null; // null = 아직 기록 없음 (0개비와 다르다)
-  postponed: number; // 미뤘어요 횟수 — 항상 개수보다 먼저 보여준다
-  uncounted: number; // 세지 않을래(쉼표 기록) — 개수 집계에서 제외
-  stitchGranted: boolean; // 오늘 한 땀을 받았는지 (데스크톱 규격의 stitch와 같은 뜻)
-  folded: boolean; // 저녁 접기 완료
-  slot?: string; // 데스크톱에서 온 이날의 한 칸 문장 (있으면 보존만 한다)
+  /** 그날 +1을 누른 시각(ms epoch) 목록. 빈 배열 = 기록된 0개비. */
+  times: number[];
+  /**
+   * 구버전(개수만 저장하던 시절)에서 옮겨온 개수. 시각을 모르므로
+   * 개수·막대·평균에는 들어가지만 페이스 기준과 발자국에는 들어가지 않는다.
+   */
+  legacyCount?: number;
   updatedAt: number; // 마지막 수정 시각(ms) — 가져오기 병합 기준
 }
 
-/** 개수 공유 모드. 기본은 비공개(never). */
-export type ShareMode = 'never' | 'sealed' | 'open';
-
 export interface Settings {
-  swirl: boolean; // 머리 위 김 한 줄 표시 (기본 켜짐)
-  hide: boolean; // 가림 모드
-  shareMode: ShareMode; // 개수 공유 (기본 비공개)
-  activityShare: boolean; // 활동 공유 (기본 꺼짐 — 허락한 친구에게만, 눌렀을 때만)
+  swirl: boolean; // 머리 위 김 한 줄 표시 (기본 켜짐, 페이스메이커는 항상 없음)
+  hide: boolean; // 가림 모드: 개수 행·발자국·칩 숨김, 페이스메이커 기본 숨김
+  activityShare: boolean; // 활동 공유 (기본 꺼짐)
+  /**
+   * 감연 캠페인 온/오프. 기본 OFF(신규). 켰을 때만 카운터·페이스메이커·
+   * 기록 탭 감연 요소가 보인다. 꺼도 기록은 그대로 보존된다.
+   * 마이그레이션: 이 필드가 없는 기존 저장은 mode로 판정한다
+   * (reduce/quit=켜짐 유지, messenger=꺼짐).
+   */
+  quitCampaign: boolean;
+  /** 캠페인을 켰을 때의 방식 선호(줄이는 연습/끊는 중). 꺼져 있어도 기억한다. */
+  mode: QuitMode;
+  shareCount: boolean; // 친구에게 오늘 개수 보이기 (기본 OFF)
+  pacemaker: boolean; // 요즘의 나 표시 (기본 ON, 감연/금연에서만 의미 있음)
+  pacemakerNameplate: boolean; // 요즘의 나 이름표 표시 (기본 ON)
+  pacemakerInHide: boolean; // 가림 모드에서도 페이스메이커 보이기 (기본 OFF)
 }
 
 export interface Profile {
-  name: string; // 초대 링크에 실리는 이름
-  cushionColor: string; // 방석 색 (캐릭터)
+  name: string;
+  cushionColor: string;
 }
 
 export interface Friend {
   id: string;
   name: string;
   cushionColor: string;
-  message: string | null; // 초대 메시지로 받은 한 줄
+  message: string | null;
   addedAt: string; // YYYY-MM-DD
 }
 
-export interface ReceivedCard {
-  id: string;
-  fromName: string;
-  cushionColor: string;
-  date: string; // 맡긴 날 YYYY-MM-DD
-  count: number | null; // null = 기록이 없는 날 (0개비와 다르다)
-  openAfter: string; // 이 날짜부터 열 수 있다 (봉인: 맡긴 날 다음 날)
-  openAt?: string; // 데스크톱 규격의 열람 시각 ISO (있으면 보존한다)
-  opened: boolean; // 열람 여부는 boolean만. 시각 저장 금지, 보낸 사람에게 알리지 않는다.
-}
-
-export interface InvitePrompt {
-  lastDeclinedAt: string | null; // 마지막 거절 날짜
-  declineCount: number; // 재노출 최대 2회
-}
-
 export interface AppState {
-  cell: Cell; // 오늘의 한 칸
-  tomorrowCell: Cell | null;
-  entrustedLine: string | null; // 어제 맡긴 한 줄 (오늘 아침 받는 것)
-  pendingLine: string | null; // 오늘 저녁 맡긴 한 줄 (내일 아침 받는 것)
   days: Record<string, DayRecord>;
-  totalStitches: number;
   settings: Settings;
   onboardingDone: boolean;
   profile: Profile;
-  friends: Friend[]; // 초대 링크로 등록한 실제 친구 (데모 친구와 분리)
-  // 데스크톱의 친구별 개수 모드(countModes)를 보존한다. 모바일 화면은 전역
-  // settings.shareMode만 보여주지만, 가져온 친구별 모드를 잃지 않기 위한 자리다.
-  countModes?: Record<string, ShareMode>;
-  receivedCards: ReceivedCard[]; // 받은 카드 보관함
-  invitePrompt: InvitePrompt;
+  friends: Friend[]; // 초대 링크로 등록한 실제 친구 (주민과 분리)
 }
 
-export const DEFAULT_CELL: Cell = {
-  trigger: '점심 후 한 개비',
-  action: '물 먼저 마시고 3분 앉아 있기',
-};
-
-export const CELL_PRESETS: Cell[] = [
-  DEFAULT_CELL,
-  { trigger: '출근길 첫 한 개비', action: '물 한 모금 마시고 3분 걷기' },
-  { trigger: '커피와 함께 피우는 한 개비', action: '커피만 먼저 마시고 3분 앉아 있기' },
-  { trigger: '퇴근 후 한 개비', action: '샤워 먼저 하고 3분 앉아 있기' },
-];
-
-export const ENTRUST_PRESETS = [
-  '오늘도 한 칸이면 돼요.',
-  '흔들리면 3분만 앉아 있어요.',
-  '피워도 괜찮아요. 돌아오기만 해요.',
-] as const;
-
-/** 방석 색 3택 (온보딩·초대 캐릭터). */
 export const CUSHION_COLORS = [
   { id: 'cream', label: '크림', color: '#F3E5C8' },
   { id: 'sage', label: '연두', color: '#E4EBE2' },
   { id: 'sky', label: '하늘', color: '#DCE7EF' },
 ] as const;
 
-/** 초대 메시지 프리셋 2종 (MASTER_PLAN §3.7). 개수는 어떤 경로로도 실리지 않는다. */
+/** 초대 메시지 프리셋. 개수는 어떤 경로로도 실리지 않는다. */
 export const INVITE_MESSAGE_PRESETS = [
-  '요즘 점심 후 습관 하나 바꾸는 중인데, 가끔 옆자리 응원만 해줄래? 가입도 답장도 안 해도 돼.',
-  '나 요즘 점심 후 한 개비 미루는 연습 중이야. 개수는 안 보이고, 가끔 방석만 눌러주면 돼.',
+  '옆자리에서 가끔 응원만 해줄래? 가입도 답장도 안 해도 돼.',
+  '캐릭터 메신저 같이 켜둘래? 화면 가장자리에서 가끔 얘기해요.',
 ] as const;
 
-/**
- * 데모 친구. 실제 사람이 아니며, 등록된 친구와 구분해 표시한다.
- * 활동·개수는 실시간 데이터가 아니라 데모 표시다.
- */
-export const DEMO_FRIENDS: { name: string; cushionColor: string; modeText: string }[] = [
-  { name: '서연', cushionColor: '#E4EBE2', modeText: '기록한 만큼, 늦게 공개 (데모)' },
-  { name: '지호', cushionColor: '#DCE7EF', modeText: '금연 유지 중 (데모)' },
-  { name: '민준', cushionColor: '#F3E5C8', modeText: '메신저만 써요 (데모)' },
-];
+export const MODE_LABEL: Record<QuitMode, string> = {
+  reduce: '줄이는 연습 중이에요',
+  quit: '끊는 중이에요',
+  messenger: '캐릭터 메신저',
+};
 
-export function cellSentence(cell: Cell): string {
-  return `${cell.trigger}, ${cell.action}로 했어요.`;
-}
-
-export function emptyDay(date: string): DayRecord {
-  return {
-    date,
-    count: null,
-    postponed: 0,
-    uncounted: 0,
-    stitchGranted: false,
-    folded: false,
-    updatedAt: 0,
-  };
+/** 지금 실제로 보이는 모드. 캠페인이 꺼져 있으면 메신저다. */
+export function effectiveMode(settings: Settings): QuitMode {
+  if (!settings.quitCampaign) return 'messenger';
+  return settings.mode === 'messenger' ? 'reduce' : settings.mode;
 }
 
 export function initialState(): AppState {
   return {
-    cell: DEFAULT_CELL,
-    tomorrowCell: null,
-    entrustedLine: null,
-    pendingLine: null,
     days: {},
-    totalStitches: 0,
-    settings: { swirl: true, hide: false, shareMode: 'never', activityShare: false },
+    settings: {
+      swirl: true,
+      hide: false,
+      activityShare: false,
+      quitCampaign: false, // 신규 기본 OFF — 메신저가 기본이다
+      mode: 'reduce',
+      shareCount: false,
+      pacemaker: true,
+      pacemakerNameplate: true,
+      pacemakerInHide: false,
+    },
     onboardingDone: false,
     profile: { name: '', cushionColor: CUSHION_COLORS[0].color },
     friends: [],
-    receivedCards: [],
-    invitePrompt: { lastDeclinedAt: null, declineCount: 0 },
   };
 }
 
@@ -179,108 +132,532 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((parse(b) - parse(a)) / 86_400_000);
 }
 
-function withDay(
-  state: AppState,
-  date: string,
-  patch: Partial<DayRecord>,
-  now = Date.now(),
-): AppState {
-  const day = state.days[date] ?? emptyDay(date);
+/** 주말(토·일)인지. 평일/주말 페이스 분리용. */
+export function isWeekend(date: string): boolean {
+  const [y, m, d] = date.split('-').map(Number);
+  const day = new Date(y, m - 1, d, 12).getDay();
+  return day === 0 || day === 6;
+}
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
+export function weekdayLabel(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return WEEKDAYS[new Date(y, m - 1, d, 12).getDay()];
+}
+
+// ---------------------------------------------------------------- 카운터
+// 규칙(QUIT_PLAN §5.5): -1 하한 0, 오늘만 수정, -1은 가장 최근 +1 시각
+// 삭제, 소급 입력 없음, 로컬 자정 리셋, 미기록과 0 구분, 상한 없음.
+// 연타 방지(0.8초)는 UI가 pressGate로 막는다. 길게 눌러도 연속 증가 없음.
+
+export const PRESS_COOLDOWN_MS = 800;
+
+/** 같은 버튼을 누른 뒤 0.8초 안에는 다시 누를 수 없다. */
+export function pressGate(lastPressAt: number, now: number): boolean {
+  return now - lastPressAt >= PRESS_COOLDOWN_MS;
+}
+
+/** 그날 개수. 기록이 없으면 null(미기록), 기록된 0이면 0. */
+export function countOfDay(state: AppState, date: string): number | null {
+  const rec = state.days[date];
+  if (!rec) return null;
+  return rec.times.length + (rec.legacyCount ?? 0);
+}
+
+export function todayCount(state: AppState, now = new Date()): number | null {
+  return countOfDay(state, todayKey(now));
+}
+
+/** +1. 지금 시각으로만 찍힌다(소급 없음). 자정이 지나면 새 날짜에 쌓인다. */
+export function recordPlus(state: AppState, nowMs = Date.now()): AppState {
+  const date = todayKey(new Date(nowMs));
+  const rec = state.days[date] ?? { date, times: [], updatedAt: 0 };
   return {
     ...state,
-    days: { ...state.days, [date]: { ...day, ...patch, updatedAt: now } },
-  };
-}
-
-/**
- * 하루 첫 돌아옴에 한 땀을 지급한다 (하루 최대 1개, 피워도 회수 없음).
- * 자리 지키기 시작 또는 저녁 접기 완료 중 먼저 일어난 쪽에서 지급된다.
- */
-export function grantStitchIfFirstReturn(
-  state: AppState,
-  date: string,
-  now = Date.now(),
-): { state: AppState; granted: boolean } {
-  const day = state.days[date] ?? emptyDay(date);
-  if (day.stitchGranted) return { state, granted: false };
-  const next = withDay(state, date, { stitchGranted: true }, now);
-  return { state: { ...next, totalStitches: state.totalStitches + 1 }, granted: true };
-}
-
-/** +1 기록. 배경 숫자만 갱신한다. 소용돌이·활동 표시는 바뀌지 않는다. */
-export function recordPlus(state: AppState, date: string, now = Date.now()): AppState {
-  const day = state.days[date] ?? emptyDay(date);
-  return withDay(state, date, { count: (day.count ?? 0) + 1 }, now);
-}
-
-export function undoPlus(state: AppState, date: string, now = Date.now()): AppState {
-  const day = state.days[date];
-  if (!day || day.count === null || day.count <= 0) return state;
-  return withDay(state, date, { count: day.count - 1 }, now);
-}
-
-/** 미뤘어요. 세는 대상을 흡연에서 저항으로 옮긴다. */
-export function recordPostponed(state: AppState, date: string, now = Date.now()): AppState {
-  const day = state.days[date] ?? emptyDay(date);
-  return withDay(state, date, { postponed: day.postponed + 1 }, now);
-}
-
-/** 이건 세지 않을래. 쉼표 기록으로 남기되 개수 집계에서는 제외한다. */
-export function recordUncounted(state: AppState, date: string, now = Date.now()): AppState {
-  const day = state.days[date] ?? emptyDay(date);
-  return withDay(state, date, { uncounted: day.uncounted + 1 }, now);
-}
-
-export function changeCell(state: AppState, cell: Cell): AppState {
-  return { ...state, cell };
-}
-
-/**
- * 저녁 접기: 오늘을 사실만으로 접고, 내일 한 칸과 내일의 나에게 한 줄을 맡긴다.
- * 한 줄을 건너뛰면 어제 문장을 이월한다(빈손인 아침 없음).
- * 오늘 첫 돌아옴이면 한 땀을 지급한다.
- */
-export function foldEvening(
-  state: AppState,
-  date: string,
-  tomorrowCell: Cell,
-  line: string | null,
-  now = Date.now(),
-): { state: AppState; granted: boolean } {
-  const { state: grantedState, granted } = grantStitchIfFirstReturn(state, date, now);
-  const folded = withDay(grantedState, date, { folded: true }, now);
-  return {
-    state: {
-      ...folded,
-      tomorrowCell,
-      pendingLine: line ?? state.entrustedLine ?? ENTRUST_PRESETS[0],
+    days: {
+      ...state.days,
+      [date]: { ...rec, times: [...rec.times, nowMs], updatedAt: nowMs },
     },
-    granted,
   };
 }
 
 /**
- * 아침 받기: 날짜가 바뀌었으면 어제 맡긴 한 줄과 내일 한 칸을 오늘로 가져온다.
- * 아침은 의무가 아니라 수신이다 — 완료 표시나 카운트를 붙이지 않는다.
+ * -1. 잘못 누른 개수 수정용. 오늘 것만, 0 아래로는 내려가지 않고,
+ * 가장 최근 +1 시각이 함께 지워진다. 미기록인 오늘은 그대로 미기록이다.
  */
-export function receiveMorning(state: AppState, date: string): AppState {
-  const lastDate = Object.keys(state.days).sort().at(-1);
-  if (!lastDate || lastDate >= date) return state;
-  if (!state.pendingLine && !state.tomorrowCell) return state;
+export function recordMinus(state: AppState, nowMs = Date.now()): AppState {
+  const date = todayKey(new Date(nowMs));
+  const rec = state.days[date];
+  if (!rec) return state;
+  if (rec.times.length > 0) {
+    return {
+      ...state,
+      days: {
+        ...state.days,
+        [date]: { ...rec, times: rec.times.slice(0, -1), updatedAt: nowMs },
+      },
+    };
+  }
+  if ((rec.legacyCount ?? 0) > 0) {
+    return {
+      ...state,
+      days: {
+        ...state.days,
+        [date]: { ...rec, legacyCount: (rec.legacyCount ?? 0) - 1, updatedAt: nowMs },
+      },
+    };
+  }
+  return state; // 기록된 0에서 -1은 무반응
+}
+
+/** 오늘 +1 시각 목록(발자국용). 미기록이면 빈 배열. */
+export function todayTimes(state: AppState, now = new Date()): number[] {
+  return state.days[todayKey(now)]?.times ?? [];
+}
+
+/** 마지막 개비로부터 지난 시간(ms). 오늘 기록이 없으면 null. */
+export function sinceLastMs(state: AppState, nowMs = Date.now()): number | null {
+  const times = todayTimes(state, new Date(nowMs));
+  if (times.length === 0) return null;
+  return Math.max(0, nowMs - times[times.length - 1]);
+}
+
+/** "1시간 20분" / "20분" / "방금" 표기. */
+export function formatSince(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return '방금';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}분`;
+  return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+}
+
+// ---------------------------------------------------------------- 페이스
+// 기준 곡선: 최근 14일(오늘 제외) 기록일들의 "같은 시각까지의 누적 개수".
+// 평일/주말 하드 스위치는 없앴다(PLAN_ADDITIONS 1-3): 같은 종류 표본
+// 수로 가중한 블렌딩(blendBaseline)으로, 같은 종류가 3일째 되는 날에도
+// 기준이 점프하지 않는다. 기록일 3일 미만이면
+// 기준이 없고 요즘의 나는 무대에 등장하지 않는다(기록 3일 쌓이면 등장).
+// 미기록일 제외, 기록된 0 포함. 기준 0이면 옆에서 졸고, 7일 이어지면 퇴장.
+
+export type PaceStatus = 'insufficient' | 'active' | 'retired';
+
+/**
+ * 요즘의 나 자세(PLAN_ADDITIONS 1-2). diff = 기준 - 오늘.
+ * - 'ahead': diff >= 1, 내 앞에서 걷는다(기존 거리 규칙).
+ * - 'beside': -1 < diff < 1, 나란히 걷는다.
+ * - 'sit': diff <= -1(내가 앞섬), 옆에서 앉아 쉰다. 뒤로 물러나거나
+ *   색·표정이 바뀌지 않는다.
+ */
+export type PacePosture = 'ahead' | 'beside' | 'sit';
+
+/** 자세 경계 히스테리시스 폭. 경계 근처에서 앉았다 일어났다 하지 않는다. */
+export const PACE_POSTURE_HYSTERESIS = 0.25;
+
+/**
+ * 자세 판정. prev를 주면 경계에 0.25 히스테리시스를 적용한다:
+ * 앉기는 diff <= -1에서 들어가고 diff > -0.75에서야 풀리며,
+ * 앞서 걷기는 diff >= 1에서 들어가고 diff < 0.75에서야 풀린다.
+ */
+export function pacePosture(diff: number, prev?: PacePosture | null): PacePosture {
+  const h = PACE_POSTURE_HYSTERESIS;
+  if (prev === 'sit' && diff <= -1 + h) return 'sit';
+  if (prev === 'ahead' && diff >= 1 - h) return 'ahead';
+  if (diff <= -1) return 'sit';
+  if (diff >= 1) return 'ahead';
+  return 'beside';
+}
+
+/** 기준 범위 표기(사분위 기반). 거짓 정밀도를 피하려고 범위로만 말한다. */
+export interface PaceRange {
+  low: number;
+  high: number;
+}
+
+export interface Pace {
+  status: PaceStatus;
+  /** 요즘 이쯤 기준 개수(블렌딩값, 소수 가능). 미등장/퇴장이면 null. */
+  baseline: number | null;
+  /** 기준의 범위 표기. baseline이 null이면 null. */
+  range: PaceRange | null;
+  /** 최근 14일 중 페이스 계산에 쓸 수 있는 기록일 수. */
+  recordedDays: number;
+  /** 블렌딩에 쓴 날 수(기록일 전부). */
+  usedDays: number;
+  /** 오늘 개수(미기록이면 0으로 본다). */
+  todayCount: number;
+  /**
+   * 진행 방향 앞 거리(캐릭터 너비 단위). 개수 차가 양수일 때만 그만큼
+   * 앞(1개비 = 너비 1, 상한 4너비)이고, 동률·앞섬이면 0이다.
+   * placement.aheadWidths와 같다.
+   */
+  gapWidths: number;
+  /** 기준이 0이라 옆에 앉아 조는 상태. */
+  dozing: boolean;
+  /** 자세(앉기/나란히/앞서 걷기). 기준이 없으면 'sit'(무대 미등장). */
+  posture: PacePosture;
+  /** 무대 배치: 앞 거리와 안쪽 옆 거리(너비 단위). pacePlacement 참조. */
+  placement: PacePlacement;
+}
+
+export interface PacePlacement {
+  /** 진행 방향 앞 거리(너비 단위). 차이>0일 때만 양수, 상한 4. */
+  aheadWidths: number;
+  /**
+   * 화면 안쪽 옆 거리(너비 단위). 동률·앞섬이면 1(완전히 옆),
+   * 차이 0.5면 sqrt(1-0.5²)만큼 비켜 몸통 겹침을 피하고,
+   * 차이 1 이상이면 0(같은 줄에서 앞)이다.
+   */
+  sideWidths: number;
+}
+
+/**
+ * 거리 매핑(3플랫폼 통일): 동률·앞섬 = 옆(side 1, 앞 0),
+ * 차이>0일 때만 진행 방향으로 차이만큼 앞(1개비=1너비, 상한 4).
+ * 차이 0~1 구간은 원호를 따라 옆에서 앞으로 옮겨 가므로 앞 거리는
+ * 단조 증가하고, 중심 거리가 1너비 아래로 줄지 않아 몸통이 겹치지 않는다.
+ */
+export function pacePlacement(baseline: number, today: number | null): PacePlacement {
+  const diff = baseline - (today ?? 0);
+  if (diff <= 0) return { aheadWidths: 0, sideWidths: 1 };
   return {
-    ...state,
-    entrustedLine: state.pendingLine ?? state.entrustedLine,
-    pendingLine: null,
-    cell: state.tomorrowCell ?? state.cell,
-    tomorrowCell: null,
+    aheadWidths: Math.min(PACE_MAX_GAP_WIDTHS, diff),
+    sideWidths: diff >= 1 ? 0 : Math.sqrt(Math.max(0, 1 - diff * diff)),
   };
 }
 
-// ---------------------------------------------------------------- 온보딩
+export const PACE_WINDOW_DAYS = 14;
+export const PACE_MIN_DAYS = 3;
+export const PACE_MAX_GAP_WIDTHS = 4;
+export const PACE_RETIRE_ZERO_DAYS = 7;
 
-/** 온보딩 완료: 고른 첫 한 칸을 오늘의 한 칸으로 확정하고 완료 상태를 저장한다. */
-export function completeOnboarding(state: AppState, cell: Cell): AppState {
-  return { ...state, cell, onboardingDone: true };
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** 선형 보간 분위수(q=0..1). */
+function quantile(values: number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0];
+  const pos = q * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(sorted.length - 1, lo + 1);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * 기준 범위: 기록일 누적값 분포의 1·3사분위를 정수 범위로 넓히고,
+ * 기준 ±1의 최소 폭을 보장한다(예: 기준 5 → 4~6). 하한은 0 아래로
+ * 내려가지 않는다.
+ */
+export function paceRange(baseline: number, cumulativeValues: number[]): PaceRange {
+  const q1 = cumulativeValues.length ? quantile(cumulativeValues, 0.25) : baseline;
+  const q3 = cumulativeValues.length ? quantile(cumulativeValues, 0.75) : baseline;
+  const low = Math.max(0, Math.floor(Math.min(q1, baseline - 1)));
+  let high = Math.ceil(Math.max(q3, baseline + 1));
+  if (high - low < 1) high = low + 1;
+  return { low, high };
+}
+
+/**
+ * 평일/주말 표본 수 가중 블렌딩. 같은 종류(오늘과 같은 평일/주말) 표본이
+ * 쌓일수록 그쪽 중앙값의 비중이 커진다: alpha = n_same / (n_same + 1).
+ * 표본 1일이면 절반, 3일이면 3/4, 9일이면 9/10을 같은 종류에서 가져온다.
+ * 하드 스위치가 없어 같은 종류가 3일째 되는 날에도 기준이 점프하지 않고,
+ * 다른 종류 표본이 많다는 이유만으로 오늘 종류의 패턴이 묻히지 않는다.
+ * 한쪽 표본이 없으면 있는 쪽 중앙값 그대로다.
+ */
+export function blendBaseline(sameKind: number[], otherKind: number[]): number {
+  if (sameKind.length === 0) return median(otherKind);
+  if (otherKind.length === 0) return median(sameKind);
+  const alpha = sameKind.length / (sameKind.length + 1);
+  return alpha * median(sameKind) + (1 - alpha) * median(otherKind);
+}
+
+/** 자정부터 지난 ms. 같은 시각 누적 비교용. */
+function msOfDay(d: Date): number {
+  return (
+    ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 +
+    d.getMilliseconds()
+  );
+}
+
+/**
+ * 페이스 계산에 쓸 수 있는 날인가.
+ * 기록이 있고, 시각을 모르는 구버전 개수(legacyCount)가 섞이지 않은 날만.
+ * 기록된 0개비(times 빈 배열)는 포함한다.
+ */
+function paceEligible(rec: DayRecord | undefined): rec is DayRecord {
+  return !!rec && !(rec.legacyCount && rec.legacyCount > 0);
+}
+
+/** 특정 날짜·시각 기준(블렌딩). 기록일 부족이면 baseline null. */
+function baselineAt(
+  days: Record<string, DayRecord>,
+  date: string,
+  atMsOfDay: number,
+): {
+  baseline: number | null;
+  range: PaceRange | null;
+  recordedDays: number;
+  usedDays: number;
+} {
+  const eligible: { date: string; cumulative: number }[] = [];
+  for (let i = 1; i <= PACE_WINDOW_DAYS; i++) {
+    const d = addDays(date, -i);
+    const rec = days[d];
+    if (!paceEligible(rec)) continue;
+    const cumulative = rec.times.filter((t) => msOfDay(new Date(t)) <= atMsOfDay).length;
+    eligible.push({ date: d, cumulative });
+  }
+  if (eligible.length < PACE_MIN_DAYS) {
+    return { baseline: null, range: null, recordedDays: eligible.length, usedDays: 0 };
+  }
+  const weekend = isWeekend(date);
+  const sameKind = eligible.filter((e) => isWeekend(e.date) === weekend).map((e) => e.cumulative);
+  const otherKind = eligible.filter((e) => isWeekend(e.date) !== weekend).map((e) => e.cumulative);
+  const baseline = blendBaseline(sameKind, otherKind);
+  return {
+    baseline,
+    range: paceRange(baseline, eligible.map((e) => e.cumulative)),
+    recordedDays: eligible.length,
+    usedDays: eligible.length,
+  };
+}
+
+/**
+ * 지금 시각의 페이스. prevPosture를 넘기면 자세 경계 히스테리시스가
+ * 적용된다(호출 쪽이 직전 자세를 보관한다).
+ */
+export function computePace(
+  state: AppState,
+  now = new Date(),
+  prevPosture?: PacePosture | null,
+): Pace {
+  const today = todayKey(now);
+  const count = countOfDay(state, today) ?? 0;
+  const at = msOfDay(now);
+  const { baseline, range, recordedDays, usedDays } = baselineAt(state.days, today, at);
+  if (baseline === null) {
+    return {
+      status: 'insufficient',
+      baseline: null,
+      range: null,
+      recordedDays,
+      usedDays,
+      todayCount: count,
+      gapWidths: 0,
+      dozing: false,
+      posture: 'sit',
+      placement: { aheadWidths: 0, sideWidths: 1 },
+    };
+  }
+  // 졸기·퇴장 판정(QUIT_PLAN §2.4): 기준이 0이면 옆에 앉아 졸고,
+  // 그 상태가 오늘 포함 7일 이어지면 조용히 퇴장한다.
+  if (baseline === 0) {
+    let zeroStreak = true;
+    for (let i = 1; i < PACE_RETIRE_ZERO_DAYS; i++) {
+      const past = baselineAt(state.days, addDays(today, -i), at);
+      if (past.baseline !== 0) {
+        zeroStreak = false;
+        break;
+      }
+    }
+    if (zeroStreak) {
+      return {
+        status: 'retired',
+        baseline: null,
+        range: null,
+        recordedDays,
+        usedDays,
+        todayCount: count,
+        gapWidths: 0,
+        dozing: false,
+        posture: 'sit',
+        placement: { aheadWidths: 0, sideWidths: 1 },
+      };
+    }
+  }
+  const placement = pacePlacement(baseline, count);
+  return {
+    status: 'active',
+    baseline,
+    range,
+    recordedDays,
+    usedDays,
+    todayCount: count,
+    gapWidths: placement.aheadWidths,
+    dozing: baseline === 0,
+    posture: baseline === 0 ? 'sit' : pacePosture(baseline - count, prevPosture),
+    placement,
+  };
+}
+
+/** 범위 표기 조각. 예: "4~6개비". */
+function rangeText(pace: Pace): string {
+  if (!pace.range) return `${Math.round(pace.baseline ?? 0)}개비`;
+  return `${pace.range.low}~${pace.range.high}개비`;
+}
+
+/** 페이스 한 줄. 예: "오늘 3개비 · 요즘 이쯤 4~6개비". */
+export function paceLine(state: AppState, now = new Date()): string {
+  const pace = computePace(state, now);
+  const today = countOfDay(state, todayKey(now));
+  const todayText = today === null ? '오늘 —' : `오늘 ${today}개비`;
+  if (pace.status === 'insufficient') {
+    // 공백기(기록 3일 전)에도 주인공 예고로 읽히게 남은 기록일 수를 말한다
+    // (PLAN_MAIN_FEEL I). 무대에는 아무것도 띄우지 않는다(윤곽 부활 금지).
+    const remaining = Math.max(1, PACE_MIN_DAYS - pace.recordedDays);
+    return `요즘의 나까지 기록 ${remaining}일`;
+  }
+  if (pace.status === 'retired' || pace.baseline === null) {
+    return todayText;
+  }
+  return `${todayText} · 요즘 이쯤 ${rangeText(pace)}`;
+}
+
+/**
+ * 페이스메이커 말풍선 한 줄. 예: "요즘 이쯤 4~6개비였어요 · 오늘 3개비".
+ * 범위로만 말해 거짓 정밀도를 만들지 않는다.
+ */
+export function pacemakerBubble(state: AppState, now = new Date()): string {
+  const pace = computePace(state, now);
+  const today = countOfDay(state, todayKey(now));
+  const todayText = today === null ? '오늘 아직 기록이 없어요' : `오늘 ${today}개비`;
+  if (pace.baseline === null) return todayText;
+  return `요즘 이쯤 ${rangeText(pace)}였어요 · ${todayText}`;
+}
+
+// ---------------------------------------------------------------- 그림자 발자국
+// 시간 축 참조점(PLAN_ADDITIONS 1-1). 미니 패널 간격 줄에서 마지막 점
+// 뒤 "요즘 간격"만큼 떨어진 곳에 흐릿한 발자국 하나를 찍는다.
+// 숫자·카운트다운·문구·축하·실패 표시는 없다. 패널 안에서만 보인다.
+
+/** 하루 안 간격 목록(ms). 자정을 넘는 간격은 세지 않는다. */
+function dayIntervals(times: number[]): number[] {
+  const sorted = [...times].sort((a, b) => a - b);
+  const out: number[] = [];
+  for (let i = 1; i < sorted.length; i++) out.push(sorted[i] - sorted[i - 1]);
+  return out;
+}
+
+/**
+ * 요즘 간격(ms). 최근 14일 기록일(오늘 제외)의 일별 중앙 간격들의
+ * 중앙값이다. 기록일이 3일 미만이면 오늘 간격이 2개 이상일 때만
+ * 오늘 간격 중앙값으로 임시 표시한다. 재료가 없으면 null.
+ */
+export function shadowIntervalMs(state: AppState, now = new Date()): number | null {
+  const today = todayKey(now);
+  const dailyMedians: number[] = [];
+  let recordedDays = 0;
+  for (let i = 1; i <= PACE_WINDOW_DAYS; i++) {
+    const rec = state.days[addDays(today, -i)];
+    if (!paceEligible(rec)) continue;
+    recordedDays += 1;
+    const intervals = dayIntervals(rec.times);
+    if (intervals.length > 0) dailyMedians.push(median(intervals));
+  }
+  if (recordedDays >= PACE_MIN_DAYS && dailyMedians.length > 0) {
+    return median(dailyMedians);
+  }
+  if (recordedDays < PACE_MIN_DAYS) {
+    const todayIntervals = dayIntervals(todayTimes(state, now));
+    if (todayIntervals.length >= 2) return median(todayIntervals);
+    return null;
+  }
+  // 기록일은 충분하지만 간격 재료가 없는 경우(하루 1개 이하)도 오늘로 임시.
+  const todayIntervals = dayIntervals(todayTimes(state, now));
+  return todayIntervals.length >= 2 ? median(todayIntervals) : null;
+}
+
+/** 그림자 발자국이 찍힐 시각(ms). 마지막 기록 + 요즘 간격. 없으면 null. */
+export function shadowFootprintAt(state: AppState, now = new Date()): number | null {
+  const times = todayTimes(state, now);
+  if (times.length === 0) return null;
+  const interval = shadowIntervalMs(state, now);
+  if (interval === null) return null;
+  return times[times.length - 1] + interval;
+}
+
+// ---------------------------------------------------------------- 기록 요약
+
+export interface DaySummary {
+  date: string;
+  weekday: string;
+  count: number | null; // null = 미기록
+  times: number[];
+}
+
+/** 최근 n일(오늘 포함) 요약. 오래된 날 → 오늘. */
+export function recentDays(state: AppState, today: string, n: number): DaySummary[] {
+  const out: DaySummary[] = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const date = addDays(today, -i);
+    out.push({
+      date,
+      weekday: weekdayLabel(date),
+      count: countOfDay(state, date),
+      times: state.days[date]?.times ?? [],
+    });
+  }
+  return out;
+}
+
+/**
+ * 평소 평균(QUIT_PLAN §5.4, 3플랫폼 통일): 기록한 날만으로 낸 하루
+ * 평균. 미기록일은 빼고, 진행 중인 오늘도 빼며(지난 기록일이 없으면
+ * 오늘 기록으로 대신한다), 기간 상한은 두지 않는다. 기록이 전혀
+ * 없으면 null.
+ */
+export function recordedAverage(state: AppState, today: string): number | null {
+  const past = Object.keys(state.days)
+    .filter((date) => date < today)
+    .map((date) => countOfDay(state, date))
+    .filter((c): c is number => c !== null);
+  const todayCountValue = countOfDay(state, today);
+  const pool = past.length > 0 ? past : todayCountValue !== null ? [todayCountValue] : [];
+  if (pool.length === 0) return null;
+  return pool.reduce((a, b) => a + b, 0) / pool.length;
+}
+
+// ---------------------------------------------------------------- 온보딩·모드
+
+export function completeOnboarding(state: AppState, mode: QuitMode): AppState {
+  return {
+    ...state,
+    onboardingDone: true,
+    settings: {
+      ...state.settings,
+      // 메신저로 시작하면 캠페인은 꺼진 채로, 감연 방식을 골랐을 때만 켠다.
+      quitCampaign: mode !== 'messenger',
+      mode: mode === 'messenger' ? state.settings.mode : mode,
+    },
+  };
+}
+
+/** 캠페인 방식 선택. reduce/quit를 고르면 캠페인이 켜지고, messenger는 끈다. */
+export function setMode(state: AppState, mode: QuitMode): AppState {
+  return {
+    ...state,
+    settings: {
+      ...state.settings,
+      quitCampaign: mode !== 'messenger',
+      mode: mode === 'messenger' ? state.settings.mode : mode,
+    },
+  };
+}
+
+/** 감연 캠페인 토글. 방식 선호와 기록은 그대로 남는다. */
+export function setQuitCampaign(state: AppState, on: boolean): AppState {
+  if (state.settings.quitCampaign === on) return state;
+  return { ...state, settings: { ...state.settings, quitCampaign: on } };
+}
+
+/** 기록 전체 삭제. 모드·프로필·친구는 남는다(메신저 전환과 구분). */
+export function clearRecords(state: AppState): AppState {
+  return { ...state, days: {} };
 }
 
 // ---------------------------------------------------------------- 링크 페이로드
@@ -312,10 +689,6 @@ function base64UrlText(text: string): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/**
- * 전체 URL·#해시·페이로드만 있는 문자열에서 페이로드를 꺼낸다.
- * 모바일 표준 해시는 #seal=이지만 구 모바일 #card=와 데스크톱 #seal=를 모두 읽는다.
- */
 function extractHashPayload(input: string, keys: string[]): string {
   const text = input.trim();
   for (const key of keys) {
@@ -330,37 +703,13 @@ function extractHashPayload(input: string, keys: string[]): string {
   return text.replace(/^#/, '');
 }
 
-export function isShareMode(v: unknown): v is ShareMode {
-  return v === 'never' || v === 'sealed' || v === 'open';
-}
-
-/**
- * 친구별 모드(데스크톱)를 전역 모드(모바일) 하나로 접을 때 쓰는 규칙.
- * 섞여 있으면 가장 제한적인 쪽(비공개 > 봉인 > 공개)을 골라, 의도보다
- * 더 많이 공개되는 일이 없게 한다.
- */
-export function mostRestrictiveMode(modes: ShareMode[]): ShareMode {
-  if (modes.includes('never')) return 'never';
-  if (modes.includes('sealed')) return 'sealed';
-  return modes.includes('open') ? 'open' : 'never';
-}
-
-/** 데스크톱 한 칸 문장("점심 후 한 개비, 물 먼저…")을 모바일 Cell로 나눈다. */
-export function parseCellString(text: string): Cell {
-  const idx = text.indexOf(', ');
-  if (idx < 0) return { trigger: text.trim(), action: '' };
-  return { trigger: text.slice(0, idx).trim(), action: text.slice(idx + 2).trim() };
-}
-
-export function cellToString(cell: Cell): string {
-  return cell.action ? `${cell.trigger}, ${cell.action}` : cell.trigger;
-}
-
 function makeId(prefix: string, now: number): string {
   return `${prefix}-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 // ---------------------------------------------------------------- 친구 초대
+// 초대 링크는 그대로 둔다(이름·색·메시지만). 개수 공유는 기록 탭 토글
+// 하나로 바뀌었고, 실친구 칩은 서버 이후에만 동작한다.
 
 export interface InvitePayload {
   v: 1;
@@ -369,10 +718,9 @@ export interface InvitePayload {
   name: string;
   cushionColor: string;
   message: string;
-  expiresAt: number; // ms. 링크 만료 72시간 (MASTER_PLAN §3.7)
-  // 데스크톱 규격 별칭. 표준 페이로드는 양쪽 필드를 함께 실어 어느 쪽이든 읽는다.
-  msg: string;
-  exp: string; // expiresAt의 ISO 문자열
+  expiresAt: number; // ms. 링크 만료 72시간
+  msg: string; // 데스크톱 구형식 별칭
+  exp: string;
 }
 
 export const INVITE_TTL_MS = 72 * 60 * 60 * 1000;
@@ -396,11 +744,6 @@ export function makeInvitePayload(
   };
 }
 
-/**
- * 초대 페이로드를 읽는다. 표준 형식과 데스크톱 구형식
- * ({name, msg, exp} — id·색 없음)을 모두 수용하고 표준 모양으로 정규화한다.
- * 전체 URL, #invite= 해시, 페이로드만 있는 문자열을 모두 받는다.
- */
 export function parseInvitePayload(input: string): InvitePayload | null {
   const p = decodePayload<Record<string, unknown>>(extractHashPayload(input, ['invite']));
   if (!p || typeof p !== 'object') return null;
@@ -424,7 +767,6 @@ export function parseInvitePayload(input: string): InvitePayload | null {
   return {
     v: 1,
     kind: 'invite',
-    // id가 없는 데스크톱 초대는 데스크톱과 같은 결정적 id를 만들어 중복 등록을 막는다.
     id:
       typeof p.id === 'string' && p.id
         ? p.id
@@ -447,11 +789,6 @@ export function isInviteExpired(payload: InvitePayload, now = Date.now()): boole
   return now > payload.expiresAt;
 }
 
-/**
- * 초대 링크를 연 사람을 친구로 등록한다. 등록은 이 기기에만 남고,
- * 초대한 사람에게 읽음·등록 여부는 알려지지 않는다(서버가 없다).
- * 같은 초대 id는 중복 등록하지 않는다.
- */
 export function addFriendFromInvite(
   state: AppState,
   payload: InvitePayload,
@@ -468,371 +805,188 @@ export function addFriendFromInvite(
   return { state: { ...state, friends: [...state.friends, friend] }, added: true };
 }
 
-/** 돌아온 날 수 = 한 땀을 받은 날 수. */
-export function returnedDayCount(state: AppState): number {
-  return Object.values(state.days).filter((d) => d.stitchGranted).length;
+// ---------------------------------------------------------------- 심사 데모 seed
+// 심사 데모 모드(?demo=1/#demo) 전용 샘플 기록. 실제 기록을 건드리지 않는다.
+// 데모 시계는 15:00으로 고정·표시되므로(PLAN_ADDITIONS 3-3), seed도
+// 그날 15:00 기준으로 만든다 — 새벽에 열어도 같은 장면이 성립한다.
+// 상태 변형 3종: 뒤처진 날(기준 5·오늘 3) / 나란한 날(기준 5·오늘 5) /
+// 기록 3일 전(기록일 1일, 요즘의 나 미등장). 14일 재생은 기준이 6→5→4로
+// 내려가며 페이스메이커가 가까워지는 래칫 장면이다.
+
+export type DemoVariant = 'behind' | 'beside' | 'insufficient';
+
+/** 데모 시계 고정 시각(15:00)의 Date. */
+export function demoClock(now = new Date()): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 15, 0, 0, 0);
 }
 
-/**
- * 초대 제안 시점 규칙 (MASTER_PLAN §3.7):
- * 돌아온 날 3일째부터 제안하고, 거절하면 14일 침묵, 재노출은 최대 2회.
- * 이미 친구가 있으면 제안하지 않는다.
- */
-export function shouldSuggestInvite(state: AppState, today: string): boolean {
-  if (state.friends.length > 0) return false;
-  if (returnedDayCount(state) < 3) return false;
-  const { lastDeclinedAt, declineCount } = state.invitePrompt;
-  if (declineCount >= 2) return false;
-  if (lastDeclinedAt && daysBetween(lastDeclinedAt, today) < 14) return false;
-  return true;
+function seedDay(date: string, hours: number[]): DayRecord {
+  const [y, m, d] = date.split('-').map(Number);
+  const times = hours
+    .map((h) => new Date(y, m - 1, d, Math.floor(h), Math.round((h % 1) * 60)).getTime())
+    .sort((a, b) => a - b);
+  return { date, times, updatedAt: times[times.length - 1] ?? 0 };
 }
 
-export function declineInvite(state: AppState, today: string): AppState {
-  return {
-    ...state,
-    invitePrompt: {
-      lastDeclinedAt: today,
-      declineCount: state.invitePrompt.declineCount + 1,
-    },
-  };
-}
-
-// ---------------------------------------------------------------- 봉인 카드
-
-export interface CardPayload {
-  v: 1;
-  kind: 'card';
-  id: string;
-  fromName: string;
-  cushionColor: string;
-  date: string; // 맡긴 날
-  count: number | null;
-  openAfter: string; // 이 날짜부터 열 수 있다
-  // 데스크톱 규격 별칭. 표준 페이로드는 양쪽 필드를 함께 싣는다.
-  from: string;
-  openAt: string; // 열 수 있는 시각 ISO
-}
-
-/**
- * 오늘 개수를 카드로 맡긴다.
- * 봉인 모드: 다음 날부터 열 수 있다. 공개 모드: 바로 열 수 있다.
- * 비공개 모드에서는 카드를 만들지 않는다(null).
- */
-export function makeCardPayload(
-  state: AppState,
-  date: string,
-  now = Date.now(),
-): CardPayload | null {
-  const mode = state.settings.shareMode;
-  if (mode === 'never') return null;
-  const day = state.days[date] ?? emptyDay(date);
-  const fromName = state.profile.name.trim() || '옆자리 친구';
-  const openAfter = mode === 'sealed' ? addDays(date, 1) : date;
-  return {
-    v: 1,
-    kind: 'card',
-    id: makeId('card', now),
-    fromName,
-    cushionColor: state.profile.cushionColor,
-    date,
-    count: day.count,
-    openAfter,
-    from: fromName,
-    // 봉인은 openAfter 자정(로컬)부터, 공개는 지금부터 열 수 있다.
-    openAt:
-      mode === 'sealed'
-        ? new Date(`${openAfter}T00:00:00`).toISOString()
-        : new Date(now).toISOString(),
-  };
-}
-
-/**
- * 봉인 카드 페이로드를 읽는다. 표준 #seal=, 구 모바일 #card= 해시를 모두 받고,
- * 데스크톱 구형식({from, date, count, openAt} — id·색 없음)도 수용한다.
- */
-export function parseCardPayload(input: string): CardPayload | null {
-  const p = decodePayload<Record<string, unknown>>(
-    extractHashPayload(input, ['seal', 'card']),
-  );
-  if (!p || typeof p !== 'object') return null;
-  if (p.v !== undefined && p.v !== 1) return null;
-  if (p.kind !== undefined && p.kind !== 'card' && p.kind !== 'seal') return null;
-  const fromName =
-    typeof p.fromName === 'string' && p.fromName.trim()
-      ? p.fromName
-      : typeof p.from === 'string' && p.from.trim()
-        ? p.from
-        : '';
-  const date = typeof p.date === 'string' ? p.date : '';
-  const count = p.count === null || typeof p.count === 'number' ? p.count : undefined;
-  const openAtMs =
-    typeof p.openAt === 'string'
-      ? Date.parse(p.openAt)
-      : typeof p.openAt === 'number'
-        ? p.openAt
-        : NaN;
-  const openAfter =
-    typeof p.openAfter === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.openAfter)
-      ? p.openAfter
-      : Number.isFinite(openAtMs)
-        ? todayKey(new Date(openAtMs))
-        : '';
-  if (!fromName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || count === undefined || !openAfter) {
-    return null;
+/** 15시까지 count개가 쌓이는 시각 배치(8시~14.5시 고르게) + 저녁 extra개. */
+function seedHours(countBy15: number, eveningExtra = 0): number[] {
+  const hours: number[] = [];
+  for (let k = 0; k < countBy15; k++) {
+    hours.push(countBy15 === 1 ? 11 : 8 + (6.5 * k) / (countBy15 - 1));
   }
-  const openAt = Number.isFinite(openAtMs)
-    ? new Date(openAtMs).toISOString()
-    : new Date(`${openAfter}T00:00:00`).toISOString();
-  return {
-    v: 1,
-    kind: 'card',
-    id:
-      typeof p.id === 'string' && p.id
-        ? p.id
-        : `card-${base64UrlText(`${fromName}|${date}|${count}|${openAt}`).slice(0, 16)}`,
-    fromName,
-    cushionColor:
-      typeof p.cushionColor === 'string' && p.cushionColor
-        ? p.cushionColor
-        : typeof p.color === 'string' && p.color
-          ? p.color
-          : CUSHION_COLORS[0].color,
-    date,
-    count,
-    openAfter,
-    from: fromName,
-    openAt,
-  };
+  for (let k = 0; k < eveningExtra; k++) hours.push(17 + k * 1.7);
+  return hours;
 }
 
-/** 받은 카드를 보관함에 넣는다. 같은 카드 id는 중복 보관하지 않는다. */
-export function addReceivedCard(
-  state: AppState,
-  payload: CardPayload,
-): { state: AppState; added: boolean } {
-  if (state.receivedCards.some((c) => c.id === payload.id)) {
-    return { state, added: false };
-  }
-  const card: ReceivedCard = {
-    id: payload.id,
-    fromName: payload.fromName,
-    cushionColor: payload.cushionColor,
-    date: payload.date,
-    count: payload.count,
-    openAfter: payload.openAfter,
-    openAt: payload.openAt,
-    opened: false,
-  };
-  return { state: { ...state, receivedCards: [card, ...state.receivedCards] }, added: true };
-}
+export function demoSeedState(now = new Date(), variant: DemoVariant = 'behind'): AppState {
+  const base = initialState();
+  const at = demoClock(now);
+  const today = todayKey(at);
+  const days: Record<string, DayRecord> = {};
 
-/** 봉인 카드는 openAfter 날짜가 되기 전에는 열 수 없다. */
-export function canOpenCard(card: ReceivedCard, today: string): boolean {
-  return today >= card.openAfter;
-}
-
-/**
- * 카드를 연다. 열 수 없는 날이면 아무 일도 일어나지 않는다.
- * 열람 여부는 보낸 사람에게 통지되지 않는다(통지 경로 자체가 없다).
- */
-export function openCard(state: AppState, cardId: string, today: string): AppState {
-  const card = state.receivedCards.find((c) => c.id === cardId);
-  if (!card || card.opened || !canOpenCard(card, today)) return state;
-  return {
-    ...state,
-    receivedCards: state.receivedCards.map((c) =>
-      c.id === cardId ? { ...c, opened: true } : c,
-    ),
-  };
-}
-
-// ---------------------------------------------------------------- 주간 패턴
-
-export interface WeeklyDay {
-  date: string;
-  weekday: string; // '월' 등
-  hasRecord: boolean; // 기록이 있는 날 (개수 기록 또는 미룸·쉼표·접기 중 하나라도)
-  countRecorded: boolean; // 개수가 기록된 날 (count !== null)
-  postponed: number;
-  count: number | null;
-  stitchGranted: boolean;
-}
-
-export interface WeeklySummary {
-  days: WeeklyDay[]; // 오래된 날 → 오늘
-  postponedTotal: number;
-  recordedDays: number; // 개수 기록이 있는 날 수
-  noRecordDays: number; // 기록 없는 날 수 (0개비와 구분)
-  countTotal: number; // 기록한 날들의 개수 합
-  stitchDays: number;
-  lines: string[]; // 미룬 횟수 먼저, 개수는 뒤. 실패·결핍 문구 없음.
-}
-
-const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
-
-export function weeklySummary(state: AppState, today: string): WeeklySummary {
-  const days: WeeklyDay[] = [];
-  for (let i = 6; i >= 0; i--) {
-    const date = addDays(today, -i);
-    const [y, m, d] = date.split('-').map(Number);
-    const rec = state.days[date];
-    days.push({
-      date,
-      weekday: WEEKDAYS[new Date(y, m - 1, d, 12).getDay()],
-      hasRecord: !!rec && (rec.count !== null || rec.postponed > 0 || rec.uncounted > 0 || rec.folded),
-      countRecorded: !!rec && rec.count !== null,
-      postponed: rec?.postponed ?? 0,
-      count: rec?.count ?? null,
-      stitchGranted: rec?.stitchGranted ?? false,
-    });
-  }
-
-  const postponedTotal = days.reduce((sum, d) => sum + d.postponed, 0);
-  const recordedDays = days.filter((d) => d.countRecorded).length;
-  const noRecordDays = days.filter((d) => !d.hasRecord).length;
-  const countTotal = days.reduce((sum, d) => sum + (d.count ?? 0), 0);
-  const stitchDays = days.filter((d) => d.stitchGranted).length;
-
-  const lines: string[] = [];
-  // 미룬 횟수가 먼저. 0이면 그 문장 자체를 만들지 않는다(결핍 문구 금지).
-  if (postponedTotal > 0) {
-    lines.push(`이번 주 ${postponedTotal}번 미뤘어요.`);
-    const best = [...days].sort((a, b) => b.postponed - a.postponed)[0];
-    if (best.postponed > 0 && postponedTotal > best.postponed) {
-      lines.push(`${best.weekday}요일에 가장 많이 미뤘어요.`);
+  if (variant === 'insufficient') {
+    // 기록일 1일 + 오늘 2개: 요즘의 나는 아직 등장하지 않는다.
+    days[addDays(today, -1)] = seedDay(addDays(today, -1), seedHours(4, 2));
+    days[today] = seedDay(today, [9.5, 13]);
+  } else {
+    // 지난 7일 모두 15시까지 5개(하루 총 7~9개). 평일/주말 블렌딩 어느
+    // 쪽으로 섞여도 기준 5, 범위는 4~6이 된다.
+    const totals = [8, 7, 9, 8, 7, 8, 9];
+    for (let i = 1; i <= 7; i++) {
+      const date = addDays(today, -i);
+      days[date] = seedDay(date, seedHours(5, totals[i - 1] - 5));
     }
+    days[today] =
+      variant === 'beside'
+        ? seedDay(today, seedHours(5))
+        : seedDay(today, [9, 11.5, 14]);
   }
-  if (stitchDays > 0) {
-    lines.push(`${stitchDays}일 돌아와서 한 땀이 쌓였어요.`);
-  }
-  // 개수는 뒤에, 사실만.
-  if (recordedDays > 0) {
-    lines.push(`개수를 기록한 날은 ${recordedDays}일, 그날들은 모두 ${countTotal}개비였어요.`);
-  }
-  if (noRecordDays > 0) {
-    lines.push(`기록 없는 날은 ${noRecordDays}일이에요. 0개비와는 달라요.`);
-  }
-  if (lines.length === 0) {
-    lines.push('이번 주는 조용했어요. 방석은 그대로 있어요.');
-  }
-  lines.push('다음 주도 같은 한 칸이면 충분해요.');
 
-  return { days, postponedTotal, recordedDays, noRecordDays, countTotal, stitchDays, lines };
+  return {
+    ...base,
+    days,
+    onboardingDone: true,
+    profile: { name: '나', cushionColor: base.profile.cushionColor },
+    settings: { ...base.settings, quitCampaign: true, mode: 'reduce' },
+  };
 }
 
-// ---------------------------------------------------------------- 시즌 무늬
-
-export interface SeasonStage {
-  stage: number; // 0~3
-  name: string;
-  threshold: number; // 이 단계가 시작되는 누적 한 땀
+/** 14일 재생 슬라이더의 하루치 장면. */
+export interface DemoReplayFrame {
+  /** 0..13 (재생 몇째 날인지, 0부터) */
+  dayIndex: number;
+  /** 그날 15:00으로 고정한 시각 */
+  at: Date;
+  state: AppState;
+  pace: Pace;
 }
 
-/** 시즌은 날짜가 아니라 누적 한 땀 기준이다. 마감·빈칸·남은 수 표시는 만들지 않는다. */
-export const SEASON_STAGES: SeasonStage[] = [
-  { stage: 0, name: '민무늬 방석', threshold: 0 },
-  { stage: 1, name: '첫 줄무늬 방석', threshold: 7 },
-  { stage: 2, name: '겹무늬 방석', threshold: 21 },
-  { stage: 3, name: '꽃무늬 방석', threshold: 50 },
-];
+export const DEMO_REPLAY_DAYS = 14;
 
-export function seasonStage(totalStitches: number): SeasonStage {
-  let current = SEASON_STAGES[0];
-  for (const s of SEASON_STAGES) {
-    if (totalStitches >= s.threshold) current = s;
+/**
+ * 14일 재생 seed. 슬라이더를 스크럽하면 기준이 6→5→4로 내려가며
+ * 페이스메이커가 가까워지는 래칫 장면이 재생된다. 각 프레임은 그날
+ * 기준이 목표값이 되도록 지난 14일 샘플 기록을 구성한 것이다(저녁
+ * 개수는 날마다 달라 기록 탭 막대는 자연스럽게 흔들린다). 오늘 개수는
+ * 매일 3개로 두어 거리 변화만 보이게 한다.
+ * 효능 증거가 아니라 작동 방식 샘플이다(화면 라벨로 명시한다).
+ */
+export function demoReplayFrame(now = new Date(), dayIndex = 0): DemoReplayFrame {
+  const base = initialState();
+  const today = todayKey(demoClock(now));
+  const start = addDays(today, -(DEMO_REPLAY_DAYS - 1));
+  const clamped = Math.min(DEMO_REPLAY_DAYS - 1, Math.max(0, Math.floor(dayIndex)));
+  const frameDate = addDays(start, clamped);
+  // 프레임별 기준 목표: 6 → 5 → 4.
+  const targetBaseline = [6, 6, 6, 5, 5, 5, 5, 5, 4, 4, 4, 4, 4, 4][clamped];
+  const days: Record<string, DayRecord> = {};
+  for (let i = 1; i <= PACE_WINDOW_DAYS; i++) {
+    const date = addDays(frameDate, -i);
+    // 15시 누적은 목표값, 저녁 개수는 날마다 다르게.
+    days[date] = seedDay(date, seedHours(targetBaseline, 1 + (i % 3)));
   }
-  return current;
+  days[frameDate] = seedDay(frameDate, [9, 11.5, 14]); // 오늘 3개
+  const [y, m, d] = frameDate.split('-').map(Number);
+  const at = new Date(y, m - 1, d, 15, 0, 0, 0);
+  const state: AppState = {
+    ...base,
+    days,
+    onboardingDone: true,
+    profile: { name: '나', cushionColor: base.profile.cushionColor },
+    settings: { ...base.settings, quitCampaign: true, mode: 'reduce' },
+  };
+  return { dayIndex: clamped, at, state, pace: computePace(state, at) };
 }
 
 // ---------------------------------------------------------------- 내보내기 / 가져오기
-//
-// 모바일·데스크톱 공통 표준 (2026-12-17 통일):
-//   내보내기 코드: MORAK1. + base64url(JSON)
-//   초대 해시: #invite=…  /  봉인 해시: #seal=… (구 모바일 #card=도 읽는다)
-// 표준 JSON은 양쪽 필드를 함께 싣는 상위집합이다. 그래서 어느 쪽 파서든
-// 이름·한 칸·개수 모드를 자기 모양으로 읽을 수 있고, 상대 전용 필드도
-// 보존되어 되돌아간다. 구형식(MORAK1.+모바일 상태 그대로,
-// morakmorak:v1:+데스크톱 페이로드)도 양쪽 모두 읽는다.
-//
-// 필드 대응:
-//   한 칸   cell{trigger,action}        <-> settings.cell 문자열
-//   이름    profile.name                <-> settings.myName
-//   방석 색 profile.cushionColor        <-> settings.cushionColor
-//   개수모드 settings.shareMode(전역)    <-> settings.countModes(친구별)
-//   한 땀   totalStitches               <-> stitches
-//   날짜기록 stitchGranted/updatedAt(ms) <-> stitch/updatedAt(ISO)
-//   친구    message                     <-> msg
+// 공통 스키마(3플랫폼 통일): MORAK2. + base64url(JSON)
+//   { v: 2, exportedAt, quit: { mode, shareCount, paceVisible,
+//     records: { 날짜: [시각ms] } }, profile: { name, cushionColor, ... } }
+// profile의 추가 필드(friends·onboardingDone·이름표/가림 토글 등)는
+// 플랫폼별 선택 필드다. 없는 필드는 가져올 때 지금 값을 유지한다.
+// 구 형식도 읽는다: 웹 구형식(최상위 days/settings), 데스크톱 구형식
+// ({v:2, data:{...}}), MORAK1./morakmorak:v1:(개수만 있던 시절 —
+// legacyCount로 보존, 모드는 메신저 전용·공유 OFF로 되돌린다).
+// 검증에 실패하면 null을 돌려준다. 기본값으로 조용히 초기화한 뒤
+// 성공으로 표시하는 경로는 없다.
 
-export const EXPORT_PREFIX = 'MORAK1.';
-export const LEGACY_EXPORT_PREFIX = 'morakmorak:v1:';
-const EXPORT_PREFIXES = [EXPORT_PREFIX, LEGACY_EXPORT_PREFIX] as const;
+export const EXPORT_PREFIX = 'MORAK2.';
+const LEGACY_EXPORT_PREFIXES = ['MORAK1.', 'morakmorak:v1:'] as const;
+const EXPORT_PREFIXES = [EXPORT_PREFIX, ...LEGACY_EXPORT_PREFIXES] as const;
 
-function effectiveCountModes(state: AppState): Record<string, ShareMode> {
-  if (state.countModes && Object.keys(state.countModes).length > 0) {
-    return { ...state.countModes };
-  }
-  const modes: Record<string, ShareMode> = {};
-  for (const f of state.friends) modes[f.id] = state.settings.shareMode;
-  return modes;
-}
-
-/** 전체 상태를 공통 표준 코드(MORAK1.…)로 내보낸다. */
 export function exportCode(state: AppState, now = Date.now()): string {
-  const countModes = effectiveCountModes(state);
-  const friends = state.friends.map((f) => ({ ...f, msg: f.message ?? undefined }));
-  const days: Record<string, unknown> = {};
+  const records: Record<string, number[]> = {};
+  const legacyCounts: Record<string, number> = {};
   for (const [date, rec] of Object.entries(state.days)) {
-    days[date] = {
-      ...rec,
-      stitch: rec.stitchGranted,
-      updatedAt: new Date(rec.updatedAt || 0).toISOString(),
-    };
+    records[date] = [...rec.times].sort((a, b) => a - b);
+    if (rec.legacyCount && rec.legacyCount > 0) legacyCounts[date] = rec.legacyCount;
   }
   const payload = {
-    v: 1,
-    version: 1,
+    v: 2,
     exportedAt: new Date(now).toISOString(),
-    cell: state.cell,
-    tomorrowCell: state.tomorrowCell,
-    entrustedLine: state.entrustedLine,
-    pendingLine: state.pendingLine,
-    days,
-    totalStitches: state.totalStitches,
-    stitches: state.totalStitches,
-    settings: {
-      ...state.settings,
-      cell: cellToString(state.cell),
-      myName: state.profile.name,
-      cushionColor: state.profile.cushionColor,
-      countModes,
-      friends,
+    quit: {
+      // 다른 플랫폼은 mode만 읽으므로 지금 보이는 모드를 싣는다.
+      mode: effectiveMode(state.settings),
+      shareCount: state.settings.shareCount,
+      paceVisible: state.settings.pacemaker,
+      records,
+      // 시각을 모르는 구버전 개수. 공통 스키마 밖 선택 필드라 다른
+      // 플랫폼은 무시하고, 웹끼리는 개수가 보존된다.
+      ...(Object.keys(legacyCounts).length > 0 ? { legacyCounts } : {}),
     },
-    profile: state.profile,
-    friends,
-    countModes,
-    receivedCards: state.receivedCards.map((c) => ({
-      ...c,
-      from: c.fromName,
-      openAt: c.openAt ?? new Date(`${c.openAfter}T00:00:00`).toISOString(),
-    })),
-    invitePrompt: state.invitePrompt,
-    onboardingDone: state.onboardingDone,
-    onboarded: state.onboardingDone,
+    profile: {
+      name: state.profile.name,
+      cushionColor: state.profile.cushionColor,
+      friends: state.friends,
+      onboardingDone: state.onboardingDone,
+      pacemakerNameplate: state.settings.pacemakerNameplate,
+      pacemakerInHide: state.settings.pacemakerInHide,
+      hide: state.settings.hide,
+      quitCampaign: state.settings.quitCampaign,
+      quitModePref: state.settings.mode,
+      swirl: state.settings.swirl,
+      activityShare: state.settings.activityShare,
+    },
   };
   return EXPORT_PREFIX + encodePayload(payload);
 }
 
 function asRecord(v: unknown): Record<string, unknown> {
-  return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  return v && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
 }
 
-function normalizeCell(v: unknown): Cell | null {
-  if (typeof v === 'string' && v.trim()) return parseCellString(v);
-  const r = asRecord(v);
-  if (typeof r.trigger === 'string' && r.trigger.trim()) {
-    return { trigger: r.trigger, action: typeof r.action === 'string' ? r.action : '' };
-  }
-  return null;
+function isRecordValue(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** YYYY-MM-DD이면서 실제로 존재하는 날짜인가. */
+export function isValidDateKey(date: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return false;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return todayKey(dt) === date;
 }
 
 function normalizeFriend(v: unknown): Friend | null {
@@ -854,105 +1008,65 @@ function normalizeFriend(v: unknown): Friend | null {
   };
 }
 
-function normalizeReceivedCard(v: unknown): ReceivedCard | null {
-  const r = asRecord(v);
-  const fromName =
-    typeof r.fromName === 'string' && r.fromName
-      ? r.fromName
-      : typeof r.from === 'string'
-        ? r.from
-        : '';
-  const date = typeof r.date === 'string' ? r.date : '';
-  const count = r.count === null || typeof r.count === 'number' ? r.count : undefined;
-  const openAtMs =
-    typeof r.openAt === 'string' ? Date.parse(r.openAt) : typeof r.openAt === 'number' ? r.openAt : NaN;
-  const openAfter =
-    typeof r.openAfter === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.openAfter)
-      ? r.openAfter
-      : Number.isFinite(openAtMs)
-        ? todayKey(new Date(openAtMs))
-        : '';
-  if (!fromName || !/^\d{4}-\d{2}-\d{2}$/.test(date) || count === undefined || !openAfter) {
-    return null;
+function normalizeDay(date: string, value: unknown): DayRecord | null {
+  const rec = asRecord(value);
+  const updatedAt =
+    typeof rec.updatedAt === 'number'
+      ? rec.updatedAt
+      : typeof rec.updatedAt === 'string'
+        ? Date.parse(rec.updatedAt) || 0
+        : 0;
+  if (Array.isArray(rec.times)) {
+    const times = rec.times
+      .filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+      .sort((a, b) => a - b);
+    const legacyCount =
+      typeof rec.legacyCount === 'number' && rec.legacyCount > 0
+        ? Math.floor(rec.legacyCount)
+        : undefined;
+    return { date, times, ...(legacyCount ? { legacyCount } : {}), updatedAt };
   }
-  const openAt = Number.isFinite(openAtMs)
-    ? new Date(openAtMs).toISOString()
-    : new Date(`${openAfter}T00:00:00`).toISOString();
-  return {
-    id:
-      typeof r.id === 'string' && r.id
-        ? r.id
-        : `card-${base64UrlText(`${fromName}|${date}|${count}|${openAt}`).slice(0, 16)}`,
-    fromName,
-    cushionColor:
-      typeof r.cushionColor === 'string' && r.cushionColor
-        ? r.cushionColor
-        : typeof r.color === 'string' && r.color
-          ? r.color
-          : CUSHION_COLORS[0].color,
-    date,
-    count,
-    openAfter,
-    openAt,
-    opened: r.opened === true,
-  };
+  // 구버전: count만 있다. null이면 미기록이라 항목을 만들지 않는다.
+  if (rec.count === null) return null;
+  if (typeof rec.count === 'number') {
+    const count = Math.max(0, Math.floor(rec.count));
+    return {
+      date,
+      times: [],
+      ...(count > 0 ? { legacyCount: count } : {}),
+      updatedAt,
+    };
+  }
+  return null;
 }
 
-function sanitizeCountModes(v: unknown): Record<string, ShareMode> {
-  const modes: Record<string, ShareMode> = {};
-  for (const [k, mode] of Object.entries(asRecord(v))) {
-    if (isShareMode(mode)) modes[k] = mode;
-  }
-  return modes;
+function isQuitMode(v: unknown): v is QuitMode {
+  return v === 'reduce' || v === 'quit' || v === 'messenger';
 }
 
 /**
- * 저장된/가져온 원본 객체를 현재 스키마로 정규화한다.
- * 모바일 상태, 데스크톱 구형식 페이로드, 공통 표준 페이로드를 모두 수용한다.
- * 기록이 이미 있는 구버전 사용자에게 온보딩을 다시 띄우지 않는다.
+ * 저장된 원본 객체를 현재 스키마로 정규화한다. 항목별로 건너뛴다:
+ * 날짜 키 하나가 깨져도 그 항목만 버리고 나머지 기록·설정은 살린다
+ * (전체 거부 후 빈 상태로 덮어쓰는 사고 방지). 객체 자체가 아니면 null.
+ * 구버전 상태(한 칸·한 땀·봉인 시절)도 수용한다: 기록 개수는
+ * legacyCount로 보존하고, 모드는 메신저 전용으로 시작한다(업데이트로
+ * 감연 층이 갑자기 켜지지 않게).
  */
 export function normalizeState(raw: unknown): AppState | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  if ((r.v !== undefined && r.v !== 1) || (r.version !== undefined && r.version !== 1)) {
-    return null;
-  }
-  if (!r.days || typeof r.days !== 'object') return null;
+  if (!isRecordValue(raw)) return null;
+  const r = raw;
   const base = initialState();
   const settingsRaw = asRecord(r.settings);
   const profileRaw = asRecord(r.profile);
 
   const days: Record<string, DayRecord> = {};
-  for (const [date, value] of Object.entries(r.days as Record<string, unknown>)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-    const rec = asRecord(value);
-    const count = rec.count === null || typeof rec.count === 'number' ? rec.count : undefined;
-    if (count === undefined) return null;
-    const updatedAt =
-      typeof rec.updatedAt === 'number'
-        ? rec.updatedAt
-        : typeof rec.updatedAt === 'string'
-          ? Date.parse(rec.updatedAt) || 0
-          : 0;
-    days[date] = {
-      date,
-      count,
-      postponed: typeof rec.postponed === 'number' ? rec.postponed : 0,
-      uncounted: typeof rec.uncounted === 'number' ? rec.uncounted : 0,
-      stitchGranted: rec.stitchGranted === true || rec.stitch === true,
-      folded: rec.folded === true,
-      ...(typeof rec.slot === 'string' ? { slot: rec.slot } : {}),
-      updatedAt,
-    };
+  if (isRecordValue(r.days)) {
+    for (const [date, value] of Object.entries(r.days)) {
+      if (!isValidDateKey(date)) continue; // 깨진 항목만 건너뛴다
+      const day = normalizeDay(date, value);
+      if (day) days[date] = day;
+    }
   }
-
-  const totalStitches =
-    typeof r.totalStitches === 'number'
-      ? r.totalStitches
-      : typeof r.stitches === 'number'
-        ? r.stitches
-        : 0;
-  const hasRecords = Object.keys(days).length > 0 || totalStitches > 0;
 
   const friendsSource = Array.isArray(r.friends)
     ? r.friends
@@ -963,39 +1077,32 @@ export function normalizeState(raw: unknown): AppState | null {
     .map(normalizeFriend)
     .filter((f): f is Friend => f !== null);
 
-  const countModes = {
-    ...sanitizeCountModes(settingsRaw.countModes),
-    ...sanitizeCountModes(r.countModes),
-  };
-  const shareMode = isShareMode(settingsRaw.shareMode)
-    ? settingsRaw.shareMode
-    : Object.keys(countModes).length > 0
-      ? mostRestrictiveMode(Object.values(countModes))
-      : base.settings.shareMode;
-  // 친구별 모드가 비어 있으면 전역 모드를 친구들에게 펼쳐 보존한다.
-  if (Object.keys(countModes).length === 0) {
-    for (const f of friends) countModes[f.id] = shareMode;
-  }
+  const hasRecords = Object.keys(days).length > 0;
+  const bool = (v: unknown, fallback: boolean) =>
+    typeof v === 'boolean' ? v : fallback;
 
-  const cell =
-    normalizeCell(r.cell) ?? normalizeCell(settingsRaw.cell) ?? base.cell;
-  const invitePromptRaw = asRecord(r.invitePrompt);
-
+  // 마이그레이션: quitCampaign이 없는 기존 저장은 mode로 판정한다.
+  // 감연/금연이던 사용자는 켜진 상태 유지, 메신저 전용은 꺼짐.
+  const legacyMode = isQuitMode(settingsRaw.mode) ? settingsRaw.mode : null;
+  const quitCampaign =
+    typeof settingsRaw.quitCampaign === 'boolean'
+      ? settingsRaw.quitCampaign
+      : legacyMode === 'reduce' || legacyMode === 'quit';
   return {
-    cell,
-    tomorrowCell: normalizeCell(r.tomorrowCell),
-    entrustedLine: typeof r.entrustedLine === 'string' ? r.entrustedLine : null,
-    pendingLine: typeof r.pendingLine === 'string' ? r.pendingLine : null,
     days,
-    totalStitches: Math.max(0, Math.floor(totalStitches)),
     settings: {
-      swirl: typeof settingsRaw.swirl === 'boolean' ? settingsRaw.swirl : base.settings.swirl,
-      hide: typeof settingsRaw.hide === 'boolean' ? settingsRaw.hide : base.settings.hide,
-      shareMode,
-      activityShare:
-        typeof settingsRaw.activityShare === 'boolean'
-          ? settingsRaw.activityShare
-          : base.settings.activityShare,
+      swirl: bool(settingsRaw.swirl, base.settings.swirl),
+      hide: bool(settingsRaw.hide, base.settings.hide),
+      activityShare: bool(settingsRaw.activityShare, base.settings.activityShare),
+      quitCampaign,
+      mode:
+        legacyMode === 'reduce' || legacyMode === 'quit'
+          ? legacyMode
+          : base.settings.mode,
+      shareCount: bool(settingsRaw.shareCount, false),
+      pacemaker: bool(settingsRaw.pacemaker, true),
+      pacemakerNameplate: bool(settingsRaw.pacemakerNameplate, true),
+      pacemakerInHide: bool(settingsRaw.pacemakerInHide, false),
     },
     onboardingDone:
       typeof r.onboardingDone === 'boolean'
@@ -1018,28 +1125,14 @@ export function normalizeState(raw: unknown): AppState | null {
             : base.profile.cushionColor,
     },
     friends,
-    countModes,
-    receivedCards: (Array.isArray(r.receivedCards) ? r.receivedCards : [])
-      .map(normalizeReceivedCard)
-      .filter((c): c is ReceivedCard => c !== null),
-    invitePrompt: {
-      lastDeclinedAt:
-        typeof invitePromptRaw.lastDeclinedAt === 'string'
-          ? invitePromptRaw.lastDeclinedAt
-          : null,
-      declineCount:
-        typeof invitePromptRaw.declineCount === 'number' ? invitePromptRaw.declineCount : 0,
-    },
   };
 }
 
 /**
  * 가져오기 병합 규칙:
  * - 날짜별 기록: 더 최근에 수정된 쪽(updatedAt 큰 쪽) 우선. 같으면 가져온 쪽.
- * - 한 땀 누적: 큰 값 우선 (회수 없음 원칙).
- * - 설정·프로필·한 칸·맡긴 말: 가져온 값 우선.
- * - 친구·받은 카드·친구별 개수 모드: id 기준 합집합(가져온 쪽 우선).
- *   카드 열람 여부는 어느 한쪽이라도 열었으면 열림으로 남는다.
+ * - 설정·프로필: 가져온 값 우선.
+ * - 친구: id 기준 합집합(가져온 쪽 우선).
  * - 온보딩 완료: 어느 한쪽이라도 완료면 완료.
  */
 export function mergeStates(current: AppState, imported: AppState): AppState {
@@ -1050,44 +1143,247 @@ export function mergeStates(current: AppState, imported: AppState): AppState {
       days[date] = rec;
     }
   }
-
   const friendsById = new Map(current.friends.map((f) => [f.id, f]));
   for (const f of imported.friends) friendsById.set(f.id, f);
-
-  const cardsById = new Map(current.receivedCards.map((c) => [c.id, c]));
-  for (const c of imported.receivedCards) {
-    const existing = cardsById.get(c.id);
-    cardsById.set(c.id, existing ? { ...c, opened: c.opened || existing.opened } : c);
-  }
-
   return {
     ...imported,
     days,
-    totalStitches: Math.max(current.totalStitches, imported.totalStitches),
-    settings: imported.settings,
     friends: [...friendsById.values()],
-    // 가져온 쪽에 친구별 모드가 없으면 전역 모드를 모든 친구에게 적용한다.
-    countModes:
-      imported.countModes && Object.keys(imported.countModes).length > 0
-        ? { ...current.countModes, ...imported.countModes }
-        : Object.fromEntries(
-            [...friendsById.keys()].map((id) => [id, imported.settings.shareMode]),
-          ),
-    receivedCards: [...cardsById.values()],
     onboardingDone: current.onboardingDone || imported.onboardingDone,
   };
 }
 
+// ---- 가져오기 엄격 검증 ----
+// 저장값 정규화(normalizeState)와 달리, 가져오기 코드는 구조가 어긋나면
+// 전체를 거부한다. 깨진 코드를 기본값 상태로 바꿔 성공 표시하지 않는다.
+
+function isValidTimes(v: unknown): v is number[] {
+  return (
+    Array.isArray(v) &&
+    v.every((t) => typeof t === 'number' && Number.isFinite(t) && t >= 0)
+  );
+}
+
+function parseExportedAt(v: unknown): number | null {
+  if (typeof v !== 'string') return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** profile 선택 필드 검증. present에 실제로 있던 필드명을 모은다. */
+function parseProfileExtras(
+  profile: Record<string, unknown>,
+): { friends: Friend[]; booleans: Record<string, boolean>; onboardingDone?: boolean } | null {
+  const booleans: Record<string, boolean> = {};
+  for (const key of [
+    'quitCampaign',
+    'pacemakerNameplate',
+    'pacemakerInHide',
+    'pacemakerInConceal',
+    'hide',
+    'swirl',
+    'activityShare',
+  ]) {
+    if (key in profile) {
+      if (typeof profile[key] !== 'boolean') return null;
+      booleans[key] = profile[key] as boolean;
+    }
+  }
+  if ('quitModePref' in profile && !isQuitMode(profile.quitModePref)) return null;
+  let onboardingDone: boolean | undefined;
+  if ('onboardingDone' in profile) {
+    if (typeof profile.onboardingDone !== 'boolean') return null;
+    onboardingDone = profile.onboardingDone;
+  } else if ('onboarded' in profile) {
+    if (typeof profile.onboarded !== 'boolean') return null;
+    onboardingDone = profile.onboarded;
+  }
+  const friends: Friend[] = [];
+  if ('friends' in profile) {
+    if (!Array.isArray(profile.friends)) return null;
+    for (const item of profile.friends) {
+      const friend = normalizeFriend(item);
+      if (!friend) return null;
+      friends.push(friend);
+    }
+  }
+  return { friends, booleans, onboardingDone };
+}
+
+/** 공통 스키마({v:2, quit, profile})를 엄격히 검증해 상태로 만든다. */
+function parseCommonSchema(
+  r: Record<string, unknown>,
+  current: AppState,
+): AppState | null {
+  if (r.v !== 2) return null;
+  const exportedAt = parseExportedAt(r.exportedAt);
+  if (exportedAt === null) return null;
+  if (!isRecordValue(r.quit) || !isRecordValue(r.profile)) return null;
+  const quit = r.quit;
+  const profile = r.profile;
+  if (!isQuitMode(quit.mode)) return null;
+  if (typeof quit.shareCount !== 'boolean') return null;
+  if (typeof quit.paceVisible !== 'boolean') return null;
+  if (!isRecordValue(quit.records)) return null;
+  if (typeof profile.name !== 'string') return null;
+  if ('cushionColor' in profile && typeof profile.cushionColor !== 'string') return null;
+
+  const days: Record<string, DayRecord> = {};
+  for (const [date, times] of Object.entries(quit.records)) {
+    if (!isValidDateKey(date) || !isValidTimes(times)) return null;
+    days[date] = {
+      date,
+      times: [...times].sort((a, b) => a - b),
+      updatedAt: exportedAt,
+    };
+  }
+  if ('legacyCounts' in quit) {
+    if (!isRecordValue(quit.legacyCounts)) return null;
+    for (const [date, count] of Object.entries(quit.legacyCounts)) {
+      if (!isValidDateKey(date)) return null;
+      if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0) return null;
+      const existing = days[date] ?? { date, times: [], updatedAt: exportedAt };
+      days[date] = { ...existing, legacyCount: count };
+    }
+  }
+  const extras = parseProfileExtras(profile);
+  if (!extras) return null;
+  const b = extras.booleans;
+  return {
+    days,
+    settings: {
+      // 코드에 없는 플랫폼별 토글은 지금 값을 유지한다.
+      swirl: b.swirl ?? current.settings.swirl,
+      hide: b.hide ?? current.settings.hide,
+      activityShare: b.activityShare ?? current.settings.activityShare,
+      // 캠페인 토글은 선택 필드. 없으면 가져온 mode로 판정한다
+      // (다른 플랫폼 코드: reduce/quit=켜짐, messenger=꺼짐).
+      quitCampaign: b.quitCampaign ?? quit.mode !== 'messenger',
+      mode:
+        quit.mode === 'reduce' || quit.mode === 'quit'
+          ? quit.mode
+          : isQuitMode(profile.quitModePref) && profile.quitModePref !== 'messenger'
+            ? profile.quitModePref
+            : current.settings.mode,
+      shareCount: quit.shareCount,
+      pacemaker: quit.paceVisible,
+      pacemakerNameplate: b.pacemakerNameplate ?? current.settings.pacemakerNameplate,
+      pacemakerInHide:
+        b.pacemakerInHide ?? b.pacemakerInConceal ?? current.settings.pacemakerInHide,
+    },
+    onboardingDone: extras.onboardingDone ?? current.onboardingDone,
+    profile: {
+      name: profile.name || current.profile.name,
+      cushionColor:
+        typeof profile.cushionColor === 'string' && profile.cushionColor
+          ? profile.cushionColor
+          : current.profile.cushionColor,
+    },
+    friends: extras.friends,
+  };
+}
+
+/** 데스크톱 구형식({v:2, data:{days:{날짜:[ms]}, mode, ...}}) 검증·변환. */
+function parseDesktopLegacy(
+  r: Record<string, unknown>,
+  current: AppState,
+): AppState | null {
+  if (r.v !== 2 || !isRecordValue(r.data)) return null;
+  const exportedAt = parseExportedAt(r.exportedAt) ?? 0;
+  const data = r.data;
+  if (!isQuitMode(data.mode) || !isRecordValue(data.days)) return null;
+  for (const key of [
+    'shareCount',
+    'pacemakerOn',
+    'pacemakerNameplate',
+    'pacemakerInConceal',
+    'onboarded',
+  ]) {
+    if (key in data && typeof data[key] !== 'boolean') return null;
+  }
+  const days: Record<string, DayRecord> = {};
+  for (const [date, times] of Object.entries(data.days)) {
+    if (!isValidDateKey(date) || !isValidTimes(times)) return null;
+    days[date] = { date, times: [...times].sort((a, b) => a - b), updatedAt: exportedAt };
+  }
+  const friends: Friend[] = [];
+  if ('friends' in data) {
+    if (!Array.isArray(data.friends)) return null;
+    for (const item of data.friends) {
+      const friend = normalizeFriend(item);
+      if (!friend) return null;
+      friends.push(friend);
+    }
+  }
+  const boolOr = (v: unknown, fallback: boolean) =>
+    typeof v === 'boolean' ? v : fallback;
+  return {
+    days,
+    settings: {
+      ...current.settings,
+      quitCampaign: data.mode !== 'messenger',
+      mode: data.mode === 'messenger' ? current.settings.mode : data.mode,
+      shareCount: boolOr(data.shareCount, false),
+      pacemaker: boolOr(data.pacemakerOn, true),
+      pacemakerNameplate: boolOr(
+        data.pacemakerNameplate,
+        current.settings.pacemakerNameplate,
+      ),
+      pacemakerInHide: boolOr(data.pacemakerInConceal, current.settings.pacemakerInHide),
+    },
+    onboardingDone: boolOr(data.onboarded, current.onboardingDone),
+    profile: {
+      name:
+        typeof data.myName === 'string' && data.myName
+          ? data.myName
+          : current.profile.name,
+      cushionColor:
+        typeof data.cushionColor === 'string' && data.cushionColor
+          ? data.cushionColor
+          : current.profile.cushionColor,
+    },
+    friends,
+  };
+}
+
 /**
- * 코드 문자열을 해석해 현재 상태와 병합한다. 잘못된 코드면 null.
- * 표준 접두사(MORAK1.)와 데스크톱 구 접두사(morakmorak:v1:)를 모두 읽는다.
+ * 웹 구형식(최상위 days/settings/profile)과 MORAK1 계열의 구조 검증.
+ * 날짜 항목이 깨졌으면 거부한다(저장값 정규화와 달리 조용히 버리지 않음).
  */
+function parseWebLegacy(r: Record<string, unknown>): AppState | null {
+  if (!isRecordValue(r.days)) return null;
+  for (const [date, value] of Object.entries(r.days)) {
+    if (!isValidDateKey(date) || !isRecordValue(value)) return null;
+    if ('times' in value) {
+      if (!isValidTimes(value.times)) return null;
+    } else if ('count' in value) {
+      if (value.count !== null && typeof value.count !== 'number') return null;
+    } else {
+      return null;
+    }
+  }
+  if ('settings' in r && !isRecordValue(r.settings)) return null;
+  const settings = asRecord(r.settings);
+  if ('mode' in settings && !isQuitMode(settings.mode)) return null;
+  if ('quitCampaign' in settings && typeof settings.quitCampaign !== 'boolean') return null;
+  return normalizeState(r);
+}
+
 export function importCode(current: AppState, code: string): AppState | null {
   const trimmed = code.trim();
   const prefix = EXPORT_PREFIXES.find((p) => trimmed.startsWith(p));
   if (!prefix) return null;
   const decoded = decodePayload<unknown>(trimmed.slice(prefix.length));
-  const imported = normalizeState(decoded);
+  if (!isRecordValue(decoded)) return null;
+  let imported: AppState | null;
+  if (prefix === EXPORT_PREFIX) {
+    if ('quit' in decoded) imported = parseCommonSchema(decoded, current);
+    else if ('data' in decoded) imported = parseDesktopLegacy(decoded, current);
+    else if ('days' in decoded) imported = parseWebLegacy(decoded);
+    else return null;
+  } else {
+    imported = parseWebLegacy(decoded);
+  }
   if (!imported) return null;
   return mergeStates(current, imported);
 }

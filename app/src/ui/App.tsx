@@ -1,43 +1,110 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CELL_PRESETS,
-  ENTRUST_PRESETS,
-  cellSentence,
-  emptyDay,
-  exportCode,
+  DEMO_REPLAY_DAYS,
+  computePace,
+  demoClock,
+  demoReplayFrame,
+  demoSeedState,
   importCode,
-  parseCardPayload,
+  paceLine,
+  pacemakerBubble,
   parseInvitePayload,
-  seasonStage,
-  shouldSuggestInvite,
-  todayKey,
-  weeklySummary,
+  shadowFootprintAt,
+  sinceLastMs,
+  todayCount,
+  todayTimes,
   type AppState,
-  type CardPayload,
-  type Cell,
+  type DemoVariant,
   type InvitePayload,
+  type PacePosture,
 } from '../domain/model';
-import { loadState, reduce, saveState, type Action } from '../application/store';
-import { Character } from './Character';
-import { Stage } from './Stage';
-import { Settings } from './Settings';
+import {
+  acceptGuestCard,
+  parseGuestCard,
+  type GuestCard,
+  type GuestStay,
+} from '../domain/guest';
+import {
+  isDemoMode,
+  loadState,
+  parseStoredState,
+  reduce,
+  saveState,
+  serializeState,
+  shouldApplyStorageEvent,
+  type Action,
+} from '../application/store';
+import { Stage, type GuideSignal, type QuitStageProps } from './Stage';
+import { Settings, type SettingsTab } from './Settings';
 import {
   LOCAL_GROUPS,
+  PREFS_KEY,
+  VARIANTS,
+  appendChat,
   groupMembers,
+  loadGuest,
   loadPrefs,
+  parsePrefs,
+  saveGuest,
   savePrefs,
+  serializePrefs,
   type Prefs,
 } from './prefs';
 import { Friends } from './Friends';
+import { useEffectivePresence } from './presence';
+import {
+  ApiError,
+  api,
+  clearAuth,
+  errorMessage,
+  handleAuthCallback,
+  loadToken,
+  loadUser,
+  socialStartUrl,
+  updateStoredUserCharacter,
+  type AttachmentMeta,
+  type AuthUser,
+  type ServerFriend,
+  type ServerGroup,
+} from '../application/api';
+import { validateNickname } from './stageRules';
+import {
+  mergeServerGroups,
+  visibleGroups,
+  visibleRealMembers,
+  type IncomingStageEvent,
+  type RealStageMember,
+} from './groupLogic';
+import type { Presence } from './prefs';
+import {
+  buildActivityText,
+  isActivityTextPatch,
+  shouldPushActivity,
+  type ActivityDirty,
+} from './activitySync';
 import { Onboarding } from './Onboarding';
-import { CardReceive, InviteReceive } from './Receive';
-import { copyText } from './links';
+import { TabBar } from './TabBar';
+import { LineIcon } from './LineIcon';
+import { HomeCards } from './HomeCards';
+import { Profile } from './Profile';
+import { activeMainTab, type MainTab } from './mainTabs';
+import { GuestReceive, InviteReceive, LegacyCardNotice } from './Receive';
+import {
+  CharacterStudio,
+  type CharacterStudioTab,
+} from './CharacterStudio';
+import {
+  normalizeAppliedCustomCharacter,
+  type AppliedCustomCharacter,
+} from '../domain/customCharacter';
+import { loadLocalApplied, saveLocalApplied } from './customCharacterLocal';
 
-type Screen = 'home' | 'cell' | 'craving' | 'evening' | 'friends' | 'records' | 'settings';
+type Screen = 'home' | 'friends' | 'characters' | 'settings' | 'profile';
 
 type PendingLink =
   | { kind: 'invite'; payload: InvitePayload }
-  | { kind: 'card'; payload: CardPayload }
+  | { kind: 'guest'; card: GuestCard }
+  | { kind: 'legacy-card' }
   | null;
 
 function parsePendingLink(): PendingLink {
@@ -48,29 +115,129 @@ function parsePendingLink(): PendingLink {
     const payload = parseInvitePayload(invite);
     if (payload) return { kind: 'invite', payload };
   }
-  // 표준 봉인 해시는 #seal=, 구 모바일 #card=도 함께 읽는다.
-  const card = params.get('seal') ?? params.get('card');
-  if (card) {
-    const payload = parseCardPayload(card);
-    if (payload) return { kind: 'card', payload };
+  const guest = params.get('guest');
+  if (guest) {
+    // 표시 전 확인 화면을 거친다(GuestReceive). 바로 무대에 올리지 않는다.
+    const card = parseGuestCard(guest);
+    if (card) return { kind: 'guest', card };
   }
+  // 봉인 카드는 폐기됐다. 구 링크를 열면 안내만 보여주고 내용은 열지 않는다.
+  if (params.get('seal') || params.get('card')) return { kind: 'legacy-card' };
   return null;
+}
+
+/** 30초마다 갱신되는 현재 시각. 자정 리셋·페이스 재계산·간격 표시에 쓴다. */
+function useNow(intervalMs = 30_000): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [intervalMs]);
+  return now;
 }
 
 export default function App() {
   const [state, setState] = useState(loadState);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  // 내 상태 유효값: 기본 자동 판정, 수동 고정 시 그 값. 무대·설정·친구 공유.
+  const effectivePresence = useEffectivePresence(prefs);
   const [screen, setScreen] = useState<Screen>('home');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [toast, setToast] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ title: string; body: string } | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink>(parsePendingLink);
   const [reviewingOnboarding, setReviewingOnboarding] = useState(false);
+  // 첫 화면에서 이메일 로그인을 고른 경우: 온보딩을 끝내지 않고 계정 탭만 연다.
+  const [loginFlow, setLoginFlow] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
+  const realNow = useNow();
+  const demo = useMemo(() => isDemoMode(), []);
+  // 심사 데모: 시계는 15:00 고정·표시, 상태 변형과 14일 재생을 오간다.
+  const [demoVariant, setDemoVariant] = useState<DemoVariant>('behind');
+  const [replayDay, setReplayDay] = useState<number | null>(null);
+  const [guideSignal, setGuideSignal] = useState<GuideSignal | null>(null);
+  // 데모 가이드: 상태 변형·14일 재생은 아래로 접어 첫인상을 장면으로 둔다(J).
+  const [demoToolsOpen, setDemoToolsOpen] = useState(false);
+  const demoPressOffsetRef = useRef(0);
+  const now = demo
+    ? replayDay !== null
+      ? demoReplayFrame(realNow, replayDay).at
+      : demoClock(realNow)
+    : realNow;
+  const [guest, setGuest] = useState<GuestStay | null>(() => loadGuest());
+  // 실제 친구 그룹: 로그인 상태와 그룹 목록은 App이 들고 친구 화면·무대가 공유한다.
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
+    loadToken() ? loadUser() : null,
+  );
+  // 적용 중인 자체 도트 캐릭터. 이 기기에만 적용한 선택이 있으면 그걸
+  // 우선하고, 없으면 서버 적용값을 쓴다. 없으면 프리셋 렌더링이다.
+  const [appliedCustom, setAppliedCustom] = useState<AppliedCustomCharacter | null>(
+    () =>
+      loadLocalApplied() ??
+      normalizeAppliedCustomCharacter(
+        loadToken() ? loadUser()?.customCharacter : null,
+      ),
+  );
+  const [charactersTab, setCharactersTab] = useState<CharacterStudioTab>('share');
+  const [charactersNonce, setCharactersNonce] = useState(0);
+  const [groups, setGroups] = useState<ServerGroup[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [incomingEvents, setIncomingEvents] = useState<IncomingStageEvent[]>([]);
+  // 1:1 친구(수락됨). 표시 그룹이 없을 때 커지기/파일 전송 대상이 된다.
+  const [acceptedFriends, setAcceptedFriends] = useState<ServerFriend[]>([]);
+  // 친구 화면 그룹 섹션으로 스크롤/강조하라는 신호(진입점 클릭).
+  const [groupsFocusNonce, setGroupsFocusNonce] = useState(0);
+  const groupsRef = useRef<ServerGroup[]>([]);
+  groupsRef.current = groups;
+  const characterSyncedRef = useRef<string | null>(null);
 
-  const today = todayKey();
-  const day = state.days[today] ?? emptyDay(today);
-
-  useEffect(() => saveState(state), [state]);
-  useEffect(() => savePrefs(prefs), [prefs]);
+  // 멀티탭 동기화: 다른 탭의 저장을 storage 이벤트로 받아 적용한다.
+  // 내가 저장/적용한 직렬화 값을 기억해 자기 저장의 메아리로 다시
+  // 저장하는 핑퐁을 막고, 옛 탭 상태가 새 기록을 덮지 않게 한다.
+  const lastStateSerializedRef = useRef<string | null>(null);
+  const lastPrefsSerializedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const serialized = serializeState(state);
+    if (serialized === lastStateSerializedRef.current) return;
+    lastStateSerializedRef.current = serialized;
+    saveState(state);
+  }, [state]);
+  useEffect(() => {
+    const serialized = serializePrefs(prefs);
+    if (serialized === lastPrefsSerializedRef.current) return;
+    lastPrefsSerializedRef.current = serialized;
+    savePrefs(prefs);
+  }, [prefs]);
+  useEffect(() => {
+    if (demo) return;
+    const onStorage = (e: StorageEvent) => {
+      if (
+        shouldApplyStorageEvent({
+          key: e.key,
+          newValue: e.newValue,
+          lastSerialized: lastStateSerializedRef.current,
+          demo,
+        })
+      ) {
+        const incoming = parseStoredState(e.newValue);
+        if (incoming) {
+          lastStateSerializedRef.current = serializeState(incoming);
+          setState(incoming);
+        }
+        return;
+      }
+      if (e.key === PREFS_KEY && e.newValue && e.newValue !== lastPrefsSerializedRef.current) {
+        const incoming = parsePrefs(e.newValue);
+        if (incoming) {
+          lastPrefsSerializedRef.current = serializePrefs(incoming);
+          setPrefs(incoming);
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [demo]);
 
   // 다크 모드: 시스템/라이트/다크를 문서 테마로 반영한다.
   useEffect(() => {
@@ -84,15 +251,380 @@ export default function App() {
     return () => mq.removeEventListener('change', apply);
   }, [prefs.darkMode]);
 
+  // 활동 공유를 웹에서 직접 건드렸는지. 로그인만으로 PUT을 보내면
+  // 다른 기기(앱·데스크톱) 자동 감지 공유/문구를 덮어쓰므로, 토글을
+  // 바꾸거나 상태·음악 문구를 고친 경우에만 서버로 보낸다.
+  const activityDirtyRef = useRef<ActivityDirty>(null);
+  const [serverActivity, setServerActivity] = useState<string | null>(null);
+
   function patchPrefs(patch: Partial<Prefs>) {
+    if (isActivityTextPatch(patch) && activityDirtyRef.current !== 'toggle') {
+      activityDirtyRef.current = 'text';
+    }
     setPrefs((prev) => ({ ...prev, ...patch }));
   }
 
-  function dispatch(action: Action): boolean {
-    const r = reduce(state, action, today);
-    setState(r.state);
-    return r.stitchGranted;
+  function dispatch(action: Action) {
+    setState((prev) => reduce(prev, action));
   }
+
+  /**
+   * 적용 캐릭터 변경을 화면·로컬·저장된 로그인 사용자에 함께 반영한다.
+   * local 적용은 이 기기 선택으로 남기고, 서버 적용/해제는 저장된
+   * 사용자 정보도 맞춰 새로고침 뒤 무대가 어긋나지 않게 한다.
+   */
+  const handleAppliedChange = useCallback(
+    (applied: AppliedCustomCharacter | null) => {
+      setAppliedCustom(applied);
+      if (applied?.source === 'local') {
+        saveLocalApplied(applied);
+      } else {
+        saveLocalApplied(null);
+        if (loadToken()) updateStoredUserCharacter(applied);
+      }
+    },
+    [],
+  );
+
+  /** 프리셋 종류/색을 고르면 커스텀 적용을 해제한다(서버도 함께). */
+  function handlePickPreset() {
+    if (!appliedCustom) return;
+    const wasServer = appliedCustom.source !== 'local';
+    handleAppliedChange(null);
+    if (wasServer && authUser) {
+      api.clearCustomCharacter().catch(() => {
+        /* 프리셋 동기화 PUT이 서버 커스텀도 해제한다 */
+      });
+    }
+  }
+
+  function openCharacters(tab: CharacterStudioTab = 'share') {
+    setCharactersTab(tab);
+    setCharactersNonce((n) => n + 1);
+    setScreen('characters');
+  }
+
+  // silent: 낙관적 업데이트 뒤 백그라운드 재조회·폴링용. 로딩 표시를
+  // 켜지 않아 화면이 깜빡이지 않고, 생성 중인 임시 카드는 남긴다.
+  const refreshGroups = useCallback(
+    async (opts?: { silent?: boolean }): Promise<boolean> => {
+      if (!loadToken()) {
+        setGroups([]);
+        setGroupsError(null);
+        return false;
+      }
+      if (!opts?.silent) setGroupsLoading(true);
+      try {
+        const r = await api.groups();
+        setGroups((prev) => mergeServerGroups(r.groups ?? [], prev));
+        setGroupsError(null);
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'unauthorized') {
+          clearAuth();
+          setAuthUser(null);
+          setGroups([]);
+        }
+        setGroupsError(errorMessage(e));
+        return false;
+      } finally {
+        if (!opts?.silent) setGroupsLoading(false);
+      }
+    },
+    [],
+  );
+
+  // 계정 탭에서 로그인/로그아웃하면 화면 전환을 기다리지 않고 다시 읽는다.
+  useEffect(() => {
+    const sync = () => {
+      const u = loadToken() ? loadUser() : null;
+      setAuthUser((prev) => (prev?.id === u?.id ? prev : u));
+    };
+    sync();
+    const id = window.setInterval(sync, 2000);
+    return () => window.clearInterval(id);
+  }, [screen]);
+
+  // 소셜 로그인 복귀 처리.
+  useEffect(() => {
+    if (demo) return;
+    api.appConfig().then((cfg) => { if (cfg.notice) setNotice(cfg.notice); }).catch(() => {});
+    // 오류 수집: 코드만, 통계 동의자만 서버가 받는다(개인정보 없음)
+    const onError = () => { if (loadToken()) api.reportError('window_error').catch(() => {}); };
+    window.addEventListener('error', onError);
+    handleAuthCallback().then((u) => {
+      if (u) {
+        setAuthUser(u);
+        showToast(`${u.name} 님, 로그인했어요.`);
+      }
+    }).catch((e) => showToast(e instanceof Error ? e.message : '소셜 로그인에 실패했어요.'));
+    return () => window.removeEventListener('error', onError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo]);
+
+  // 로그인하면 서버에 적용해 둔 커스텀 캐릭터를 받아온다.
+  // 이 기기에만 적용한 선택이 있으면 그걸 존중한다.
+  const appliedAdoptedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (demo || !authUser) {
+      appliedAdoptedForRef.current = null;
+      return;
+    }
+    if (appliedAdoptedForRef.current === authUser.id) return;
+    appliedAdoptedForRef.current = authUser.id;
+    const adopt = (raw: unknown) => {
+      const serverApplied = normalizeAppliedCustomCharacter(raw);
+      if (serverApplied && !loadLocalApplied()) {
+        handleAppliedChange(serverApplied);
+      }
+    };
+    adopt(authUser.customCharacter);
+    let cancelled = false;
+    api
+      .me()
+      .then((r) => {
+        if (!cancelled && r.user?.id === authUser.id) adopt(r.user.customCharacter);
+      })
+      .catch(() => {
+        /* 오프라인이면 현재 적용 상태를 유지한다 */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, authUser?.id]);
+
+  // 로그인하면 그룹을 불러오고, 멤버·presence 변화를 주기적으로 맞춘다.
+  useEffect(() => {
+    if (demo || !authUser) {
+      setGroups([]);
+      setIncomingEvents([]);
+      characterSyncedRef.current = null;
+      return;
+    }
+    void refreshGroups();
+    const id = window.setInterval(
+      () => void refreshGroups({ silent: true }),
+      30_000,
+    );
+    return () => window.clearInterval(id);
+  }, [demo, authUser, refreshGroups]);
+
+  // 내 캐릭터 종류/색을 서버에 동기화해 그룹 멤버 화면에 그대로 보이게 한다.
+  // 커스텀 캐릭터 적용 중에는 프리셋 PUT을 보내지 않는다(서버 적용이
+  // 풀려 그룹에서 프리셋으로 돌아가 버리기 때문). 프리셋을 다시 고르면
+  // handlePickPreset이 적용을 해제하고 이 동기화가 이어받는다.
+  useEffect(() => {
+    if (demo || !authUser || appliedCustom) return;
+    const key = `${authUser.id}:${prefs.variant}:${state.profile.cushionColor}`;
+    if (characterSyncedRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      api
+        .setMyCharacter(prefs.variant, state.profile.cushionColor)
+        .then(() => {
+          characterSyncedRef.current = key;
+        })
+        .catch(() => {
+          /* 다음 변경/화면 전환 때 다시 시도한다 */
+        });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [demo, authUser, prefs.variant, state.profile.cushionColor, screen, appliedCustom]);
+
+  // 수락된 친구 목록을 맞춘다(커지기/파일의 1:1 전송 대상).
+  const refreshFriends = useCallback(async () => {
+    if (!loadToken()) {
+      setAcceptedFriends([]);
+      return;
+    }
+    try {
+      const r = await api.friends();
+      setAcceptedFriends((r.friends ?? []).filter((f) => f.status === 'accepted'));
+    } catch { /* 오프라인이면 다음 주기에 재시도 */ }
+  }, []);
+  useEffect(() => {
+    if (demo || !authUser) {
+      setAcceptedFriends([]);
+      return;
+    }
+    void refreshFriends();
+    const id = window.setInterval(() => void refreshFriends(), 30_000);
+    return () => window.clearInterval(id);
+  }, [demo, authUser, refreshFriends]);
+
+  // 내 현재 활동 문구(상태 메시지 + 음악 공유 시 곡). 서버 상한(한 줄
+  // 40자)에 맞춰 만든다. 기본 꺼짐이고, 웹에서 직접 토글/문구를 바꾼
+  // 경우에만 서버로 보낸다(다른 기기 자동 감지 문구 보호).
+  const myActivityText = buildActivityText(prefs);
+  const activitySyncedRef = useRef<string | null>(null);
+  const activityKeyRef = useRef<string | null>(null);
+
+  // 로그인하면 서버 원본을 로컬 토글에 맞춘다. 앱·데스크톱 자동 감지가
+  // 켜 둔 공유를 웹 기본값(꺼짐)으로 되돌리지 않기 위해서다. 사용자가
+  // 이미 웹에서 토글을 바꿨으면 그 선택을 우선한다.
+  const activityAdoptedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (demo || !authUser) {
+      activityAdoptedForRef.current = null;
+      setServerActivity(null);
+      return;
+    }
+    if (activityAdoptedForRef.current === authUser.id) return;
+    activityAdoptedForRef.current = authUser.id;
+    const adopt = (share: boolean | undefined, activity: string | null | undefined) => {
+      if (activityDirtyRef.current === 'toggle') return;
+      if (typeof share === 'boolean') {
+        dispatch({ type: 'setActivityShare', share });
+        setServerActivity(share ? (activity ?? null) : null);
+      }
+    };
+    // 로그인 응답에 실린 값으로 먼저 맞추고, 저장된 세션이면 /me로 새로 읽는다.
+    adopt(authUser.activityShare, authUser.activity);
+    let cancelled = false;
+    api
+      .me()
+      .then((r) => {
+        if (!cancelled && r.user?.id === authUser.id) {
+          adopt(r.user.activityShare, r.user.activity);
+        }
+      })
+      .catch(() => {
+        /* 오프라인이면 로컬 토글을 그대로 두고 PUT도 보내지 않는다 */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, authUser?.id]);
+
+  useEffect(() => {
+    if (demo || !authUser) {
+      activitySyncedRef.current = null;
+      return;
+    }
+    const share = state.settings.activityShare;
+    if (!shouldPushActivity(activityDirtyRef.current, share)) {
+      // 공유 꺼진 상태의 문구 수정은 보낼 것이 없으니 표시만 지운다.
+      if (activityDirtyRef.current === 'text' && !share) {
+        activityDirtyRef.current = null;
+      }
+      return;
+    }
+    const key = `${authUser.id}:${share ? myActivityText : 'off'}`;
+    activityKeyRef.current = key;
+    if (activitySyncedRef.current === key) {
+      activityDirtyRef.current = null;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api
+        .setActivity(share, share ? myActivityText : undefined)
+        .then((r) => {
+          activitySyncedRef.current = key;
+          setServerActivity(r.activityShare ? r.activity : null);
+          if (activityKeyRef.current === key) activityDirtyRef.current = null;
+        })
+        .catch(() => {
+          /* dirty를 남겨 다음 변경 때 다시 시도한다 */
+        });
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [demo, authUser, state.settings.activityShare, myActivityText]);
+
+  // 닉네임 동기화: 비로그인 때 바꾼 로컬 이름은 로그인 시 서버에 반영하고,
+  // 로컬 이름이 비어 있으면 서버 이름을 이름표에 가져온다.
+  const nicknameSyncedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (demo || !authUser) {
+      nicknameSyncedRef.current = null;
+      return;
+    }
+    const local = validateNickname(state.profile.name);
+    if (!local.ok) {
+      if (authUser.name && state.profile.name.trim() === '') {
+        dispatch({ type: 'setProfile', name: authUser.name, cushionColor: state.profile.cushionColor });
+      }
+      return;
+    }
+    if (local.value === authUser.name) {
+      nicknameSyncedRef.current = `${authUser.id}:${local.value}`;
+      return;
+    }
+    const key = `${authUser.id}:${local.value}`;
+    if (nicknameSyncedRef.current === key) return;
+    nicknameSyncedRef.current = key;
+    api
+      .updateProfile(local.value)
+      .then((name) => {
+        setAuthUser((prev) => (prev ? { ...prev, name } : prev));
+        void refreshGroups();
+      })
+      .catch(() => {
+        nicknameSyncedRef.current = null;
+      });
+    // dispatch/state.profile.cushionColor는 이름 동기화 판정에만 쓴다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, authUser, state.profile.name, refreshGroups]);
+
+  // 실제 친구 이벤트 폴링(로그인 시에만). 표시 그룹 멤버의 이벤트는
+  // 토스트로 끝내지 않고 무대 말풍선/공/커지기로 재생할 큐에 넣는다.
+  useEffect(() => {
+    if (demo || !authUser) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const events = await api.pollEvents();
+        for (const e of events) {
+          if (stopped) break;
+          const visibleMembers = visibleRealMembers(groupsRef.current, authUser.id);
+          const onStage = visibleMembers.some((m) => m.id === e.from_id);
+          if (onStage) {
+            setIncomingEvents((prev) =>
+              prev.some((queued) => queued.id === e.id)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: e.id,
+                      fromId: e.from_id,
+                      fromName: e.from_name,
+                      type: e.type,
+                      body: e.body,
+                      groupId: e.group_id ?? null,
+                      groupName: e.group_name ?? null,
+                      attachment: e.attachment ?? null,
+                    },
+                  ].slice(-30),
+            );
+          } else {
+            const where = e.group_name ? ` (${e.group_name})` : '';
+            if (e.type === 'ball') {
+              // 공 수신은 문구 없이 조용히 지나간다(토스트/기록 없음).
+            } else if (e.type === 'grow') {
+              showToast(`${e.from_name} 님이${where} 커졌다 작아졌어요.`);
+            } else if (e.type === 'file' && e.attachment) {
+              showToast(`${e.from_name} 님이${where} 파일을 보냈어요: ${e.attachment.fileName}`);
+              appendChat({
+                from: e.from_name,
+                mine: false,
+                kind: 'file',
+                text: e.attachment.fileName,
+                attachment: e.attachment,
+              });
+            } else if (e.type === 'chat' && e.body) {
+              showToast(`${e.from_name}${where}: ${e.body}`);
+            }
+            // 모르는 그룹 이벤트면 멤버 구성이 바뀐 것일 수 있어 목록을 맞춘다.
+            if (e.group_id) void refreshGroups();
+          }
+        }
+      } catch { /* 오프라인이면 다음 폴링에서 재시도 */ }
+    };
+    poll();
+    const id = window.setInterval(poll, 15000);
+    return () => { stopped = true; window.clearInterval(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, authUser, refreshGroups]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -105,111 +637,229 @@ export default function App() {
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
 
-  if (state.settings.hide) {
-    return (
-      <main className="app hide-mode">
-        <p className="hide-dot" aria-label="가림 모드" />
-        <button className="text-btn" onClick={() => dispatch({ type: 'toggleHide' })}>
-          돌아가기
-        </button>
-      </main>
-    );
+  function openSettings(tab?: SettingsTab) {
+    setSettingsTab(tab);
+    setScreen('settings');
   }
 
-  const showOnboarding = !pendingLink && (!state.onboardingDone || reviewingOnboarding);
+  // 표시 켠 그룹 멤버(본인 제외·중복 제거)가 무대 실제 캐릭터가 된다.
+  const realMembers = useMemo(
+    () => visibleRealMembers(groups, authUser?.id),
+    [groups, authUser],
+  );
+  const shownGroups = useMemo(() => visibleGroups(groups), [groups]);
 
+  function handleRealInteract(member: RealStageMember, type: 'ball') {
+    if (!member.groupId) return;
+    api.sendGroupEvent(member.groupId, type).catch((e) => {
+      showToast(`${member.name}님에게 보내지 못했어요. ${errorMessage(e)}`);
+    });
+  }
+
+  /**
+   * 내 캐릭터 더블탭 커지기 전송: 표시 그룹이 있으면 그 그룹들에,
+   * 없으면 수락된 친구들에게 grow 이벤트를 보낸다(중복 전송 방지).
+   * 비로그인이면 로컬 연출만 한다.
+   */
+  function handleMyGrow() {
+    if (!authUser) return;
+    const targets = visibleGroups(groupsRef.current);
+    const sends =
+      targets.length > 0
+        ? targets.map((group) => api.sendGroupEvent(group.id, 'grow'))
+        : acceptedFriends.map((friend) => api.sendEvent(friend.id, 'grow'));
+    if (sends.length === 0) return;
+    void Promise.allSettled(sends).then((results) => {
+      if (results.every((r) => r.status === 'rejected')) {
+        showToast('커지기를 친구에게 알리지 못했어요. 연결을 확인해 주세요.');
+      }
+    });
+  }
+
+  /**
+   * 파일 첨부 전송: 표시 그룹마다 업로드(x-group-id)+file 이벤트,
+   * 표시 그룹이 없으면 수락된 친구마다 업로드(x-recipient-id)+file 이벤트.
+   */
+  async function handleSendFile(file: File, mimeType: string): Promise<AttachmentMeta> {
+    const targets = visibleGroups(groupsRef.current);
+    if (targets.length > 0) {
+      let first: AttachmentMeta | null = null;
+      for (const group of targets) {
+        const meta = await api.uploadAttachment(file, mimeType, { groupId: group.id });
+        await api.sendGroupEvent(group.id, 'file', undefined, meta.id);
+        first ??= meta;
+      }
+      return first!;
+    }
+    if (acceptedFriends.length > 0) {
+      let first: AttachmentMeta | null = null;
+      for (const friend of acceptedFriends) {
+        const meta = await api.uploadAttachment(file, mimeType, { recipientId: friend.id });
+        await api.sendEvent(friend.id, 'file', undefined, meta.id);
+        first ??= meta;
+      }
+      return first!;
+    }
+    throw new Error('파일을 보낼 대상이 없어요. 그룹 표시를 켜거나 친구를 먼저 연결해 주세요.');
+  }
+
+  /**
+   * 닉네임 저장: 로컬 이름표에 바로 반영하고, 로그인 중이면 서버에도
+   * 동기화해 그룹 목록/채팅 이름까지 맞춘다. 비로그인이면 로컬만 바꾸고
+   * 로그인할 때 서버에 반영된다.
+   */
+  async function handleSaveNickname(name: string): Promise<string> {
+    const checked = validateNickname(name);
+    if (!checked.ok) throw new Error(checked.reason);
+    dispatch({ type: 'setProfile', name: checked.value, cushionColor: state.profile.cushionColor });
+    if (!authUser) return '닉네임을 바꿨어요. 로그인하면 그룹·채팅 이름에도 반영돼요.';
+    const saved = await api.updateProfile(checked.value);
+    nicknameSyncedRef.current = `${authUser.id}:${saved}`;
+    setAuthUser((prev) => (prev ? { ...prev, name: saved } : prev));
+    void refreshGroups();
+    return '닉네임을 바꿨어요. 이름표·그룹 목록·채팅에 반영돼요.';
+  }
+
+  /** 그룹 진입점: 친구 화면으로 이동해 실제 친구 그룹 섹션을 연다. */
+  function openGroups() {
+    setScreen('friends');
+    setGroupsFocusNonce((n) => n + 1);
+  }
+
+  /** 하단 탭 전환. 기록은 설정 record 탭, 프로필은 전용 화면이다. */
+  function selectTab(tab: MainTab) {
+    if (tab === 'home') setScreen('home');
+    else if (tab === 'group') openGroups();
+    else if (tab === 'characters') openCharacters('share');
+    else if (tab === 'record') openSettings('record');
+    else setScreen('profile');
+  }
+
+  /** 프로필 로그아웃: 서버 세션을 끊고 로컬 로그인 상태를 비운다. */
+  async function handleLogout() {
+    await api.logout();
+    setAuthUser(null);
+    setGroups([]);
+    setAcceptedFriends([]);
+    // 적용 중이던 캐릭터 모습은 이 기기에 남긴다(그룹 동기화만 끊긴다).
+    if (appliedCustom && appliedCustom.source !== 'local') {
+      handleAppliedChange({ ...appliedCustom, source: 'local' });
+    }
+    showToast('로그아웃했어요.');
+  }
+
+  function handleGroupChat(text: string) {
+    const targets = visibleGroups(groupsRef.current);
+    if (targets.length === 0) return;
+    void Promise.allSettled(
+      targets.map((group) => api.sendGroupEvent(group.id, 'chat', text)),
+    ).then((results) => {
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      if (failed > 0) {
+        showToast(
+          failed === targets.length
+            ? '그룹 채팅을 보내지 못했어요. 연결을 확인해 주세요.'
+            : '일부 그룹에만 채팅이 보내졌어요.',
+        );
+      }
+    });
+  }
+
+  const showOnboarding = !pendingLink && !loginFlow && (!state.onboardingDone || reviewingOnboarding);
   const isHome = !pendingLink && !showOnboarding && screen === 'home';
   const showChrome = !pendingLink && !showOnboarding;
+
+  const postureRef = useRef<PacePosture | null>(null);
+  const pace = computePace(state, now, postureRef.current);
+  postureRef.current = pace.posture;
+  const quitStage: QuitStageProps = {
+    quitCampaign: state.settings.quitCampaign,
+    hide: state.settings.hide,
+    shareCount: state.settings.shareCount,
+    todayCount: todayCount(state, now),
+    pace,
+    paceLineText: paceLine(state, now),
+    pacemakerBubbleText: pacemakerBubble(state, now),
+    times: todayTimes(state, now),
+    sinceLastMs: sinceLastMs(state, now.getTime()),
+    nowMs: now.getTime(),
+    pacemakerVisible:
+      state.settings.quitCampaign &&
+      state.settings.pacemaker &&
+      pace.status === 'active' &&
+      (!state.settings.hide || state.settings.pacemakerInHide),
+    pacemakerNameplate: state.settings.pacemakerNameplate,
+    demo,
+    shadowAtMs:
+      state.settings.quitCampaign && !state.settings.hide
+        ? shadowFootprintAt(state, now)
+        : null,
+    onPlus: () =>
+      dispatch({
+        type: 'plus',
+        // 데모 시계가 고정돼 있어도 +1 시각이 겹치지 않게 1분씩 민다.
+        nowMs: demo ? now.getTime() + ++demoPressOffsetRef.current * 60_000 : undefined,
+      }),
+    onMinus: () => dispatch({ type: 'minus', nowMs: demo ? now.getTime() : undefined }),
+  };
+
+  function switchDemoVariant(variant: DemoVariant) {
+    setDemoVariant(variant);
+    setReplayDay(null);
+    demoPressOffsetRef.current = 0;
+    dispatch({ type: 'replaceState', state: demoSeedState(realNow, variant) });
+  }
+  function scrubReplay(day: number) {
+    setReplayDay(day);
+    demoPressOffsetRef.current = 0;
+    dispatch({
+      type: 'replaceState',
+      state: demoReplayFrame(realNow, day).state,
+    });
+  }
 
   return (
     <main className={isHome ? 'app app-home' : 'app'}>
       {showChrome &&
         (isHome ? (
           <div className="corner-bar">
-            <button
-              type="button"
-              className="corner-btn"
-              aria-label="오늘의 한 칸 열기"
-              title="오늘의 한 칸"
-              onClick={() => setScreen('cell')}
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <rect x="4" y="4" width="16" height="16" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
-                <rect x="4" y="4" width="8" height="8" rx="3" fill="currentColor" />
-                <path d="M12 4v16M4 12h16" stroke="currentColor" strokeWidth="1.8" />
-              </svg>
-              {shouldSuggestInvite(state, today) && <span className="corner-dot" aria-hidden="true" />}
-            </button>
+            {demo && (
+              <span className="demo-badge demo-corner">
+                심사 데모 · 샘플 기록 · 데모 시계 15:00
+              </span>
+            )}
             <span className="corner-spacer" />
             <button
               type="button"
-              className="corner-btn"
-              aria-label="친구 열기"
-              title="친구"
-              onClick={() => setScreen('friends')}
+              className={`corner-btn${state.settings.hide ? ' corner-btn-on' : ''}`}
+              aria-label={state.settings.hide ? '가림 모드 끄기' : '가림 모드 켜기'}
+              aria-pressed={state.settings.hide}
+              title="가림 모드"
+              onClick={() => dispatch({ type: 'setHide', hide: !state.settings.hide })}
             >
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-                <path d="M3.5 19c.8-3 2.9-4.5 5.5-4.5S13.7 16 14.5 19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                <circle cx="17" cy="9.5" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.8" />
-                <path d="M16.5 14.6c2.2.2 3.6 1.6 4.2 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className="corner-btn"
-              aria-label="기록 열기"
-              title="기록"
-              onClick={() => setScreen('records')}
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <path d="M5 5.5h14M5 12h14M5 18.5h9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className="corner-btn"
-              aria-label="설정 열기"
-              title="설정"
-              onClick={() => setScreen('settings')}
-            >
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                <path d="M4 7h9M17.5 7H20M4 17h3.5M12 17h8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-                <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
-                <circle cx="9.5" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
-              </svg>
+              <LineIcon name={state.settings.hide ? 'eyeOff' : 'eye'} size={20} />
             </button>
           </div>
-        ) : (
+        ) : screen === 'settings' && (loginFlow || settingsTab !== 'record') ? (
           <header className="header">
             <button
               type="button"
               className="back-btn"
-              aria-label="옆자리 무대로 돌아가기"
-              onClick={() => setScreen('home')}
+              aria-label={loginFlow ? '처음 화면으로 돌아가기' : '프로필로 돌아가기'}
+              onClick={() => {
+                if (loginFlow && !state.onboardingDone) {
+                  setLoginFlow(false);
+                  setScreen('home');
+                } else {
+                  setScreen('profile');
+                }
+              }}
             >
-              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-                <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              옆자리
+              <LineIcon name="chevronLeft" size={19} />
+              {loginFlow ? '옆자리' : '프로필'}
             </button>
-            {screen !== 'settings' && (
-              <button
-                type="button"
-                className="corner-btn"
-                aria-label="설정 열기"
-                title="설정"
-                onClick={() => setScreen('settings')}
-              >
-                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-                  <path d="M4 7h9M17.5 7H20M4 17h3.5M12 17h8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-                  <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
-                  <circle cx="9.5" cy="17" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.9" />
-                </svg>
-              </button>
-            )}
           </header>
-        ))}
+        ) : null)}
 
       {pendingLink?.kind === 'invite' && (
         <InviteReceive
@@ -226,546 +876,408 @@ export default function App() {
         />
       )}
 
-      {pendingLink?.kind === 'card' && (
-        <CardReceive
-          payload={pendingLink.payload}
-          today={today}
+      {pendingLink?.kind === 'guest' && (
+        <GuestReceive
+          card={pendingLink.card}
           swirl={state.settings.swirl}
-          alreadySaved={state.receivedCards.some((c) => c.id === pendingLink.payload.id)}
-          onSave={() => {
-            dispatch({ type: 'addCard', payload: pendingLink.payload });
+          onAccept={() => {
+            const stay = acceptGuestCard(pendingLink.card);
+            setGuest(stay);
+            saveGuest(stay);
             clearPendingLink();
-            setScreen('friends');
-            showToast('보관함에 넣었어요. 열람 여부는 알려지지 않아요.');
+            setScreen('home');
+            showToast('손님이 무대에 앉았어요. 하루 동안 머물러요.');
           }}
-          onDismiss={() => {
-            clearPendingLink();
-            setScreen('friends');
-          }}
+          onDismiss={clearPendingLink}
         />
+      )}
+
+      {pendingLink?.kind === 'legacy-card' && (
+        <LegacyCardNotice onDismiss={clearPendingLink} />
       )}
 
       {showOnboarding && (
         <Onboarding
-          initialCell={state.cell}
+          variant={prefs.variant}
           cushionColor={state.profile.cushionColor}
           swirl={state.settings.swirl}
-          stitches={state.totalStitches}
-          onComplete={(cell) => {
-            dispatch({ type: 'completeOnboarding', cell });
+          reviewing={reviewingOnboarding}
+          onComplete={({ variant, cushionColor, mode }) => {
+            handlePickPreset();
+            patchPrefs({ variant });
+            dispatch({
+              type: 'setProfile',
+              name: state.profile.name,
+              cushionColor,
+            });
+            dispatch({ type: 'completeOnboarding', mode });
             setReviewingOnboarding(false);
           }}
+          onClose={() => setReviewingOnboarding(false)}
+          loggedIn={Boolean(authUser)}
+          onSocialLogin={(provider) => { window.location.href = socialStartUrl(provider); }}
+          onEmailLogin={() => { setLoginFlow(true); openSettings('account'); }}
         />
+      )}
+
+      {demo && isHome && (
+        <p className="demo-declaration">
+          요즘의 나보다 조금 뒤에서 걷는 것만으로 줄입니다
+        </p>
       )}
 
       {!pendingLink && !showOnboarding && screen === 'home' && (
-        <Home prefs={prefs} state={state} />
-      )}
-
-      {!pendingLink && !showOnboarding && screen === 'cell' && (
-        <CellPanel
+        <Home
+          prefs={prefs}
           state={state}
-          day={day}
-          suggestInvite={shouldSuggestInvite(state, today)}
-          onCraving={() => {
-            const granted = dispatch({ type: 'startCraving' });
-            if (granted) showToast('한 땀이 수놓아졌어요.');
-            setScreen('craving');
-          }}
-          onEvening={() => setScreen('evening')}
-          onPlus={() => {
-            dispatch({ type: 'plus' });
-            showToast('기록했어요. 되돌리려면 기록에서 지울 수 있어요.');
-          }}
-          onPostponed={() => {
-            dispatch({ type: 'postponed' });
-            showToast('미룬 것도 기록이에요.');
-          }}
-          onUncounted={() => {
-            dispatch({ type: 'uncounted' });
-            showToast('세지 않을게요. 쉼표로만 남겨둘게요.');
-          }}
-          onChangeCell={(cell) => dispatch({ type: 'changeCell', cell })}
-          onInviteAccept={() => setScreen('friends')}
-          onInviteDecline={() => {
-            dispatch({ type: 'declineInvite' });
-            showToast('알겠어요. 한동안 다시 묻지 않을게요.');
-          }}
+          effectivePresence={effectivePresence}
+          quit={quitStage}
+          guest={guest}
+          guideMode={demo}
+          guideSignal={guideSignal}
+          realMembers={realMembers}
+          shownGroupNames={shownGroups.map((g) => g.name)}
+          onRealInteract={handleRealInteract}
+          onMyGrow={handleMyGrow}
+          onSendFile={handleSendFile}
+          fileTarget={
+            shownGroups.length > 0 ? 'group' : acceptedFriends.length > 0 ? 'friend' : null
+          }
+          loggedIn={Boolean(authUser)}
+          onNotice={showToast}
+          onGroupChat={handleGroupChat}
+          incomingEvents={incomingEvents}
+          onIncomingEventConsumed={(id) =>
+            setIncomingEvents((prev) => prev.filter((e) => e.id !== id))
+          }
+          onOpenProfile={() => setScreen('profile')}
+          onOpenRecord={() => openSettings('record')}
+          onOpenGroups={openGroups}
+          myCustom={appliedCustom}
         />
       )}
 
-      {!pendingLink && !showOnboarding && screen === 'craving' && (
-        <Craving
-          cell={state.cell}
-          swirl={state.settings.swirl}
-          cushionColor={state.profile.cushionColor}
-          stitches={state.totalStitches}
-          stitchToday={day.stitchGranted}
-          onEnd={(kind) => {
-            if (kind === 'smoked') dispatch({ type: 'plus' });
-            if (kind === 'postponed') dispatch({ type: 'postponed' });
-            showToast(
-              kind === 'held'
-                ? '한 칸 지켰어요.'
-                : kind === 'postponed'
-                  ? '여기까지 같이 있었어요.'
-                  : '여기까지 왔어요. 한 땀 남겨둘게요.',
-            );
-            setScreen('home');
-          }}
+      {!pendingLink && !showOnboarding && screen === 'characters' && (
+        <CharacterStudio
+          key={charactersNonce}
+          initialTab={charactersTab}
+          loggedIn={Boolean(authUser) && !demo}
+          authUser={demo ? null : authUser}
+          appliedCustom={appliedCustom}
+          onAppliedChange={handleAppliedChange}
+          onOpenAccount={() => openSettings('account')}
+          onNotice={showToast}
+          presetLabel={
+            VARIANTS.find((v) => v.id === prefs.variant)?.label ?? prefs.variant
+          }
         />
       )}
 
-      {!pendingLink && !showOnboarding && screen === 'evening' && (
-        <Evening
-          state={state}
-          day={day}
-          onFold={(tomorrowCell, line) => {
-            const granted = dispatch({ type: 'fold', tomorrowCell, line });
-            showToast(granted ? '오늘을 접었어요. 한 땀이 수놓아졌어요.' : '오늘을 접었어요.');
-            setScreen('home');
-          }}
-        />
+      {demo && isHome && (
+        <div className="demo-guide" aria-label="심사 데모 안내">
+          <div className="demo-guide-row">
+            <span className="demo-guide-label">심사 데모 안내</span>
+            <button
+              type="button"
+              onClick={() =>
+                setGuideSignal({ action: 'pace', nonce: Date.now() })
+              }
+            >
+              요즘의 나 보기
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setGuideSignal({ action: 'plus', nonce: Date.now() })
+              }
+            >
+              내 캐릭터에서 +1 해보기
+            </button>
+            <button type="button" onClick={() => openSettings('record')}>
+              기록 보기
+            </button>
+            <button
+              type="button"
+              aria-expanded={demoToolsOpen}
+              onClick={() => setDemoToolsOpen((v) => !v)}
+            >
+              상태 변형·14일 재생 {demoToolsOpen ? '접기' : '펼치기'}
+            </button>
+          </div>
+          {demoToolsOpen && (
+            <>
+          <div className="demo-guide-row" role="group" aria-label="상태 변형">
+            {(
+              [
+                ['behind', '뒤처진 날'],
+                ['beside', '나란한 날'],
+                ['insufficient', '기록 3일 전'],
+              ] as [DemoVariant, string][]
+            ).map(([variant, label]) => (
+              <button
+                key={variant}
+                type="button"
+                aria-pressed={replayDay === null && demoVariant === variant}
+                className={
+                  replayDay === null && demoVariant === variant ? 'picked' : ''
+                }
+                onClick={() => switchDemoVariant(variant)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="demo-replay">
+            <label htmlFor="demo-replay-slider">
+              14일 재생 · 샘플 기록으로 본 작동 방식
+              {replayDay !== null && ` · ${replayDay + 1}일째`}
+            </label>
+            <input
+              id="demo-replay-slider"
+              type="range"
+              min={0}
+              max={DEMO_REPLAY_DAYS - 1}
+              step={1}
+              value={replayDay ?? 0}
+              onChange={(e) => scrubReplay(Number(e.target.value))}
+            />
+            <p>
+              기준이 6→5→4로 내려가며 요즘의 나가 가까워지는 장면이에요.
+              샘플 기록의 재생이라 효능을 보여주는 자료가 아니에요.
+            </p>
+          </div>
+            </>
+          )}
+        </div>
       )}
 
       {!pendingLink && !showOnboarding && screen === 'friends' && (
         <Friends
           state={state}
-          today={today}
           prefs={prefs}
+          effectivePresence={effectivePresence}
           onPrefs={patchPrefs}
-          onSetProfile={(name, cushionColor) => dispatch({ type: 'setProfile', name, cushionColor })}
-          onSetShareMode={(mode) => dispatch({ type: 'setShareMode', mode })}
-          onOpenCard={(cardId) => dispatch({ type: 'openCard', cardId })}
+          onSetProfile={(name, cushionColor) =>
+            dispatch({ type: 'setProfile', name, cushionColor })
+          }
           showToast={showToast}
+          guest={guest}
+          onAcceptGuest={(card) => {
+            const stay = acceptGuestCard(card);
+            setGuest(stay);
+            saveGuest(stay);
+            showToast('손님이 무대에 앉았어요. 하루 동안 머물러요.');
+          }}
+          authUser={demo ? null : authUser}
+          groups={demo ? [] : groups}
+          groupsLoading={groupsLoading}
+          groupsError={groupsError}
+          onRefreshGroups={refreshGroups}
+          onGroupsChange={setGroups}
+          onOpenAccount={() => openSettings('account')}
+          groupsFocusNonce={groupsFocusNonce}
+          onSaveNickname={handleSaveNickname}
         />
       )}
 
-      {!pendingLink && !showOnboarding && screen === 'records' && (
-        <Records
-          state={state}
-          today={today}
-          onUndoPlus={() => dispatch({ type: 'undoPlus' })}
-          onOpenSettings={() => setScreen('settings')}
-          onImport={(code) => {
-            const merged = importCode(state, code);
-            if (!merged) {
-              showToast('코드를 읽지 못했어요. 내보내기 코드가 맞는지 확인해주세요.');
-              return false;
-            }
-            dispatch({ type: 'replaceState', state: merged });
-            showToast('가져왔어요. 기록은 최근 수정이, 한 땀은 큰 값이 남았어요.');
-            return true;
-          }}
-          onReset={() => {
-            dispatch({ type: 'reset' });
-            showToast('기록을 모두 지웠어요.');
-            setScreen('home');
-          }}
-          showToast={showToast}
-        />
-      )}
-
-      {!pendingLink && !showOnboarding && screen === 'settings' && (
+      {!pendingLink && !showOnboarding && (screen === 'settings' || loginFlow) && (
         <Settings
           prefs={prefs}
+          initialTab={settingsTab}
+          effectivePresence={effectivePresence}
           onPrefs={patchPrefs}
           profileName={state.profile.name}
           cushionColor={state.profile.cushionColor}
-          onSetProfile={(name, cushionColor) => dispatch({ type: 'setProfile', name, cushionColor })}
+          myCustom={appliedCustom}
+          onOpenCharacters={() => openCharacters('editor')}
+          onPickPreset={handlePickPreset}
+          onSetProfile={(name, cushionColor) =>
+            dispatch({ type: 'setProfile', name, cushionColor })
+          }
           swirl={state.settings.swirl}
           onToggleSwirl={() => dispatch({ type: 'toggleSwirl' })}
           activityShare={state.settings.activityShare}
-          onToggleActivityShare={() => dispatch({ type: 'toggleActivityShare' })}
-          onToggleHide={() => dispatch({ type: 'toggleHide' })}
+          serverActivity={serverActivity}
+          onToggleActivityShare={() => {
+            activityDirtyRef.current = 'toggle';
+            dispatch({ type: 'toggleActivityShare' });
+          }}
+          loggedIn={Boolean(authUser)}
+          onSaveNickname={handleSaveNickname}
+          authUser={demo ? null : authUser}
+          groups={demo ? [] : groups}
+          groupsLoading={groupsLoading}
+          groupsError={groupsError}
+          onRefreshGroups={refreshGroups}
+          onGroupsChange={setGroups}
+          onNotice={showToast}
+          onTabChange={setSettingsTab}
+          hide={state.settings.hide}
+          onToggleHide={() =>
+            dispatch({ type: 'setHide', hide: !state.settings.hide })
+          }
           onReviewOnboarding={() => setReviewingOnboarding(true)}
-          stitches={state.totalStitches}
+          quit={{
+            state,
+            now,
+            demo,
+            onPlus: quitStage.onPlus,
+            onMinus: quitStage.onMinus,
+            onSetMode: (mode) => dispatch({ type: 'setMode', mode }),
+            onToggleQuitCampaign: (on) =>
+              dispatch({ type: 'setQuitCampaign', on }),
+            onToggleShareCount: () => dispatch({ type: 'toggleShareCount' }),
+            onTogglePacemaker: () => dispatch({ type: 'togglePacemaker' }),
+            onTogglePacemakerNameplate: () =>
+              dispatch({ type: 'togglePacemakerNameplate' }),
+            onTogglePacemakerInHide: () =>
+              dispatch({ type: 'togglePacemakerInHide' }),
+            onClearRecords: () => {
+              dispatch({ type: 'clearRecords' });
+              showToast('기록을 모두 지웠어요.');
+            },
+            onImport: (code) => {
+              const merged = importCode(state, code);
+              if (!merged) {
+                showToast(
+                  '코드를 읽지 못했어요. MORAK2. 로 시작하는 코드 전체를 붙여넣었는지 확인해주세요. 기존 기록은 그대로예요.',
+                );
+                return false;
+              }
+              dispatch({ type: 'replaceState', state: merged });
+              showToast('가져왔어요. 날짜별 기록은 최근 수정이 남았어요.');
+              return true;
+            },
+            showToast,
+          }}
         />
       )}
 
+      {!pendingLink && !showOnboarding && screen === 'profile' && (
+        <Profile
+          prefs={prefs}
+          onPrefs={patchPrefs}
+          effectivePresence={effectivePresence}
+          profileName={state.profile.name}
+          cushionColor={state.profile.cushionColor}
+          myCustom={appliedCustom}
+          swirl={state.settings.swirl}
+          quitCampaign={state.settings.quitCampaign}
+          mode={state.settings.mode}
+          hide={state.settings.hide}
+          todayCount={todayCount(state, now)}
+          lastRecordAt={todayTimes(state, now).at(-1) ?? null}
+          authUser={demo ? null : authUser}
+          onSaveNickname={handleSaveNickname}
+          onOpenCharacters={() => openCharacters('mine')}
+          onOpenSettings={() => openSettings('profile')}
+          onOpenAccount={() => openSettings('account')}
+          onOpenRecord={() => openSettings('record')}
+          onLogout={handleLogout}
+          onNotice={showToast}
+        />
+      )}
+
+      {showChrome && !loginFlow && (
+        <TabBar active={activeMainTab(screen, settingsTab)} onSelect={selectTab} />
+      )}
+
+      {notice && (
+        <div className="toast" role="status">
+          <LineIcon name="megaphone" size={16} /> {notice.title} — {notice.body}{' '}
+          <button type="button" onClick={() => setNotice(null)}>닫기</button>
+        </div>
+      )}
       {toast && (
         <div className="toast" role="status">
           {toast}
         </div>
       )}
-
     </main>
   );
 }
 
-// 첫 화면 = 무대만. 배경 장식·카드·탭바 없이 단색 바탕에
-// 캐릭터들이 하단 가장자리에 서 있고, 아래 알약 채팅 입력만 남는다.
-// 한 칸·흔들려·기록은 모서리 아이콘을 눌러 패널/화면으로 접근한다.
-function Home(props: { prefs: Prefs; state: AppState }) {
+// 첫 화면 = 프로필/그룹/기록 카드 줄 + 무대. 카드는 무대 밖에 있어
+// 캐릭터 걷기·제스처를 가리지 않고, 내 캐릭터를 누르면 미니 패널이 열린다.
+function Home(props: {
+  prefs: Prefs;
+  state: AppState;
+  effectivePresence: Presence;
+  quit: QuitStageProps;
+  guest: GuestStay | null;
+  guideMode: boolean;
+  guideSignal: GuideSignal | null;
+  realMembers: RealStageMember[];
+  shownGroupNames: string[];
+  onRealInteract: (member: RealStageMember, type: 'ball') => void;
+  onMyGrow: () => void;
+  onSendFile: (file: File, mimeType: string) => Promise<AttachmentMeta>;
+  fileTarget: 'group' | 'friend' | null;
+  loggedIn: boolean;
+  onNotice: (msg: string) => void;
+  onGroupChat: (text: string) => void;
+  incomingEvents: IncomingStageEvent[];
+  onIncomingEventConsumed: (id: number) => void;
+  onOpenProfile: () => void;
+  onOpenRecord: () => void;
+  onOpenGroups: () => void;
+  myCustom: AppliedCustomCharacter | null;
+}) {
   const { state, prefs } = props;
   const group = LOCAL_GROUPS.find((g) => g.id === prefs.activeGroupId) ?? LOCAL_GROUPS[0];
   return (
     <section className="screen home-screen">
-      <Stage
-        key={group.id}
+      <HomeCards
         prefs={prefs}
+        myName={state.profile.name.trim() || '나'}
+        myColor={state.profile.cushionColor}
+        myCustom={props.myCustom}
+        swirl={state.settings.swirl}
+        effectivePresence={props.effectivePresence}
+        quitCampaign={state.settings.quitCampaign}
+        hide={state.settings.hide}
+        todayCount={props.quit.todayCount}
+        lastRecordAt={props.quit.times.at(-1) ?? null}
+        loggedIn={props.loggedIn}
+        shownGroupNames={props.shownGroupNames}
+        realMembers={props.realMembers}
+        onOpenProfile={props.onOpenProfile}
+        onOpenRecord={props.onOpenRecord}
+        onOpenGroups={props.onOpenGroups}
+      />
+      <Stage
+        // 실제 멤버 명단이 바뀌면 actor 런타임을 새 명단으로 다시 만든다
+        // (위치는 Stage의 lastPosCache/고정 저장값으로 이어진다).
+        key={`${group.id}:${props.realMembers.map((m) => m.id).join(',')}`}
+        prefs={prefs}
+        effectivePresence={props.effectivePresence}
         swirl={state.settings.swirl}
         activityShare={state.settings.activityShare}
         myLabel={state.profile.name.trim() || '나'}
         myColor={state.profile.cushionColor}
-        stitches={state.totalStitches}
+        myCustom={props.myCustom}
         members={groupMembers(group.id)}
-        groupName={group.name}
+        realMembers={props.realMembers}
+        onRealInteract={props.onRealInteract}
+        onMyGrow={props.onMyGrow}
+        onSendFile={props.onSendFile}
+        fileTarget={props.fileTarget}
+        loggedIn={props.loggedIn}
+        onNotice={props.onNotice}
+        groupChatEnabled={props.shownGroupNames.length > 0}
+        onGroupChat={props.onGroupChat}
+        incomingEvents={props.incomingEvents}
+        onIncomingEventConsumed={props.onIncomingEventConsumed}
+        guest={props.guest}
+        groupName={
+          props.shownGroupNames.length > 0
+            ? `${group.name} · ${props.shownGroupNames.join(' · ')}`
+            : group.name
+        }
+        quit={props.quit}
+        guideMode={props.guideMode}
+        guideSignal={props.guideSignal}
       />
-    </section>
-  );
-}
-
-// 오늘의 한 칸 패널: 첫 화면에서 치운 카드·버튼들이 여기로 모인다.
-function CellPanel(props: {
-  state: AppState;
-  day: ReturnType<typeof emptyDay>;
-  suggestInvite: boolean;
-  onCraving: () => void;
-  onEvening: () => void;
-  onPlus: () => void;
-  onPostponed: () => void;
-  onUncounted: () => void;
-  onChangeCell: (cell: Cell) => void;
-  onInviteAccept: () => void;
-  onInviteDecline: () => void;
-}) {
-  const { state, day } = props;
-  const [changing, setChanging] = useState(false);
-  return (
-    <section className="screen">
-      <p className="core-line">결정은 미루고, 옆자리는 지킨다</p>
-      <h1>오늘의 한 칸</h1>
-
-      <div className="card">
-        <div className="home-cell-line">
-          <span className="cell-label">오늘의 한 칸</span>
-          <span className="stitch-count" aria-label={`한 땀 ${state.totalStitches}개`}>
-            한 땀 {state.totalStitches}
-          </span>
-        </div>
-        <p className="cell-sentence" title={cellSentence(state.cell)}>
-          {state.cell.trigger} · {state.cell.action}
-        </p>
-        {state.entrustedLine && (
-          <p className="entrusted">어제의 내가 맡긴 말 · “{state.entrustedLine}”</p>
-        )}
-        <button className="text-btn home-change" onClick={() => setChanging((v) => !v)}>
-          한 칸 바꾸기
-        </button>
-        {changing && (
-          <div className="chips">
-            {CELL_PRESETS.map((c) => (
-              <button
-                key={c.trigger}
-                className="chip"
-                onClick={() => {
-                  props.onChangeCell(c);
-                  setChanging(false);
-                }}
-              >
-                {c.trigger}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {props.suggestInvite && (
-        <div className="card invite-suggest">
-          <span className="cell-label">옆자리 초대</span>
-          <p>돌아온 날이 쌓였어요. 옆자리에 응원해줄 친구를 초대해볼까요? 개수는 보이지 않아요.</p>
-          <div className="sub-row">
-            <button className="sub-btn" onClick={props.onInviteAccept}>
-              친구 초대하기
-            </button>
-            <button className="sub-btn" onClick={props.onInviteDecline}>
-              지금은 혼자 할래요
-            </button>
-          </div>
-        </div>
-      )}
-
-      <button className="primary" onClick={props.onCraving}>
-        지금 흔들려
-      </button>
-      <div className="sub-row">
-        <button className="sub-btn" onClick={props.onPlus}>
-          +1 기록
-        </button>
-        <button className="sub-btn" onClick={props.onPostponed}>
-          미뤘어요
-        </button>
-        <button className="sub-btn" onClick={props.onUncounted}>
-          이건 세지 않을래
-        </button>
-      </div>
-      <button className="sub-btn wide" onClick={props.onEvening}>
-        저녁 접기
-      </button>
-      <p className="background-info">
-        {day.postponed > 0 && <>오늘 {day.postponed}번 미뤘어요 · </>}
-        {day.count === null ? '아직 기록 없음 (0개비와는 달라요)' : `오늘 ${day.count}개비`}
-      </p>
-    </section>
-  );
-}
-
-function Craving(props: {
-  cell: Cell;
-  swirl: boolean;
-  cushionColor: string;
-  stitches: number;
-  stitchToday: boolean;
-  onEnd: (kind: 'held' | 'postponed' | 'smoked') => void;
-}) {
-  const [left, setLeft] = useState(180);
-  const [extra, setExtra] = useState(false);
-  useEffect(() => {
-    const id = window.setInterval(() => setLeft((v) => Math.max(0, v - 1)), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  const mm = String(Math.floor(left / 60)).padStart(2, '0');
-  const ss = String(left % 60).padStart(2, '0');
-  const alternatives = useMemo(
-    () => [props.cell.action, '물 한 모금 마시기', '창밖 3분 보기', '노래 한 곡 듣기'],
-    [props.cell.action],
-  );
-  const [picked, setPicked] = useState(alternatives[0]);
-
-  return (
-    <section className="screen">
-      <p className="core-line">어제의 나와 같이 앉아 있어요</p>
-      <h1>3분만 같이 있어요</h1>
-      <div className="stage pair">
-        <Character label="어제의 나" size={112} bodyColor="#96d09b" swirl={props.swirl} bubble="옆에 앉아 있어요" />
-        <Character label="나" size={112} swirl={props.swirl} bodyColor={props.cushionColor} stitches={props.stitches} />
-      </div>
-      <p className="timer" aria-label={`남은 시간 ${mm}분 ${ss}초`}>
-        {mm}:{ss}
-      </p>
-      {!props.stitchToday && <p className="hint">오늘 한 땀은 여기까지 쌓였어요</p>}
-      <div className="chips center">
-        {alternatives.map((a) => (
-          <button key={a} className={picked === a ? 'chip picked' : 'chip'} onClick={() => setPicked(a)}>
-            {a}
-          </button>
-        ))}
-      </div>
-      <div className="end-row">
-        <button className="sub-btn" onClick={() => props.onEnd('held')}>
-          버텼어요
-        </button>
-        <button className="sub-btn" onClick={() => props.onEnd('postponed')}>
-          미뤘어요
-        </button>
-        <button className="sub-btn" onClick={() => props.onEnd('smoked')}>
-          피웠어 · +1 기록
-        </button>
-      </div>
-      {!extra && left === 0 && (
-        <button
-          className="text-btn"
-          onClick={() => {
-            setExtra(true);
-            setLeft(420);
-          }}
-        >
-          7분 더 같이 있기
-        </button>
-      )}
-    </section>
-  );
-}
-
-function Evening(props: {
-  state: AppState;
-  day: ReturnType<typeof emptyDay>;
-  onFold: (tomorrowCell: Cell, line: string | null) => void;
-}) {
-  const { state, day } = props;
-  const [tomorrow, setTomorrow] = useState<Cell>(state.tomorrowCell ?? state.cell);
-  const [line, setLine] = useState<string | null>(null);
-  const [showCount, setShowCount] = useState(false);
-  return (
-    <section className="screen">
-      <p className="core-line">저녁에 맡기고, 아침에 받아요</p>
-      <h1>오늘을 접어요</h1>
-
-      <div className="card">
-        <span className="cell-label">받는 자리</span>
-        <p>{state.entrustedLine ? `어제 맡긴 말 · “${state.entrustedLine}”` : '오늘도 한 칸이면 돼요.'}</p>
-      </div>
-
-      <div className="card">
-        <span className="cell-label">오늘의 사실</span>
-        {day.postponed > 0 && <p>오늘 {day.postponed}번 미뤘어요.</p>}
-        <p>오늘 한 칸은 “{state.cell.trigger}”였어요.</p>
-        <button className="text-btn" onClick={() => setShowCount((v) => !v)}>
-          {showCount
-            ? day.count === null
-              ? '아직 기록 없음'
-              : `오늘 ${day.count}개비`
-            : '개수 보기'}
-        </button>
-      </div>
-
-      <div className="card">
-        <span className="cell-label">내일 한 칸</span>
-        <div className="chips">
-          {CELL_PRESETS.map((c) => (
-            <button
-              key={c.trigger}
-              className={tomorrow.trigger === c.trigger ? 'chip picked' : 'chip'}
-              onClick={() => setTomorrow(c)}
-            >
-              {c.trigger === state.cell.trigger ? '오늘과 같은 한 칸' : c.trigger}
-            </button>
-          ))}
-        </div>
-        <span className="cell-label">내일의 나에게 한 줄 맡기기</span>
-        <div className="chips">
-          {ENTRUST_PRESETS.map((l) => (
-            <button key={l} className={line === l ? 'chip picked' : 'chip'} onClick={() => setLine(l)}>
-              {l}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <button className="primary" onClick={() => props.onFold(tomorrow, line)}>
-        이대로 접기
-      </button>
-    </section>
-  );
-}
-
-function Records(props: {
-  state: AppState;
-  today: string;
-  onUndoPlus: () => void;
-  onOpenSettings: () => void;
-  onImport: (code: string) => boolean;
-  onReset: () => void;
-  showToast: (msg: string) => void;
-}) {
-  const { state } = props;
-  const days = Object.values(state.days).sort((a, b) => b.date.localeCompare(a.date));
-  const weekly = weeklySummary(state, props.today);
-  const season = seasonStage(state.totalStitches);
-  const [importText, setImportText] = useState('');
-  const [showExport, setShowExport] = useState(false);
-  const code = showExport ? exportCode(state) : '';
-
-  return (
-    <section className="screen">
-      <p className="core-line">미룬 횟수가 먼저, 개수는 뒤에</p>
-      <h1>기록</h1>
-      <p className="background-info">
-        방석에 한 땀 {state.totalStitches}개가 수놓아졌어요. 지금 무늬는 {season.name}예요.
-      </p>
-
-      <div className="card">
-        <span className="cell-label">이번 주 패턴</span>
-        <div className="week-row" aria-label="최근 7일">
-          {weekly.days.map((d) => (
-            <div key={d.date} className={d.hasRecord ? 'week-day recorded' : 'week-day'}>
-              <span className="week-weekday">{d.weekday}</span>
-              <span className="week-mark" aria-hidden="true">
-                {d.postponed > 0 ? '◐' : d.hasRecord ? '●' : '○'}
-              </span>
-              <span className="hint">
-                {d.postponed > 0
-                  ? `미룸\n${d.postponed}번`
-                  : d.countRecorded
-                    ? `${d.count}개비`
-                    : d.hasRecord
-                      ? '기록 있음'
-                      : '기록 없음'}
-              </span>
-            </div>
-          ))}
-        </div>
-        {weekly.lines.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </div>
-
-      {days.length === 0 && <p className="hint">아직 기록이 없어요. 오늘 한 칸부터 시작해요.</p>}
-      <ul className="record-list">
-        {days.map((d) => (
-          <li key={d.date} className="record-row">
-            <span>{d.date}</span>
-            <span>
-              {d.postponed > 0 && `${d.postponed}번 미룸 · `}
-              {d.count === null ? '기록 없음' : `${d.count}개비`}
-              {d.uncounted > 0 && ` · 쉼표 ${d.uncounted}`}
-              {d.stitchGranted && ' · 한 땀'}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <button className="sub-btn wide" onClick={props.onUndoPlus}>
-        오늘 +1 되돌리기
-      </button>
-
-      <h2>데이터 옮기기</h2>
-      <div className="card">
-        <p>
-          계정이 없어서 기록은 이 기기에만 있어요. 코드를 복사해두면 다른 기기에서 가져올 수
-          있어요.
-        </p>
-        <button className="sub-btn wide" onClick={() => setShowExport((v) => !v)}>
-          {showExport ? '내보내기 코드 숨기기' : '내보내기 코드 보기'}
-        </button>
-        {showExport && (
-          <>
-            <textarea className="text-input code-input" readOnly value={code} rows={4} onFocus={(e) => e.target.select()} />
-            <button
-              className="sub-btn wide"
-              onClick={async () => {
-                const ok = await copyText(code);
-                props.showToast(ok ? '내보내기 코드를 복사했어요.' : '복사가 안 됐어요. 코드를 길게 눌러 복사해주세요.');
-              }}
-            >
-              코드 복사
-            </button>
-          </>
-        )}
-        <span className="cell-label">가져오기</span>
-        <textarea
-          className="text-input code-input"
-          value={importText}
-          rows={4}
-          placeholder="MORAK1.… 코드를 붙여넣으세요 (데스크톱 코드도 돼요)"
-          onChange={(e) => setImportText(e.target.value)}
-        />
-        <button
-          className="sub-btn wide"
-          onClick={() => {
-            if (props.onImport(importText)) setImportText('');
-          }}
-        >
-          코드로 가져오기
-        </button>
-        <p className="hint">
-          병합 규칙: 날짜별 기록은 더 최근에 수정한 쪽이, 한 땀은 큰 값이, 설정은 가져온 값이
-          남아요.
-        </p>
-      </div>
-
-      <button className="sub-btn wide" onClick={props.onOpenSettings}>
-        설정 열기 (프로필·캐릭터·말풍선·무대·테마)
-      </button>
-      <button
-        className="sub-btn wide danger"
-        onClick={() => {
-          if (window.confirm('기록을 모두 지울까요? 되돌릴 수 없어요.')) props.onReset();
-        }}
-      >
-        기록 모두 지우기
-      </button>
-      <p className="hint">기록은 이 기기에만 저장돼요. 계정도, 서버 전송도 없어요.</p>
     </section>
   );
 }
