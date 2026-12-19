@@ -33,6 +33,7 @@ async function call(
 ): Promise<Record<string, unknown>> {
   const token = localStorage.getItem(TOKEN_KEY);
   const res = await fetch(API_BASE + path, {
+    signal: AbortSignal.timeout(15_000),
     method: method ?? (body !== undefined ? 'POST' : 'GET'),
     headers: {
       'Content-Type': 'application/json',

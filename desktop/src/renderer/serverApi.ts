@@ -72,6 +72,7 @@ async function call(
 ): Promise<Record<string, unknown>> {
   const token = loadToken();
   const res = await fetch(API_BASE + path, {
+    signal: AbortSignal.timeout(15_000),
     method: init.method ?? 'GET',
     headers: {
       'Content-Type': 'application/json',
@@ -392,6 +393,7 @@ export async function uploadAttachment(
   if (target.groupId) headers['x-group-id'] = target.groupId;
   if (target.recipientId) headers['x-recipient-id'] = target.recipientId;
   const res = await fetch(API_BASE + '/attachments', {
+    signal: AbortSignal.timeout(60_000),
     method: 'POST',
     headers,
     body: file,
@@ -421,6 +423,7 @@ export async function sendGroupFileEvent(groupId: string, attachmentId: string):
 export async function downloadAttachment(attachmentId: string): Promise<Blob> {
   const token = loadToken();
   const res = await fetch(`${API_BASE}/attachments/${encodeURIComponent(attachmentId)}`, {
+    signal: AbortSignal.timeout(60_000),
     headers: {
       'X-Platform': 'desktop',
       ...(token ? { Authorization: 'Bearer ' + token } : {}),

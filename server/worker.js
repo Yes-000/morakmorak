@@ -186,13 +186,19 @@ function fail(status, code, origin) {
 
 // isolate 단위 속도 제한 (완화책. 분산 공격의 완전 차단은 아님)
 const rateBuckets = new Map();
-function rateLimited(ip, limitPerMinute) {
+function rateLimited(ip, limitPerMinute, scope = 'general') {
   const now = Date.now();
   const windowStart = Math.floor(now / 60000);
-  const key = ip + ':' + windowStart;
+  // 인증/일반 버킷을 분리한다(일반 요청이 로그인 상한을 갉아먹지 않게).
+  const key = scope + ':' + ip + ':' + windowStart;
   const count = (rateBuckets.get(key) ?? 0) + 1;
   rateBuckets.set(key, count);
-  if (rateBuckets.size > 10000) rateBuckets.clear();
+  if (rateBuckets.size > 10000) {
+    // 전체를 비우면 공격자가 버킷을 리셋할 수 있어 지난 분 버킷만 지운다.
+    for (const k of rateBuckets.keys()) {
+      if (!k.endsWith(':' + windowStart)) rateBuckets.delete(k);
+    }
+  }
   return count > limitPerMinute;
 }
 
@@ -200,7 +206,8 @@ async function readJsonBody(request) {
   const len = Number(request.headers.get('Content-Length') ?? 0);
   if (len > MAX_BODY_BYTES) return null;
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return null;
+  // 문자 수가 아니라 바이트 수로 잰다(한글은 문자당 3바이트).
+  if (enc.encode(text).byteLength > MAX_BODY_BYTES) return null;
   if (!text) return {};
   try { return JSON.parse(text); } catch { return null; }
 }
@@ -1376,7 +1383,7 @@ export async function handle(request, env) {
   const path = url.pathname;
   const method = request.method;
   const isAuthPath = path.startsWith('/auth/');
-  if (rateLimited(ip, isAuthPath ? 30 : 240)) return fail(429, 'rate_limited', origin);
+  if (rateLimited(ip, isAuthPath ? 30 : 240, isAuthPath ? 'auth' : 'general')) return fail(429, 'rate_limited', origin);
 
   try {
     if (method === 'GET' && path === '/health') return json(200, { ok: true }, origin);
@@ -1395,7 +1402,7 @@ export async function handle(request, env) {
         'SELECT id, title, body, created_at FROM notices WHERE active = 1 ORDER BY id DESC LIMIT 1').first();
       return json(200, {
         minVersionCode: Number(env.MIN_VERSION_CODE ?? 0),
-        latestVersionCode: Number(env.LATEST_VERSION_CODE ?? 17),
+        latestVersionCode: Number(env.LATEST_VERSION_CODE ?? 46),
         notice: notice ?? null,
       }, origin);
     }
@@ -2758,6 +2765,12 @@ export async function handle(request, env) {
       if (body.targetId === me.id) return fail(400, 'self', origin);
       const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(body.targetId).first();
       if (!target) return fail(404, 'not_found', origin);
+      // 같은 사람이 같은 대상을 반복 신고해 테이블을 채우지 못하게
+      // 24시간 안 중복 신고는 기존 신고로 합친다.
+      const dup = await db.prepare(
+        'SELECT id FROM reports WHERE reporter_id = ? AND target_id = ? AND created_at >= ? LIMIT 1')
+        .bind(me.id, body.targetId, Date.now() - 24 * 3600_000).first();
+      if (dup) return json(200, { ok: true, duplicate: true }, origin);
       await db.prepare('INSERT INTO reports (reporter_id, target_id, reason, created_at) VALUES (?, ?, ?, ?)')
         .bind(me.id, body.targetId, body.reason.trim(), Date.now()).run();
       return json(201, { ok: true }, origin);
@@ -2783,10 +2796,14 @@ export async function handle(request, env) {
         'session_minutes', 'error', 'onboarding_done', 'friend_added', 'pace_on', 'pace_off'];
       if (!body || !Array.isArray(body.events) || body.events.length > 20) return fail(400, 'invalid_input', origin);
       const today = new Date().toISOString().slice(0, 10);
+      const seenNames = new Set();
       for (const e of body.events) {
-        if (!e || !allowed.includes(e.name) || !Number.isInteger(e.count) || e.count < 1 || e.count > 1000) {
+        // 같은 이름 반복으로 합계를 부풀리지 못하게 요청당 이름별 1건만.
+        if (!e || !allowed.includes(e.name) || seenNames.has(e.name) ||
+            !Number.isInteger(e.count) || e.count < 1 || e.count > 1000) {
           return fail(400, 'invalid_input', origin);
         }
+        seenNames.add(e.name);
         await db.prepare(
           'INSERT INTO feature_daily (date, name, total) VALUES (?, ?, ?) ON CONFLICT(date, name) DO UPDATE SET total = total + excluded.total')
           .bind(today, e.name, e.count).run();

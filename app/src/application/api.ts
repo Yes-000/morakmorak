@@ -213,9 +213,15 @@ export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }
 }
 
+// 네트워크가 멈춰도 로딩이 영원히 돌지 않게 모든 요청에 상한을 둔다.
+export function timeoutSignal(ms: number): AbortSignal | undefined {
+  try { return AbortSignal.timeout(ms); } catch { return undefined; }
+}
+
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const token = loadToken();
   const res = await fetch(BASE + path, {
+    signal: timeoutSignal(15_000),
     method: init.method ?? 'GET',
     headers: {
       'Content-Type': 'application/json',
@@ -495,6 +501,7 @@ export const api = {
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
       },
       body: file,
+      signal: timeoutSignal(60_000),
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) throw new ApiError(String(data.error ?? 'upload_failed'), res.status);
@@ -506,6 +513,7 @@ export const api = {
   async downloadAttachment(id: string): Promise<Blob> {
     const token = loadToken();
     const res = await fetch(`${BASE}/attachments/${encodeURIComponent(id)}`, {
+      signal: timeoutSignal(60_000),
       headers: {
         'X-Platform': 'web',
         ...(token ? { Authorization: 'Bearer ' + token } : {}),

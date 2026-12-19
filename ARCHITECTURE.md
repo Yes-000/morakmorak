@@ -1,6 +1,6 @@
 # UnM(유엔엠) 아키텍처
 
-최종 갱신: 2026-12-20 (v0.14.16 기준)
+최종 갱신: 2026-12-20 (v0.14.17 기준, 감사: AUDIT_2026-12-20.md)
 
 ## 구성
 
@@ -51,24 +51,24 @@
 
 ## 알려진 부채 (우선순위순)
 
-1. `android/.../OverlayService.kt` 약 6,400줄 — 오버레이 창, 제스처,
+1. `android/.../OverlayService.kt` 약 9,000줄, `MainActivity.kt` 약 3,800줄 — 오버레이 창, 제스처,
    그룹 동기화, 채팅 입력, 설정 패널이 한 파일. 분리 후보:
    GroupSync, ChatInput, SettingsPanel, ActorTouch. 실기기 검증 없이
    대규모 분리는 위험하므로 기능 단위로 하나씩, 빌드 확인하며 진행.
-2. `app/src/ui/Stage.tsx` 약 2,900줄 — 무대 렌더링+물리+반응 큐.
+2. `app/src/ui/Stage.tsx` 약 3,100줄 — 무대 렌더링+물리+반응 큐.
    분리 후보: useStagePhysics, residentReactions, miniPanel.
-3. `desktop/src/renderer/App.tsx` 약 2,800줄 — 웹과 도메인 로직 중복.
+3. `desktop/src/renderer/App.tsx` 약 2,900줄 — 웹과 도메인 로직 중복.
    장기적으로 `app/src/domain` 공유 패키지화가 정답이나 빌드 구조 변경이
    필요해 보류.
-4. `server/worker.js` 약 1,760줄 단일 파일 — Workers 단일 모듈 배포
+4. `server/worker.js` 약 3,100줄 단일 파일 — Workers 단일 모듈 배포
    편의와 맞바꾼 구조. 라우트 단위 섹션 주석으로 구분 유지.
    분리 시 deploy.mjs의 번들 방식부터 바꿔야 한다.
-5. 데스크톱은 서버 그룹 멤버를 무대에 띄우지 않는다(채팅만).
-   웹/Android와 패리티 차이로 명시.
+5. 데스크톱은 자동 업데이트가 없다(다운로드 페이지 ZIP 재설치).
+   Android 인앱 업데이트와 패리티 차이로 명시.
 
 ## 테스트
 
 - 웹: `app`에서 `npm test` (vitest)
 - 데스크톱: `desktop`에서 `npm test`
 - 서버: `server`에서 `node --test worker.test.mjs`
-- Android: `android/build-manual.sh` 빌드 + 실기기 확인(자동 테스트 없음)
+- Android: `android/build-manual.sh` 빌드 + 실기기 확인(순수 로직 단위 테스트는 `android/app/src/test/`에 있으나 수동 빌드 경로에서는 실행되지 않음)

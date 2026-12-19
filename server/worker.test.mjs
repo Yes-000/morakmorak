@@ -2040,3 +2040,35 @@ test('내 복사본 상한 50개, 적용 해제(custom:null)', async () => {
   }), env);
   assert.equal(res.status, 400);
 });
+
+test('신고 24시간 중복 합치기 + 통계 같은 이름 반복 거부 (2026-12-20 감사)', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'rep-a@example.com')).json;
+  const b = (await register(env, 'rep-b@example.com')).json;
+  let res = await handle(req('/reports', {
+    method: 'POST', token: a.token, body: { targetId: b.user.id, reason: '스팸' },
+  }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/reports', {
+    method: 'POST', token: a.token, body: { targetId: b.user.id, reason: '또 스팸' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).duplicate, true);
+  const rows = env._sqlite.prepare('SELECT COUNT(*) c FROM reports').get();
+  assert.equal(rows.c, 1);
+  // 통계: 동의 후 같은 이름 반복은 거부, 서로 다른 이름은 허용
+  res = await handle(req('/me/stats-consent', {
+    method: 'PUT', token: a.token, body: { enabled: true, mode: 'messenger' },
+  }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/analytics', {
+    method: 'POST', token: a.token,
+    body: { events: [{ name: 'grow', count: 1000 }, { name: 'grow', count: 1000 }] },
+  }), env);
+  assert.equal(res.status, 400);
+  res = await handle(req('/analytics', {
+    method: 'POST', token: a.token,
+    body: { events: [{ name: 'grow', count: 3 }, { name: 'chat_send', count: 2 }] },
+  }), env);
+  assert.equal(res.status, 200);
+});

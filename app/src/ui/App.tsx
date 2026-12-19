@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEMO_REPLAY_DAYS,
   computePace,
@@ -35,7 +35,11 @@ import {
   type Action,
 } from '../application/store';
 import { Stage, type GuideSignal, type QuitStageProps } from './Stage';
-import { Settings, type SettingsTab } from './Settings';
+import type { SettingsTab } from './Settings';
+// 설정·캐릭터 스튜디오는 첫 화면에 필요 없어 지연 로딩한다(초기 번들 축소).
+const Settings = lazy(() =>
+  import('./Settings').then((m) => ({ default: m.Settings })),
+);
 import {
   LOCAL_GROUPS,
   PREFS_KEY,
@@ -91,10 +95,10 @@ import { HomeCards } from './HomeCards';
 import { Profile } from './Profile';
 import { activeMainTab, type MainTab } from './mainTabs';
 import { GuestReceive, InviteReceive, LegacyCardNotice } from './Receive';
-import {
-  CharacterStudio,
-  type CharacterStudioTab,
-} from './CharacterStudio';
+import type { CharacterStudioTab } from './CharacterStudio';
+const CharacterStudio = lazy(() =>
+  import('./CharacterStudio').then((m) => ({ default: m.CharacterStudio })),
+);
 import {
   normalizeAppliedCustomCharacter,
   type AppliedCustomCharacter,
@@ -408,10 +412,9 @@ export default function App() {
       return;
     }
     void refreshGroups();
-    const id = window.setInterval(
-      () => void refreshGroups({ silent: true }),
-      30_000,
-    );
+    const id = window.setInterval(() => {
+      if (!document.hidden) void refreshGroups({ silent: true });
+    }, 30_000);
     return () => window.clearInterval(id);
   }, [demo, authUser, refreshGroups]);
 
@@ -453,7 +456,9 @@ export default function App() {
       return;
     }
     void refreshFriends();
-    const id = window.setInterval(() => void refreshFriends(), 30_000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void refreshFriends();
+    }, 30_000);
     return () => window.clearInterval(id);
   }, [demo, authUser, refreshFriends]);
 
@@ -668,7 +673,9 @@ export default function App() {
       } catch { /* 오프라인이면 다음 폴링에서 재시도 */ }
     };
     poll();
-    const id = window.setInterval(poll, 15000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void poll();
+    }, 15000);
     return () => { stopped = true; window.clearInterval(id); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, authUser, refreshGroups]);
@@ -1008,6 +1015,7 @@ export default function App() {
       )}
 
       {!pendingLink && !showOnboarding && screen === 'characters' && (
+        <Suspense fallback={null}>
         <CharacterStudio
           key={charactersNonce}
           initialTab={charactersTab}
@@ -1021,6 +1029,7 @@ export default function App() {
             VARIANTS.find((v) => v.id === prefs.variant)?.label ?? prefs.variant
           }
         />
+        </Suspense>
       )}
 
       {demo && isHome && (
@@ -1131,6 +1140,7 @@ export default function App() {
       )}
 
       {!pendingLink && !showOnboarding && (screen === 'settings' || loginFlow) && (
+        <Suspense fallback={null}>
         <Settings
           prefs={prefs}
           initialTab={settingsTab}
@@ -1212,6 +1222,7 @@ export default function App() {
             showToast,
           }}
         />
+        </Suspense>
       )}
 
       {!pendingLink && !showOnboarding && screen === 'profile' && (
