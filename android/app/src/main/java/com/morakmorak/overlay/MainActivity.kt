@@ -1402,8 +1402,10 @@ class MainActivity : Activity() {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(52)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
         minWidth = 0
+        minimumWidth = 0
         // 좁은 칸에서는 …로 자르지 않고 줄바꿈해 라벨을 전부 보여준다.
         setSingleLine(false)
         ellipsize = null
@@ -1421,7 +1423,9 @@ class MainActivity : Activity() {
         stateListAnimator = null
         elevation = 0f
         minHeight = dp(48)
+        minimumHeight = dp(48)
         minWidth = 0
+        minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -1447,7 +1451,9 @@ class MainActivity : Activity() {
         stateListAnimator = null
         elevation = 0f
         minHeight = dp(44)
+        minimumHeight = dp(44)
         minWidth = 0
+        minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE

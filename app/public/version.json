@@ -1,1 +1,1 @@
-{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "설정 글씨가 잘리거나 ...로 뜨지 않고 전부 보이게 고쳤어요. 빈 공간도 줄였어요.", "versionCode": 38, "versionName": "0.14.9", "sha256": "7c81f43e43803fb840298e3d0f1546ea3be18cde27809fa49ddf5c1bd569a14c"}
+{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "오버레이 설정 버튼 크기·정렬을 고치고, 한마디 입력창이 보내도 닫히지 않게 했어요. 눈 버튼으로 내 활동 보이기를 켜고 끌 수 있어요.", "versionCode": 39, "versionName": "0.14.10", "sha256": "08dad54d7e2785d735ad091127ef60af8c75ce9917e0949f5c6cff3ed501df6d"}
