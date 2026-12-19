@@ -2434,3 +2434,388 @@ html[data-theme='dark'] .studio-action-btn.primary-action { color: var(--on-prim
   flex: 1 1 100%; max-width: none;
 }
 .history-row.mine:has(.file-bubble) .history-from { text-align: right; }
+
+/* ── UnM 박스 크기 축소 + 간격 확보 (2026-12-19) ──
+   사용자 지적: 자동/활동중 등 알약 박스가 글씨보다 훨씬 크고,
+   박스끼리 다 붙어 있다. 이전 수정은 높이만 줄이고 너비는
+   flex:1 균등 분할로 늘어났다.
+   원칙:
+   - 칩/세그먼트/버튼 박스 너비 = 글씨 내용 + 좌우 패딩(14px).
+     flex:1 균등 분할을 걷어내고 flex-wrap + gap 8px로 접는다.
+   - 칩/세그먼트 높이 36px. 전체 너비를 유지하는 건 주 버튼
+     (.primary 단독)뿐이고 그 높이도 56→48px로 줄인다.
+   - 박스 사이 간격은 전 화면 8px 이상. 아이콘-글씨 같은
+     요소 내부 간격과 캐릭터 이름표/점 같은 장식은 제외한다.
+   - 글씨는 말줄임(...) 없이 줄바꿈으로 전부 보인다. */
+
+/* 세그먼트: 감싸는 큰 알약 상자를 없애고 각 항목이 제 글씨
+   크기만큼의 알약이 된다. */
+.segmented, .card > .segmented, .studio-tabs, .record-bar-toggle {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  width: auto; max-width: 100%; min-width: 0;
+  background: none; border: 0; border-radius: 0; padding: 0;
+}
+.studio-share-head { flex-wrap: wrap; gap: 8px; }
+.studio-share-head .segmented { flex: 0 1 auto; }
+.segment, .record-bar-toggle .segment {
+  flex: 0 1 auto; width: auto; max-width: 100%; min-width: 0;
+  min-height: 36px; padding: 6px 14px; border-radius: 999px;
+  background: var(--panel-soft); color: var(--muted);
+  font-size: 13.5px; line-height: 1.35; text-align: center;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.segment.picked { background: var(--primary-soft); color: var(--primary); }
+/* 크기 빠른 선택: 이름/퍼센트를 한 줄로 둬 높이를 36px로 맞춘다. */
+.segment-stack { flex-direction: row; gap: 6px; padding: 6px 14px; }
+
+/* 칩 */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+.chip {
+  flex: 0 1 auto; width: auto; max-width: 100%; min-width: 0;
+  min-height: 36px; padding: 6px 14px; font-size: 14px; line-height: 1.35;
+  text-align: center; white-space: normal;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+
+/* 설정 탭(구 구조 잔재 포함): 균등 분할 없이 글씨 크기대로 */
+.settings-tabs {
+  display: flex; flex-wrap: wrap; gap: 8px; overflow: visible;
+  background: none; border-radius: 0; padding: 0;
+}
+.settings-tab {
+  flex: 0 1 auto; width: auto; max-width: 100%; min-width: 0;
+  min-height: 36px; padding: 6px 14px; border-radius: 999px;
+  background: var(--panel-soft); font-size: 14px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.settings-tab.picked { background: var(--primary-soft); color: var(--primary); }
+
+/* 보조 버튼: 어디에 있어도 글씨 크기 + 패딩. .wide도 마찬가지다
+   (전체 너비는 주 버튼만). */
+.sub-btn, .sub-row > .sub-btn,
+.settings-content .row-gap > .sub-btn,
+.settings-content .friend-row:not(.rich) .sub-btn,
+.editor-sub-actions .sub-btn,
+.group-card .sub-btn, .group-form-card .sub-btn,
+.settings-content .group-card .sub-btn,
+.settings-content .group-form-card .sub-btn {
+  flex: 0 1 auto; width: auto; max-width: 100%; min-width: 0;
+  min-height: 36px; padding: 6px 14px; font-size: 14px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.sub-btn.wide, .settings-content .sub-btn.wide,
+.info-link-btn.wide {
+  width: auto; flex: 0 1 auto; align-self: flex-start;
+}
+.card > .sub-btn, .screen > .sub-btn, .settings-content > .sub-btn {
+  align-self: flex-start;
+}
+.sub-row, .row-gap, .editor-sub-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; width: auto; max-width: 100%;
+  min-width: 0;
+}
+.settings-content .row-gap > .group-switch { flex: 0 1 auto; }
+.group-switch, .group-code-btn {
+  flex: 0 1 auto; min-height: 36px; padding: 6px 14px;
+}
+.nickname-save { flex: none; min-width: 0; padding: 6px 14px; align-self: center; }
+
+/* 주 버튼: 단독일 때만 전체 너비, 높이는 48px로 축소.
+   행 안에 섞인 주 버튼은 글씨 크기대로 줄인다. */
+.primary {
+  height: auto; min-height: 48px; padding: 10px 18px;
+  font-size: 16px; line-height: 1.35;
+}
+.onboarding-cta { min-height: 50px; }
+.group-form-card .primary, .settings-content .group-form-card .primary {
+  height: auto; min-height: 48px;
+}
+.row-gap > .primary, .settings-content .row-gap > .primary {
+  flex: 0 1 auto; width: auto; min-width: 0;
+  min-height: 40px; padding: 8px 16px; font-size: 15px;
+}
+.primary.studio-applied-btn, .sub-btn.studio-applied-btn {
+  flex: none; width: auto; min-height: 40px; padding: 8px 16px;
+}
+.editor-save-actions { gap: 8px; align-items: flex-start; }
+.editor-save-actions .primary.wide { width: 100%; align-self: stretch; }
+.editor-save-actions .sub-btn.wide { width: auto; align-self: flex-start; }
+
+/* 글씨만 있는 버튼도 높이를 36px로 맞춘다. */
+.text-btn, .chat-sticky-bar .text-btn, .group-leave-btn {
+  min-height: 36px; padding: 6px 8px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.back-btn { min-height: 36px; padding: 6px 8px 6px 0; }
+.chat-sticky-bar { gap: 8px; padding: 6px 8px 6px 12px; flex-wrap: wrap; }
+.share-toggle { gap: 8px; min-height: 36px; }
+.settings-content .friend-row:not(.rich) .share-toggle { min-height: 36px; }
+
+/* 입력 상자 높이 축소 (글씨 줄 높이 + 패딩) */
+.text-input { min-height: 40px; padding: 8px 12px; line-height: 1.4; }
+.group-card .text-input, .group-form-card .text-input,
+.settings-content .group-card .text-input,
+.settings-content .group-form-card .text-input {
+  min-height: 40px; padding: 8px 12px;
+}
+.nickname-row, .editor-name-row, .editor-custom-color-row { gap: 8px; }
+
+/* 하단 탭바: 선택 알약이 글씨+아이콘 크기만큼만, 사이 간격 8px */
+.tabbar { gap: 8px; padding: 6px 8px; justify-content: center; }
+.tabbar-btn {
+  flex: 0 1 auto; min-width: 0; padding: 5px 14px 4px; border-radius: 999px;
+}
+.tabbar-label { white-space: nowrap; }
+
+/* 설정 레일 */
+.settings-rail { gap: 8px; padding: 8px 6px; }
+.settings-rail-btn { padding: 7px 2px 6px; }
+
+/* 아이콘 원형 버튼 축소 */
+.corner-btn { width: 36px; height: 36px; }
+.corner-btn-group { width: auto; padding: 0 13px 0 10px; }
+.chat-icon-btn { width: 36px; height: 36px; }
+.chat-send { width: 36px; height: 36px; }
+.group-menu-btn { width: 36px; height: 36px; }
+.editor-icon-btn { width: 36px; height: 36px; }
+.social-circle { width: 44px; height: 44px; }
+.social-login { gap: 8px; }
+.social-login-row { gap: 16px; flex-wrap: wrap; }
+
+/* 홈 카드: 균등 분할을 걷어내고 내용 크기대로, 말줄임 제거 */
+.home-cards { gap: 8px; }
+.home-cards-row { flex-wrap: wrap; gap: 8px; }
+.home-card { gap: 10px; padding: 8px 14px; max-width: 100%; min-width: 0; }
+.home-me-card, .home-today-card { flex: 0 1 auto; }
+.home-me-card { padding: 6px 14px 6px 10px; }
+.home-today-card { padding: 8px 14px; gap: 2px; }
+.home-group-card {
+  width: auto; align-self: flex-start; max-width: 100%; padding: 6px 14px;
+}
+.home-me-name, .home-me-status, .home-group-text strong {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; word-break: keep-all;
+}
+.home-me-text, .home-group-text { flex: 0 1 auto; min-width: 0; }
+
+/* 프로필·진입 카드 */
+.profile-screen { gap: 10px; }
+.profile-hero { padding: 18px 16px 14px; gap: 4px; }
+.profile-record-card { gap: 10px; }
+.group-entry-card {
+  width: auto; max-width: 100%; align-self: flex-start;
+  gap: 10px; padding: 10px 14px;
+}
+.settings-character-entry { width: auto; }
+.mode-choices { gap: 10px; }
+.mode-choice { padding: 12px 14px; gap: 12px; }
+.mode-choice-primary { padding: 16px 14px; }
+.mode-choice-minor { padding: 10px 14px; }
+
+/* 카드 공통: 패딩·내부 간격 축소하되 8px 이상 유지 */
+.card { padding: 14px; gap: 10px; }
+.screen { gap: 12px; }
+.group-list { gap: 12px; }
+.group-card, .settings-content .group-card { padding: 14px; gap: 10px; }
+.group-form-card, .settings-content .group-form-card { padding: 14px; gap: 10px; }
+.group-head { gap: 10px; }
+.group-members { gap: 12px; }
+.group-members-list { gap: 8px; }
+.friend-list, .card-list { gap: 10px; }
+.friend-row { gap: 12px; padding: 10px 14px; }
+.settings-content .friend-row { gap: 10px; padding: 10px 14px; }
+.settings-content .group-card .friend-row { gap: 10px; padding: 6px 2px; }
+.group-code-row { gap: 10px; padding: 10px 12px; }
+.group-visible-row { gap: 10px; padding-top: 8px; }
+.group-visible-label { gap: 10px; }
+
+/* 메뉴류: 행 높이 축소 + 행 사이 8px */
+.group-menu { gap: 8px; padding: 8px; }
+.group-menu-item {
+  min-height: 36px; padding: 7px 12px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.group-menu-info { padding: 4px 12px 0; }
+.actor-menu { gap: 8px; padding: 8px; max-width: calc(100vw - 24px); }
+.actor-menu button {
+  min-height: 36px; padding: 6px 12px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+details.advanced > summary {
+  width: fit-content; max-width: 100%;
+  min-height: 36px; padding: 7px 16px; line-height: 1.35;
+}
+
+/* 채팅·첨부·스티커·기록 */
+.chat-bar { gap: 8px; padding: 5px 6px 5px 10px; }
+.attach-menu { flex-wrap: wrap; gap: 8px; padding: 8px; }
+.attach-menu-item {
+  flex: 0 1 auto; max-width: 100%; min-width: 0;
+  gap: 10px; padding: 9px 14px; line-height: 1.35;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.sticker-row { flex-wrap: wrap; gap: 8px; padding: 6px 8px; }
+.sticker-btn { min-width: 36px; min-height: 36px; padding: 4px 8px; }
+.chat-history, .settings-history { gap: 8px; padding: 10px 12px; }
+.history-row { gap: 8px; }
+.file-bubble { gap: 8px; }
+.file-chip {
+  width: auto; max-width: 100%; min-height: 36px; padding: 6px 12px;
+  line-height: 1.35;
+}
+.file-action-row { gap: 8px; }
+.file-action-btn, .file-action-row-bar .file-action-btn,
+.file-action-row-inline .file-action-btn {
+  flex: 0 1 auto; min-height: 36px; padding: 6px 12px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.file-action-row-sheet { gap: 8px; }
+.file-action-row-sheet .file-action-btn {
+  width: 100%; min-height: 40px; padding: 8px 12px;
+}
+.file-menu-sheet { gap: 10px; padding: 14px 12px calc(12px + env(safe-area-inset-bottom)); }
+.file-menu-cancel { min-height: 44px; padding: 10px 14px; }
+.attach-lightbox { gap: 12px; }
+.attach-lightbox-bar { gap: 10px; }
+.attach-lightbox-btn { min-height: 36px; padding: 6px 12px; }
+.chat-pill { min-height: 36px; padding: 7px 18px; line-height: 1.35; }
+.chat-fold {
+  width: auto; max-width: 100%; align-self: flex-start;
+  min-height: 36px; padding: 7px 16px; line-height: 1.35;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.mini-panel { gap: 10px; padding: 8px 12px 12px; }
+.mini-count { gap: 8px; }
+
+/* 카운터: -1/+1도 글씨 크기 + 패딩, 높이 축소 */
+.counter-row, .counter-row.compact {
+  flex-wrap: wrap; gap: 8px; width: auto; max-width: 100%;
+}
+.counter-btn, .counter-row.large .counter-btn,
+.record-today .counter-row.large .counter-btn {
+  flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 8px 20px;
+  line-height: 1.3;
+}
+.counter-btn.plus, .counter-row.compact .counter-btn.plus,
+.counter-row.large .counter-btn.plus,
+.record-today .counter-row.large .counter-btn.plus {
+  flex: 0 1 auto; padding: 8px 28px;
+}
+.counter-row.compact .counter-btn { min-height: 36px; padding: 6px 16px; }
+.counter-row.compact .counter-btn.plus { padding: 6px 22px; }
+.record-today { gap: 10px; }
+.record-pace-card { gap: 8px 12px; }
+.demo-guide { gap: 8px; padding: 10px 12px; }
+.demo-guide-row { gap: 8px; }
+.demo-guide button {
+  flex: 0 1 auto; max-width: 100%; min-height: 36px; padding: 6px 13px;
+  line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
+}
+
+/* 캐릭터 공유판 */
+.studio-grid { gap: 10px; }
+.studio-card { padding: 12px 8px 10px; gap: 6px; }
+.studio-card-actions, .studio-podium .studio-card-actions {
+  gap: 8px; margin-top: 4px;
+}
+.studio-action-btn, .studio-podium .studio-action-btn {
+  flex: 0 1 auto; max-width: 100%; min-width: 0;
+  min-height: 34px; padding: 5px 12px; line-height: 1.35;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
+.studio-podium { gap: 8px; }
+.studio-podium .studio-card { padding: 10px 6px; }
+.studio-applied-card { gap: 12px; flex-wrap: wrap; }
+.studio-report { gap: 12px; }
+.studio-login-card, .studio-empty { gap: 10px; }
+
+/* 도트 에디터 */
+.dot-editor { gap: 12px; }
+.editor-size-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.editor-size-btn {
+  flex: 0 1 auto; max-width: 100%; min-width: 0;
+  min-height: 44px; padding: 7px 14px; gap: 1px; line-height: 1.3;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.editor-tools { gap: 8px; }
+.editor-tool-btn {
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  min-height: 46px; padding: 6px 12px; gap: 2px; line-height: 1.25;
+}
+.editor-zoom-row { gap: 8px; flex-wrap: wrap; }
+.editor-palette { gap: 10px; padding: 14px; }
+.editor-swatches { gap: 8px; }
+.editor-swatch { width: 34px; height: 34px; }
+.editor-current-swatch { width: 40px; height: 40px; }
+.editor-color-input-wrap { padding: 4px 12px 4px 6px; min-height: 40px; }
+.editor-color-input-wrap input[type='color'] { width: 32px; height: 32px; }
+.editor-preview { gap: 10px; padding: 12px 14px; }
+.editor-preview-row { gap: 12px; flex-wrap: wrap; }
+
+/* 캐릭터·색상·이모지 선택 */
+.variant-grid, .variant-row { gap: 8px; }
+.variant-card { padding: 8px 2px 7px; gap: 4px; }
+.variant-chip { padding: 8px 4px 7px; gap: 4px; }
+.emoji-row { gap: 8px; }
+.emoji-btn { width: 36px; height: 36px; justify-self: center; }
+.color-row, .onboarding .color-row { gap: 8px; }
+.color-swatch, .onboarding .color-swatch {
+  width: 36px; height: 36px; justify-self: center;
+}
+.settings-preview { gap: 14px; padding: 12px 14px; }
+.preview-plates { gap: 8px; }
+
+/* 온보딩·스냅샷·토스트 등 나머지 */
+.onboarding { gap: 12px; }
+.onboarding-login { gap: 10px; }
+.login-divider { gap: 12px; }
+.snapshot-row, .snapshot-options, .guest-confirm { gap: 8px; }
+.snapshot-options, .guest-confirm { padding: 12px; }
+.toast {
+  width: fit-content; max-width: calc(100vw - 32px);
+  padding: 10px 16px; line-height: 1.45;
+  overflow-wrap: anywhere; word-break: keep-all;
+}
+
+@media (max-width: 560px) {
+  .settings-rail { gap: 8px; padding: 6px 8px; }
+  .settings-rail-btn {
+    flex: none; min-height: 36px; padding: 6px 12px; gap: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .studio-applied-btn { width: auto; }
+}
+@media (max-width: 420px) {
+  .studio-podium { gap: 8px; }
+  .studio-podium .studio-action-btn { padding: 5px 10px; }
+}
+@media (max-width: 359px) {
+  .settings-rail { gap: 8px; }
+  .settings-rail-btn { min-height: 36px; padding: 6px 12px; }
+}
+
+/* 박스 축소 보충: 투명 컨테이너/카드형 버튼도 내용 폭으로,
+   쌓인 알약·선택 타일 사이도 8px를 확보한다. */
+.share-toggle, .settings-content .friend-row:not(.rich) .share-toggle {
+  flex: 0 1 auto;
+}
+.file-bubble { align-items: flex-start; }
+.file-caption { width: auto; max-width: 100%; }
+.profile-record-card { align-self: flex-start; max-width: 100%; }
+.group-code-row { align-self: flex-start; max-width: 100%; }
+.group-visible-row { align-self: flex-start; max-width: 100%; }
+.attach-menu, .sticker-row { align-self: flex-start; max-width: 100%; }
+.snapshot-options, .guest-confirm {
+  width: auto; max-width: 100%; align-self: flex-start;
+}
+.actor-plates { gap: 8px; }
+.hero-actor { gap: 8px; }
+.editor-preview-item { gap: 8px; }
+.social-login-item { gap: 8px; }
+.setting-block { gap: 8px; }
+.footprint-rows { gap: 8px; }
+.step-dots { gap: 8px; }
+.studio-card { gap: 8px; }
+.profile-hero { gap: 8px; }
+.variant-card, .variant-chip { gap: 8px; }

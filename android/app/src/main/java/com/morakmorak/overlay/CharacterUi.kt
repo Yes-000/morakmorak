@@ -2,7 +2,6 @@ package com.morakmorak.overlay
 
 import android.app.Activity
 import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -28,15 +27,15 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(38)
-        minimumHeight = dp(38)
-        minimumHeight = dp(42)
+        minHeight = dp(36)
+        minimumHeight = dp(36)
         textSize = 14f
         minWidth = 0
+        minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         includeFontPadding = false
-        setPadding(dp(14), dp(4), dp(14), dp(4))
+        setPadding(dp(16), dp(4), dp(16), dp(4))
     }
 
     fun Activity.styleSoft(btn: Button): Button = btn.apply {
@@ -45,14 +44,15 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(40)
-        minimumHeight = dp(40)
+        minHeight = dp(36)
+        minimumHeight = dp(36)
         textSize = 13.5f
         minWidth = 0
+        minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         includeFontPadding = false
-        setPadding(dp(12), dp(4), dp(12), dp(4))
+        setPadding(dp(16), dp(4), dp(16), dp(4))
     }
 
     fun Activity.styleChip(btn: Button, selected: Boolean): Button = btn.apply {
@@ -70,13 +70,15 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(42)
+        minHeight = dp(36)
+        minimumHeight = dp(36)
         minWidth = 0
+        minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         includeFontPadding = false
         textSize = 13f
-        setPadding(dp(6), dp(3), dp(6), dp(3))
+        setPadding(dp(14), dp(3), dp(14), dp(3))
     }
 
     fun Activity.styleInput(edit: EditText): EditText = edit.apply {
@@ -84,7 +86,8 @@ internal object CharacterUi {
             cornerRadius = dp(14).toFloat()
             setColor(0xFFFFFCF7.toInt())
         }
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setPadding(dp(12), dp(7), dp(12), dp(7))
+        minHeight = dp(36)
         textSize = 14f
         setHintTextColor(0xFFA79C8F.toInt())
         if (layoutParams == null) {
@@ -92,6 +95,7 @@ internal object CharacterUi {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, dp(4), 0, dp(4)) }
+            // 입력칸 자체 높이는 글씨+패딩만큼만 둔다.
         }
     }
 
@@ -136,24 +140,13 @@ internal object CharacterUi {
         layoutParams = LinearLayout.LayoutParams(spriteWidth(), spriteHeight())
     }
 
-    /** 가로 한 줄 액션 버튼들(균등 너비). */
-    fun Activity.buttonRow(vararg buttons: Button): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            buttons.forEachIndexed { i, btn ->
-                addView(
-                    btn,
-                    LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                    ).apply {
-                        setMargins(
-                            if (i == 0) 0 else dp(3), dp(3),
-                            if (i == buttons.lastIndex) 0 else dp(3), dp(3),
-                        )
-                    },
-                )
-            }
+    /**
+     * 액션 버튼들: 내용 크기 그대로 놓고 8dp 간격으로 흐르게 한다.
+     * 균등 분할로 늘리지 않으며, 좁으면 다음 줄로 넘어간다.
+     */
+    fun Activity.buttonRow(vararg buttons: Button): ChipFlowLayout =
+        ChipFlowLayout(this).apply {
+            buttons.forEach { btn -> addView(btn) }
         }
 
     fun View.gone() {

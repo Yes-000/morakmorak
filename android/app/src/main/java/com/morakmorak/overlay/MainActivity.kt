@@ -319,8 +319,8 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(0xFF6D5A7E.toInt())
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            minHeight = dp(48)
-            setPadding(dp(4), dp(10), dp(4), dp(10))
+            minHeight = dp(40)
+            setPadding(dp(4), dp(6), dp(4), dp(6))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -398,7 +398,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(4), 0, dp(14)) }
+            ).apply { setMargins(0, dp(8), 0, dp(12)) }
         }
         val updateText = TextView(this).apply {
             text = "현재 버전 ${Updater.currentVersionName(this@MainActivity)}"
@@ -644,11 +644,10 @@ class MainActivity : Activity() {
             setOnClickListener { startOverlay() }
         }
         stylePrimary(launchBtn)
-        launchBtn.minHeight = dp(60)
+        launchBtn.minHeight = dp(42)
+        launchBtn.minimumHeight = dp(42)
         root.addView(launchBtn)
-        val overlaySubRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val overlaySubRow = ChipFlowLayout(this)
         val permissionBtn = Button(this).apply {
             text = "\"다른 앱 위에 표시\" 권한"
             setOnClickListener { requestOverlayPermission() }
@@ -662,16 +661,8 @@ class MainActivity : Activity() {
             }
         }
         styleSoft(stopBtn)
-        overlaySubRow.addView(
-            permissionBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(0, dp(8), dp(6), 0) },
-        )
-        overlaySubRow.addView(
-            stopBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(dp(6), dp(8), 0, 0) },
-        )
+        overlaySubRow.addView(permissionBtn)
+        overlaySubRow.addView(stopBtn)
         root.addView(overlaySubRow)
 
         // 프로필 탭: 헤더(캐릭터·닉네임·상태·오늘 기록·설정 진입)부터 쌓는다.
@@ -956,36 +947,28 @@ class MainActivity : Activity() {
 
         root.addView(TextView(this).apply {
             text = "내 캐릭터"
-            setPadding(0, dp(16), 0, 0)
+            setPadding(0, dp(16), 0, dp(4))
         })
-        // 종류가 8종이라 한 줄에 다 넣으면 버튼이 좁아진다. 4개씩 줄바꿈.
-        val variantRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // 종류 칩은 내용 크기 그대로 놓고 8dp 간격으로 줄바꿈한다.
+        val variantRows = ChipFlowLayout(this)
         variantButtonsMain.clear()
-        PixelData.variantLabels.keys.chunked(4).forEach { chunk ->
-            val variantRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            chunk.forEach { variant ->
-                val btn = Button(this).apply {
-                    text = PixelData.variantLabels[variant] ?: variant
-                    setOnClickListener {
-                        // 프리셋을 고르면 자체 캐릭터 적용은 해제된다.
-                        Prefs.setMyVariant(this@MainActivity, variant)
-                        Prefs.setAppliedCustom(this@MainActivity, null)
-                        syncMyCharacter()
-                        paintVariantButtonsMain()
-                        paintCustomSection()
-                        paintHomeSummary()
-                        paintProfileHeader()
-                        refreshOverlay()
-                    }
+        PixelData.variantLabels.keys.forEach { variant ->
+            val btn = Button(this).apply {
+                text = PixelData.variantLabels[variant] ?: variant
+                setOnClickListener {
+                    // 프리셋을 고르면 자체 캐릭터 적용은 해제된다.
+                    Prefs.setMyVariant(this@MainActivity, variant)
+                    Prefs.setAppliedCustom(this@MainActivity, null)
+                    syncMyCharacter()
+                    paintVariantButtonsMain()
+                    paintCustomSection()
+                    paintHomeSummary()
+                    paintProfileHeader()
+                    refreshOverlay()
                 }
-                variantButtonsMain.add(variant to btn)
-                variantRow.addView(
-                    btn,
-                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                        .apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
-                )
             }
-            variantRows.addView(variantRow)
+            variantButtonsMain.add(variant to btn)
+            variantRows.addView(btn)
         }
         paintVariantButtonsMain()
         root.addView(variantRows)
@@ -1000,6 +983,7 @@ class MainActivity : Activity() {
         val customRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4))
         }
         val customPreview = CharacterView(this).apply {
             bare = true
@@ -1066,20 +1050,9 @@ class MainActivity : Activity() {
             }
         }
         styleSoft(myCharBtn)
-        val customBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        listOf(makeBtn, shareBtn, myCharBtn).forEachIndexed { i, btn ->
-            customBtnRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply {
-                        setMargins(
-                            if (i == 0) 0 else dp(4), dp(10),
-                            if (i == 2) 0 else dp(4), 0,
-                        )
-                    },
-            )
+        val customBtnRow = ChipFlowLayout(this)
+        listOf(makeBtn, shareBtn, myCharBtn).forEach { btn ->
+            customBtnRow.addView(btn)
         }
         customCard.addView(customBtnRow)
         val presetBtn = Button(this).apply {
@@ -1100,9 +1073,9 @@ class MainActivity : Activity() {
         customCard.addView(
             presetBtn,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(8), 0, 0) },
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, dp(4)) },
         )
         root.addView(customCard)
         paintCustomSection()
@@ -1177,7 +1150,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
         campaignSubBox = campaignSub
-        val flavorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val flavorRow = ChipFlowLayout(this)
         campaignFlavorButtons.clear()
         listOf(
             QuitMode.REDUCE to "줄이는 연습",
@@ -1195,11 +1168,7 @@ class MainActivity : Activity() {
                 }
             }
             campaignFlavorButtons.add(mode to btn)
-            flavorRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), dp(8), dp(3), 0) },
-            )
+            flavorRow.addView(btn)
         }
         campaignSub.addView(flavorRow)
         campaignSub.addView(TextView(this).apply {
@@ -1327,14 +1296,14 @@ class MainActivity : Activity() {
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFCF7.toInt())
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setPadding(dp(8), dp(4), dp(8), dp(6))
         }
         listOf(
             LineIcon.HOME to "홈", LineIcon.USERS to "그룹",
             LineIcon.NOTE to "기록", LineIcon.USER to "프로필",
         ).forEachIndexed { index, (icon, label) ->
             val iconText = LineIconView(this, icon, 0xFF6F675E.toInt()).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
             }
             val labelText = TextView(this).apply {
                 text = label
@@ -1344,7 +1313,7 @@ class MainActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, dp(4))
+                setPadding(0, dp(3), 0, dp(3))
                 isClickable = true
                 isFocusable = true
                 contentDescription = "$label 탭"
@@ -1357,7 +1326,8 @@ class MainActivity : Activity() {
             tabLabels.add(labelText)
             tabBar.addView(
                 item,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { setMargins(dp(4), 0, dp(4), 0) },
             )
         }
         val shell = LinearLayout(this).apply {
@@ -1402,16 +1372,18 @@ class MainActivity : Activity() {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(48)
-        minimumHeight = dp(48)
+        minHeight = dp(36)
+        minimumHeight = dp(36)
         minWidth = 0
         minimumWidth = 0
         // 좁은 칸에서는 …로 자르지 않고 줄바꿈해 라벨을 전부 보여준다.
+        // 너비는 글씨+좌우 패딩만큼만, 높이는 36dp로 둔다.
         setSingleLine(false)
         ellipsize = null
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         gravity = Gravity.CENTER
-        setPadding(dp(14), dp(10), dp(14), dp(10))
+        includeFontPadding = false
+        setPadding(dp(16), dp(4), dp(16), dp(4))
     }
 
     /** 보조 액션: 옅은 보라빛 알약. 회색 네모 버튼을 쓰지 않는다. */
@@ -1422,15 +1394,16 @@ class MainActivity : Activity() {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(48)
-        minimumHeight = dp(48)
+        minHeight = dp(36)
+        minimumHeight = dp(36)
         minWidth = 0
         minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         gravity = Gravity.CENTER
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        includeFontPadding = false
+        setPadding(dp(16), dp(4), dp(16), dp(4))
     }
 
     /** 선택 칩(캐릭터 종류·모드·상태): 선택되면 주색으로 채운다. */
@@ -1450,16 +1423,17 @@ class MainActivity : Activity() {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(44)
-        minimumHeight = dp(44)
+        minHeight = dp(36)
+        minimumHeight = dp(36)
         minWidth = 0
         minimumWidth = 0
         setSingleLine(false)
         ellipsize = null
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         gravity = Gravity.CENTER
+        includeFontPadding = false
         textSize = 13f
-        setPadding(dp(6), dp(6), dp(6), dp(6))
+        setPadding(dp(14), dp(3), dp(14), dp(3))
     }
 
     /** 입력칸: 밑줄 대신 둥근 옅은 채움. */
@@ -1468,7 +1442,8 @@ class MainActivity : Activity() {
             cornerRadius = dp(14).toFloat()
             setColor(0xFFFFFCF7.toInt())
         }
-        setPadding(dp(12), dp(12), dp(12), dp(12))
+        setPadding(dp(12), dp(7), dp(12), dp(7))
+        minHeight = dp(36)
         minWidth = 0
         textSize = 15f
         setHintTextColor(0xFFA79C8F.toInt())
@@ -1488,6 +1463,17 @@ class MainActivity : Activity() {
      * 다시 그려지는 영역은 renderGroups가 다시 호출한다.
      */
     private fun softenTree(view: View) {
+        // 세로로 쌓인 박스 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩
+        // 확보한다(이웃과 합쳐 8dp 간격). 흐름 레이아웃 안의 칩은
+        // 자체 간격이 있어 건드리지 않는다.
+        if ((view is Button || view is Switch || view is EditText) &&
+            view.parent !is ChipFlowLayout
+        ) {
+            (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.topMargin = maxOf(lp.topMargin, dp(4))
+                lp.bottomMargin = maxOf(lp.bottomMargin, dp(4))
+            }
+        }
         when (view) {
             is Button -> if (view.tag != TAG_STYLED) styleSoft(view)
             is EditText -> styleInput(view)
@@ -1496,7 +1482,7 @@ class MainActivity : Activity() {
                 view.setSingleLine(false)
                 view.ellipsize = null
                 view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                if (view.minHeight < dp(48)) view.minHeight = dp(48)
+                if (view.minHeight < dp(40)) view.minHeight = dp(40)
                 val checked = intArrayOf(android.R.attr.state_checked)
                 val unchecked = intArrayOf()
                 view.thumbTintList = ColorStateList(
@@ -1531,7 +1517,7 @@ class MainActivity : Activity() {
     private fun cardBox(fill: Int = 0xFFFFFCF7.toInt()): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
                 setColor(fill)
@@ -1927,9 +1913,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(4), 0, dp(8))
         })
-        val presenceRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val presenceRow = ChipFlowLayout(this)
         presenceButtons.clear()
         listOf(
             "auto" to "자동",
@@ -1948,11 +1932,7 @@ class MainActivity : Activity() {
                 }
             }
             presenceButtons.add(key to btn)
-            val lp = LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-            )
-            lp.setMargins(dp(3), 0, dp(3), 0)
-            presenceRow.addView(btn, lp)
+            presenceRow.addView(btn)
         }
         page.addView(presenceRow)
         page.addView(mutedText("자동이면 화면 사용에 따라 바뀌어요.", 12f).apply {
@@ -2081,17 +2061,15 @@ class MainActivity : Activity() {
 
         // +1/-1: 오버레이 미니 패널과 같은 규칙(+1은 피웠을 때,
         // -1은 잘못 누른 수정). 캠페인 OFF에서는 이 구역 자체가 숨는다.
-        val plusRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val plusRow = ChipFlowLayout(this)
         val plusBtn = Button(this).apply {
             text = "+1  피웠을 때"
             textSize = 18f
             setOnClickListener { onRecordPlus() }
         }
         stylePrimary(plusBtn)
-        plusBtn.minHeight = dp(60)
+        plusBtn.minHeight = dp(44)
+        plusBtn.minimumHeight = dp(44)
         recordPlusBtn = plusBtn
         val minusBtn = Button(this).apply {
             text = "-1  잘못 눌렀을 때"
@@ -2099,18 +2077,11 @@ class MainActivity : Activity() {
             setOnClickListener { onRecordMinus() }
         }
         styleSoft(minusBtn)
-        minusBtn.minHeight = dp(60)
+        minusBtn.minHeight = dp(44)
+        minusBtn.minimumHeight = dp(44)
         recordMinusBtn = minusBtn
-        plusRow.addView(
-            plusBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f)
-                .apply { setMargins(0, 0, dp(6), 0) },
-        )
-        plusRow.addView(
-            minusBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(dp(6), 0, 0, 0) },
-        )
+        plusRow.addView(plusBtn)
+        plusRow.addView(minusBtn)
         quitSection.addView(plusRow)
 
         // 가림 모드: 켜면 이 탭에서도 숫자를 숨긴다(+1/-1은 그대로).
@@ -2428,7 +2399,7 @@ class MainActivity : Activity() {
         val createEdit = EditText(this).apply {
             hint = "새 그룹 이름"
             setSingleLine(true)
-            minHeight = dp(52)
+            minHeight = dp(40)
         }
         createRow.addView(
             createEdit,
@@ -2437,8 +2408,6 @@ class MainActivity : Activity() {
         )
         val createBtn = Button(this).apply { text = "그룹 만들기" }
         stylePrimary(createBtn)
-        createBtn.minWidth = 0
-        createBtn.setPadding(dp(14), dp(10), dp(14), dp(10))
         createBtn.setOnClickListener {
             // 렉으로 여러 번 눌러도 요청은 한 번만 나간다.
             if (createGroupInFlight) return@setOnClickListener
@@ -2549,7 +2518,7 @@ class MainActivity : Activity() {
         val joinEdit = EditText(this).apply {
             hint = "그룹코드"
             setSingleLine(true)
-            minHeight = dp(52)
+            minHeight = dp(40)
         }
         joinRow.addView(
             joinEdit,
@@ -2558,9 +2527,6 @@ class MainActivity : Activity() {
         )
         val joinBtn = Button(this).apply { text = "코드로 가입" }
         styleSoft(joinBtn)
-        joinBtn.minHeight = dp(52)
-        joinBtn.minWidth = 0
-        joinBtn.setPadding(dp(14), dp(10), dp(14), dp(10))
         joinBtn.setOnClickListener {
             if (joinGroupInFlight) return@setOnClickListener
             if (Auth.loadUser(this@MainActivity) == null) {
@@ -2606,11 +2572,10 @@ class MainActivity : Activity() {
             setOnClickListener { refreshGroups() }
         }
         styleSoft(refreshBtn)
-        refreshBtn.minHeight = dp(52)
         refreshBtn.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { setMargins(0, dp(2), 0, dp(8)) }
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins(0, dp(4), 0, dp(8)) }
         root.addView(refreshBtn)
         renderGroups()
         refreshGroups()
@@ -2791,14 +2756,14 @@ class MainActivity : Activity() {
                     cornerRadius = dp(999).toFloat()
                     setColor(0xFFEFE7DD.toInt())
                 }
-                setPadding(dp(11), dp(11), dp(11), dp(11))
+                setPadding(dp(9), dp(9), dp(9), dp(9))
                 isClickable = true
                 isFocusable = true
                 isEnabled = !pending
                 alpha = if (pending) 0.4f else 1f
                 setOnClickListener { showGroupMenu(group, myId, isOwner) }
             },
-            LinearLayout.LayoutParams(dp(48), dp(48))
+            LinearLayout.LayoutParams(dp(40), dp(40))
                 .apply { setMargins(dp(8), 0, 0, 0) },
         )
         card.addView(headerRow)
@@ -2839,8 +2804,8 @@ class MainActivity : Activity() {
             textSize = 14f
             isChecked = group.visible
             isEnabled = !pending
-            minHeight = dp(52)
-            setPadding(0, dp(6), 0, dp(2))
+            minHeight = dp(40)
+            setPadding(0, dp(4), 0, dp(2))
         }
         visibleSwitch.setOnCheckedChangeListener { _, want ->
             if (want == group.visible) return@setOnCheckedChangeListener

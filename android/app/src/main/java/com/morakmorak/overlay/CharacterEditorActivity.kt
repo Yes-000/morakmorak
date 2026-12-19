@@ -131,20 +131,14 @@ class CharacterEditorActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(4), 0, dp(6))
         })
-        val sizeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val sizeRow = ChipFlowLayout(this)
         CustomCharacterLogic.SIZES.forEach { size ->
             val btn = Button(this).apply {
                 text = "${size}×${size}"
                 setOnClickListener { onSizeSelected(size) }
             }
             sizeButtons.add(size to btn)
-            sizeRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), 0) },
-            )
+            sizeRow.addView(btn)
         }
         page.addView(sizeRow)
 
@@ -193,29 +187,11 @@ class CharacterEditorActivity : Activity() {
             setOnClickListener { editor.resetZoom() }
         }
         styleSoft(zoomFitBtn)
-        val zoomRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(
-                zoomOutBtn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(0, dp(8), dp(4), 0) },
-            )
-            addView(
-                zoomLabel,
-                LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { setMargins(0, dp(8), 0, 0) },
-            )
-            addView(
-                zoomInBtn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(4), dp(8), dp(4), 0) },
-            )
-            addView(
-                zoomFitBtn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(4), dp(8), 0, 0) },
-            )
+        val zoomRow = ChipFlowLayout(this).apply {
+            addView(zoomOutBtn)
+            addView(zoomLabel)
+            addView(zoomInBtn)
+            addView(zoomFitBtn)
         }
         canvasCard.addView(zoomRow)
         canvasCard.addView(mutedText(
@@ -225,9 +201,7 @@ class CharacterEditorActivity : Activity() {
         page.addView(canvasCard)
 
         // 도구
-        val toolRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val toolRow = ChipFlowLayout(this)
         listOf(
             EditorTool.PEN to "찍기",
             EditorTool.ERASER to "지우개",
@@ -242,11 +216,7 @@ class CharacterEditorActivity : Activity() {
                 }
             }
             toolButtons.add(tool to btn)
-            toolRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), 0) },
-            )
+            toolRow.addView(btn)
         }
         page.addView(toolRow)
         val undoBtn = Button(this).apply {
@@ -304,9 +274,9 @@ class CharacterEditorActivity : Activity() {
         page.addView(
             saveApplyBtn,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(4), 0, dp(4)) },
         )
         val saveOnlyBtn = Button(this).apply {
             text = if (mode == MODE_EDIT_MINE) "수정하고 적용하기" else "저장만 하기"
@@ -470,16 +440,16 @@ class CharacterEditorActivity : Activity() {
                 }
                 row.addView(
                     swatch,
-                    LinearLayout.LayoutParams(0, dp(40), 1f)
-                        .apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
+                    LinearLayout.LayoutParams(0, dp(36), 1f)
+                        .apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
                 )
             }
             // 마지막 줄 빈칸을 채워 스와치 크기를 맞춘다.
             repeat(8 - chunk.size) {
                 row.addView(
                     TextView(this),
-                    LinearLayout.LayoutParams(0, dp(40), 1f)
-                        .apply { setMargins(dp(3), dp(3), dp(3), dp(3)) },
+                    LinearLayout.LayoutParams(0, dp(36), 1f)
+                        .apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
                 )
             }
             paletteBox.addView(row)
@@ -503,7 +473,7 @@ class CharacterEditorActivity : Activity() {
         }
         val swatch = TextView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52),
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40),
             )
         }
         val hexEdit = EditText(this).apply {

@@ -102,7 +102,7 @@ class AttachmentMenuActivity : Activity() {
             isFocusable = true
             contentDescription =
                 "${meta.fileName} ${AttachmentActionLogic.labelFor(action)}"
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(0x00000000)

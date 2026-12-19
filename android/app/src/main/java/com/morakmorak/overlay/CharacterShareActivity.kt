@@ -82,20 +82,14 @@ class CharacterShareActivity : Activity() {
             14f,
         ).apply { setPadding(0, dp(4), 0, dp(8)) })
 
-        val tabRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val tabRow = ChipFlowLayout(this)
         listOf(TAB_SHARE to "공유", TAB_MY to "내 캐릭터").forEach { (tab, label) ->
             val btn = Button(this).apply {
                 text = label
                 setOnClickListener { selectTab(tab) }
             }
             tabButtons.add(tab to btn)
-            tabRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), dp(12)) },
-            )
+            tabRow.addView(btn)
         }
         page.addView(tabRow)
 
@@ -236,10 +230,7 @@ class CharacterShareActivity : Activity() {
             shareBox.addView(loginNoticeCard())
             return
         }
-        val sortRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val sortRow = ChipFlowLayout(this)
         sortButtons.clear()
         listOf("latest" to "최신순", "likes" to "좋아요순").forEach { (key, label) ->
             val btn = Button(this).apply {
@@ -254,11 +245,7 @@ class CharacterShareActivity : Activity() {
             }
             sortButtons.add(key to btn)
             styleChip(btn, key == sort)
-            sortRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), dp(12)) },
-            )
+            sortRow.addView(btn)
         }
         val refreshBtn = Button(this).apply {
             text = "새로고침"
@@ -268,11 +255,7 @@ class CharacterShareActivity : Activity() {
             }
         }
         styleSoft(refreshBtn)
-        sortRow.addView(
-            refreshBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { setMargins(dp(3), 0, dp(3), dp(12)) },
-        )
+        sortRow.addView(refreshBtn)
         shareBox.addView(sortRow)
 
         if (error && sharedList.isEmpty()) {
@@ -311,9 +294,9 @@ class CharacterShareActivity : Activity() {
             shareBox.addView(
                 moreBtn,
                 LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ),
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(4), 0, dp(8)) },
             )
         }
     }
@@ -359,9 +342,9 @@ class CharacterShareActivity : Activity() {
             appliedCard.addView(
                 presetBtn,
                 LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, dp(10), 0, 0) },
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(8), 0, dp(4)) },
             )
         } else {
             appliedCard.addView(mutedText(
@@ -382,9 +365,9 @@ class CharacterShareActivity : Activity() {
         appliedCard.addView(
             createBtn,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(10), 0, 0) },
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, dp(4)) },
         )
         myBox.addView(appliedCard)
 
@@ -470,6 +453,7 @@ class CharacterShareActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4))
         }
         row.addView(customPreview(art, pixel = 3))
         val col = LinearLayout(this).apply {
@@ -487,7 +471,7 @@ class CharacterShareActivity : Activity() {
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(0xFFFFFCF7.toInt())
                 gravity = Gravity.CENTER
-                setPadding(dp(10), dp(3), dp(10), dp(3))
+                setPadding(dp(8), dp(2), dp(8), dp(2))
                 background = android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = dp(999).toFloat()
                     setColor(

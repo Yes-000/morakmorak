@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif">
+<rect width="1440" height="900" fill="#F6F5F1"/>
+<rect x="1024" width="416" height="900" fill="#FFFFFF"/>
+<rect width="1440" height="40" fill="#2F2A26"/>
+<text x="32" y="26" font-size="13" fill="#FFFFFF" font-weight="400" text-anchor="start">심사 데모 · 로그인 없이 체험 · 샘플 친구 3명</text>
+<text x="1288" y="26" font-size="13" fill="#FFFFFF" font-weight="600" text-anchor="end">30초 체험</text>
+<text x="1408" y="26" font-size="13" fill="#FFFFFF" font-weight="400" text-anchor="end">초기화</text>
+<path d="M36,58 Q43,50 51,57" fill="none" stroke="#8A8178" stroke-width="2.2" stroke-linecap="round"/>
+<text x="60" y="76" font-size="20" fill="#2F2A26" font-weight="700" text-anchor="start">모락모락</text>
+<text x="1408" y="74" font-size="14" fill="#6F675E" font-weight="400" text-anchor="end">설정</text>
+<line x1="0" y1="104" x2="1440" y2="104" stroke="#DDD8CF"/>
+<line x1="1024" y1="104" x2="1024" y2="900" stroke="#DDD8CF"/>
+<text x="64" y="184" font-size="28" fill="#2F2A26" font-weight="700" text-anchor="start">친구들이 책상 한쪽에 앉아 있어요</text>
+<text x="64" y="216" font-size="15" fill="#6F675E" font-weight="400" text-anchor="start">말 걸고, 사진 보내고, 오늘 개수는 보여줄 친구에게만 보여주세요.</text>
+<path d="M182,478 Q188,492 193,500" fill="none" stroke="#DDD8CF" stroke-width="1.5"/>
+<rect x="80" y="426" width="236" height="54" rx="16" fill="#FFFFFF" stroke="#DDD8CF"/>
+<text x="102" y="459" font-size="15" fill="#2F2A26" font-weight="400" text-anchor="start">점심 먹고 물 마시는 중</text>
+<rect x="545" y="396" width="158" height="112" rx="16" fill="#FFFFFF" stroke="#DDD8CF"/>
+<rect x="557" y="408" width="134" height="66" rx="8" fill="#DCE8DC"/>
+<circle cx="665" cy="428" r="10" fill="#EBC7A8"/>
+<path d="M557,474 L601,442 L637,466 L665,450 L691,474 Z" fill="#7A9B6D" opacity="0.55"/>
+<text x="557" y="496" font-size="14" fill="#2F2A26" font-weight="400" text-anchor="start">이 사진 봐봐</text>
+<line x1="64" y1="622" x2="960" y2="622" stroke="#D8D0C2" stroke-width="1.5"/>
+<g transform="translate(117.0,483.5) scale(1.625)" opacity="1"><ellipse cx="48" cy="87" rx="24" ry="4" fill="#2F2A26" opacity="0.12"/><path d="M40,20 Q47,12 55,19" fill="none" stroke="#8A8178" stroke-width="2.2" stroke-linecap="round" opacity="0.65"/><path d="M20,84 C14,62 22,34 44,30 C58,27 74,34 78,52 C81,66 79,78 74,84 Z" fill="#C9D8B6" stroke="#2F2A26" stroke-width="2" stroke-linejoin="round"/><path d="M63,33 Q66,27 70,24" fill="none" stroke="#2F2A26" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="71" cy="23" rx="7.5" ry="3.6" transform="rotate(-32 71 23)" fill="#7A9B6D" stroke="#2F2A26" stroke-width="1.6"/><circle cx="39" cy="55.5" r="2.6" fill="#2F2A26"/><circle cx="57" cy="56.5" r="2.6" fill="#2F2A26"/><path d="M43,66 Q48,69.5 53,66" fill="none" stroke="#2F2A26" stroke-width="2.2" stroke-linecap="round"/></g>
+<rect x="131" y="638" width="128" height="32" rx="16" fill="#FFFFFF" stroke="#DDD8CF"/>
+<circle cx="153" cy="654" r="4" fill="#315C4D"/>
+<text x="165" y="659" font-size="14" fill="#2F2A26" font-weight="600" text-anchor="start">서연</text>
+<text x="249" y="659" font-size="12" fill="#6F675E" font-weight="400" text-anchor="end">활동 중</text>
+<rect x="137" y="678" width="116" height="28" rx="14" fill="#E4EBE2"/>
+<text x="195" y="697" font-size="13" fill="#315C4D" font-weight="600" text-anchor="middle">오늘 3개비</text>
+<g transform="translate(345.0,497.5) scale(1.458)" opacity="1"><ellipse cx="48" cy="87" rx="24" ry="4" fill="#2F2A26" opacity="0.12"/><path d="M40,20 Q47,12 55,19" fill="none" stroke="#8A8178" stroke-width="2.2" stroke-linecap="round" opacity="0.65"/><path d="M20,84 C14,62 22,34 44,30 C58,27 74,34 78,52 C81,66 79,78 74,84 Z" fill="#BFD3DD" stroke="#2F2A26" stroke-width="2" stroke-linejoin="round"/><path d="M17,71 Q48,78 77,69 L75,79 Q48,85 20,80 Z" fill="#7FA3B5" stroke="#2F2A26" stroke-width="1.6" stroke-linejoin="round"/><circle cx="39" cy="55.5" r="2.6" fill="#2F2A26"/><circle cx="57" cy="56.5" r="2.6" fill="#2F2A26"/><path d="M43,66 Q48,69.5 53,66" fill="none" stroke="#2F2A26" stroke-width="2.2" stroke-linecap="round"/></g>
+<rect x="351" y="638" width="128" height="32" rx="16" fill="#FFFFFF" stroke="#DDD8CF"/>
+<circle cx="373" cy="654" r="4" fill="#8A8178"/>
+<text x="385" y="659" font-size="14" fill="#2F2A26" font-weight="600" text-anchor="start">지호</text>
+<text x="469" y="659" font-size="12" fill="#6F675E" font-weight="400" text-anchor="end">오늘 접속</text>
+<text x="415" y="697" font-size="12" fill="#6F675E" font-weight="400" text-anchor="middle">금연 유지 중</text>
+<g transform="translate(556.0,490.5) scale(1.542)" opacity="1"><ellipse cx="48" cy="87" rx="24" ry="4" fill="#2F2A26" opacity="0.12"/><path d="M40,20 Q47,12 55,19" fill="none" stroke="#8A8178" stroke-width="2.2" stroke-linecap="round" opacity="0.65"/><path d="M20,84 C14,62 22,34 44,30 C58,27 74,34 78,52 C81,66 79,78 74,84 Z" fill="#EBC7A8" stroke="#2F2A26" stroke-width="2" stroke-linejoin="round"/><rect x="61" y="67" width="17" height="13" rx="2.5" fill="#FFFFFF" stroke="#2F2A26" stroke-width="1.8"/><circle cx="69.5" cy="73.5" r="3.4" fill="none" stroke="#2F2A26" stroke-width="1.6"/><circle cx="39" cy="55.5" r="2.6" fill="#2F2A26"/><circle cx="57" cy="56.5" r="2.6" fill="#2F2A26"/><path d="M43,66 Q48,69.5 53,66" fill="none" stroke="#2F2A26" stroke-width="2.2" stroke-linecap="round"/></g>
+<rect x="566" y="638" width="128" height="32" rx="16" fill="#FFFFFF" stroke="#DDD8CF"/>
+<circle cx="588" cy="654" r="4" fill="#C9A227"/>
+<text x="600" y="659" font-size="14" fill="#2F2A26" font-weight="600" text-anchor="start">민준</text>
+<text x="684" y="659" font-size="12" fill="#6F675E" font-weight="400" text-anchor="end">쉬는 중</text>
+<text x="630" y="697" font-size="12" fill="#6F675E" font-weight="400" text-anchor="middle">메신저만 써요</text>
+<g transform="translate(786.0,473.0) scale(1.750)" opacity="1"><ellipse cx="48" cy="87" rx="24" ry="4" fill="#2F2A26" opacity="0.12"/><path d="M40,20 Q47,12 55,19" fill="none" stroke="#8A8178" stroke-width="2.2" stroke-linecap="round" opacity="0.65"/><path d="M20,84 C14,62 22,34 44,30 C58,27 74,34 78,52 C81,66 79,78 74,84 Z" fill="#F3E5C8" stroke="#2F2A26" stroke-width="2" stroke-linejoin="round"/><circle cx="39" cy="55.5" r="2.6" fill="#2F2A26"/><circle cx="57" cy="56.5" r="2.6" fill="#2F2A26"/><path d="M43,66 Q48,69.5 53,66" fill="none" stroke="#2F2A26" stroke-width="2.2" stroke-linecap="round"/></g>
+<rect x="806" y="638" width="128" height="32" rx="16" fill="#FFFFFF" stroke="#DDD8CF"/>
+<circle cx="828" cy="654" r="4" fill="#315C4D"/>
+<text x="840" y="659" font-size="14" fill="#2F2A26" font-weight="600" text-anchor="start">나</text>
+<text x="924" y="659" font-size="12" fill="#6F675E" font-weight="400" text-anchor="end">활동 중</text>
+<text x="512" y="806" font-size="13" fill="#6F675E" font-weight="400" text-anchor="middle">캐릭터를 누르면 말을 걸 수 있어요 · 상태는 네 가지만 보여요</text>
+<text x="1080" y="134" font-size="15" fill="#6F675E" font-weight="400" text-anchor="middle">대화</text>
+<text x="1152" y="134" font-size="15" fill="#2F2A26" font-weight="700" text-anchor="middle">기록</text>
+<line x1="1132" y1="150" x2="1172" y2="150" stroke="#315C4D" stroke-width="2.5"/>
+<text x="1224" y="134" font-size="15" fill="#6F675E" font-weight="400" text-anchor="middle">공유</text>
+<text x="1316" y="134" font-size="15" fill="#6F675E" font-weight="400" text-anchor="middle">기록 목록</text>
+<line x1="1024" y1="152" x2="1440" y2="152" stroke="#DDD8CF"/>
+<text x="1052" y="192" font-size="12" fill="#6F675E" font-weight="600" text-anchor="start">내 오늘</text>
+<text x="1052" y="234" font-size="32" fill="#2F2A26" font-weight="700" text-anchor="start">4 / 8개비</text>
+<circle cx="1060" cy="258" r="5.5" fill="#315C4D"/>
+<circle cx="1082" cy="258" r="5.5" fill="#315C4D"/>
+<circle cx="1104" cy="258" r="5.5" fill="#315C4D"/>
+<circle cx="1126" cy="258" r="5.5" fill="#315C4D"/>
+<circle cx="1148" cy="258" r="5.5" fill="none" stroke="#B9B0A2" stroke-width="1.5"/>
+<circle cx="1170" cy="258" r="5.5" fill="none" stroke="#B9B0A2" stroke-width="1.5"/>
+<circle cx="1192" cy="258" r="5.5" fill="none" stroke="#B9B0A2" stroke-width="1.5"/>
+<circle cx="1214" cy="258" r="5.5" fill="none" stroke="#B9B0A2" stroke-width="1.5"/>
+<rect x="1052" y="282" width="360" height="56" rx="12" fill="#315C4D"/>
+<text x="1232.0" y="318" font-size="16" fill="#FFFFFF" font-weight="600" text-anchor="middle">+1 기록</text>
+<rect x="1052" y="350" width="360" height="48" rx="12" fill="#FFFFFF" stroke="#B9B0A2"/>
+<text x="1232.0" y="380" font-size="15" fill="#2F2A26" font-weight="600" text-anchor="middle">10분만 같이 미뤄줘</text>
+<text x="1052" y="424" font-size="13" fill="#6F675E" font-weight="400" text-anchor="start">기록해도 바로 모두에게 보이지 않아요.</text>
+<line x1="1052" y1="448" x2="1412" y2="448" stroke="#DDD8CF"/>
+<text x="1052" y="484" font-size="16" fill="#2F2A26" font-weight="700" text-anchor="start">친구가 보는 내 모습</text>
+<text x="1412" y="484" font-size="13" fill="#6F675E" font-weight="400" text-anchor="end">데모 시간 14:20</text>
+<text x="1052" y="522" font-size="15" fill="#2F2A26" font-weight="600" text-anchor="start">서연</text>
+<text x="1052" y="544" font-size="12" fill="#6F675E" font-weight="400" text-anchor="start">정확히 · 2시간 뒤 공개</text>
+<text x="1412" y="532" font-size="15" fill="#2F2A26" font-weight="600" text-anchor="end">3개비</text>
+<line x1="1052" y1="556" x2="1412" y2="556" stroke="#DDD8CF"/>
+<text x="1052" y="580" font-size="15" fill="#2F2A26" font-weight="600" text-anchor="start">지호</text>
+<text x="1052" y="602" font-size="12" fill="#6F675E" font-weight="400" text-anchor="start">구간만 · 내일 00:10</text>
+<text x="1412" y="590" font-size="15" fill="#6F675E" font-weight="600" text-anchor="end">안 보여요</text>
+<line x1="1052" y1="614" x2="1412" y2="614" stroke="#DDD8CF"/>
+<text x="1052" y="638" font-size="15" fill="#2F2A26" font-weight="600" text-anchor="start">민준</text>
+<text x="1052" y="660" font-size="12" fill="#6F675E" font-weight="400" text-anchor="start">메신저만 써요</text>
+<text x="1412" y="648" font-size="15" fill="#6F675E" font-weight="600" text-anchor="end">안 보여요</text>
+<rect x="1052" y="686" width="116" height="38" rx="10" fill="#FFFFFF" stroke="#B9B0A2"/>
+<text x="1110" y="710" font-size="13" fill="#2F2A26" font-weight="600" text-anchor="middle">2시간 뒤로</text>
+<rect x="1180" y="686" width="92" height="38" rx="10" fill="#FFFFFF" stroke="#B9B0A2"/>
+<text x="1226" y="710" font-size="13" fill="#2F2A26" font-weight="600" text-anchor="middle">내일로</text>
+<text x="1412" y="710" font-size="12" fill="#6F675E" font-weight="400" text-anchor="end">데모 시간만 움직여요</text>
+<line x1="1052" y1="756" x2="1412" y2="756" stroke="#DDD8CF"/>
+<text x="1052" y="792" font-size="14" fill="#315C4D" font-weight="600" text-anchor="start">공유 범위 바꾸기</text>
+<text x="1052" y="816" font-size="13" fill="#6F675E" font-weight="400" text-anchor="start">기본은 비공개예요. 친구마다 따로 정해요.</text>
+</svg>
