@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Layout
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -318,7 +319,8 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(0xFF6D5A7E.toInt())
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(14), dp(4), dp(14))
+            minHeight = dp(48)
+            setPadding(dp(4), dp(10), dp(4), dp(10))
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -349,7 +351,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             // 하단 여백은 탭바 위에 뜨는 오버레이 캐릭터 띠만큼 비워,
             // 마지막 내용이 캐릭터에 가리지 않게 끝까지 스크롤되게 한다.
-            setPadding(dp(20), dp(24), dp(20), dp(104))
+            setPadding(dp(16), dp(18), dp(16), dp(104))
             setBackgroundColor(0xFFF7F3EE.toInt())
         }
         val homePage = pageLayout()
@@ -411,12 +413,12 @@ class MainActivity : Activity() {
         var pendingUpdate: Updater.Info? = null
         fun startUpdate(info: Updater.Info) {
             updateBtn.isEnabled = false
-            updateText.text = "새 버전 ${info.versionName} 다운로드 중… 0%"
+            updateText.text = "새 버전 ${info.versionName} 다운로드 중 0%"
             Updater.downloadAndInstall(
                 this@MainActivity, info,
                 onProgress = { p ->
                     if (!destroyed) {
-                        updateText.text = "새 버전 ${info.versionName} 다운로드 중… $p%"
+                        updateText.text = "새 버전 ${info.versionName} 다운로드 중 $p%"
                     }
                 },
                 onError = { msg ->
@@ -436,7 +438,7 @@ class MainActivity : Activity() {
         }
         fun checkUpdate(auto: Boolean) {
             updateBtn.isEnabled = false
-            if (!auto) updateText.text = "새 버전이 있는지 확인 중…"
+            if (!auto) updateText.text = "새 버전이 있는지 확인 중"
             Updater.check(this@MainActivity) { info ->
                 if (destroyed) return@check
                 updateBtn.isEnabled = true
@@ -458,7 +460,7 @@ class MainActivity : Activity() {
                             )
                             .setPositiveButton("지금 업데이트") { _, _ -> startUpdate(info) }
                             .setNegativeButton("나중에", null)
-                            .show()
+                            .show().also { wrapDialogTitle(it) }
                     }
                 }
             }
@@ -805,7 +807,7 @@ class MainActivity : Activity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(14), 0, dp(14), 0)
+                setPadding(dp(8), 0, dp(8), 0)
                 addView(circle)
                 addView(caption)
             }
@@ -893,6 +895,10 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         nameRow.addView(Button(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(8), 0, 0, 0) }
             text = "저장"
             setOnClickListener {
                 val checked = NicknameLogic.validate(nameEdit.text.toString())
@@ -1010,7 +1016,7 @@ class MainActivity : Activity() {
         )
         val customCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, 0, 0)
+            setPadding(dp(12), 0, 0, 0)
         }
         customCol.addView(TextView(this).apply {
             text = "내 도트 캐릭터"
@@ -1239,7 +1245,7 @@ class MainActivity : Activity() {
             }
         })
         val guestImportEdit = EditText(this).apply {
-            hint = "MORAK-GUEST.… 코드를 붙여넣으세요"
+            hint = "MORAK-GUEST 코드 붙여넣기"
             setSingleLine(true)
             textSize = 13f
         }
@@ -1268,7 +1274,7 @@ class MainActivity : Activity() {
                         toast("${card.name} 님이 손님으로 왔어요")
                     }
                     .setNegativeButton("취소", null)
-                    .show()
+                    .show().also { wrapDialogTitle(it) }
             }
         })
         Prefs.guestStay(this)?.takeIf {
@@ -1334,8 +1340,6 @@ class MainActivity : Activity() {
                 text = label
                 textSize = 12f
                 gravity = Gravity.CENTER
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
             }
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1400,9 +1404,12 @@ class MainActivity : Activity() {
         elevation = 0f
         minHeight = dp(52)
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(dp(20), dp(10), dp(20), dp(10))
+        // 좁은 칸에서는 …로 자르지 않고 줄바꿈해 라벨을 전부 보여준다.
+        setSingleLine(false)
+        ellipsize = null
+        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(10), dp(14), dp(10))
     }
 
     /** 보조 액션: 옅은 보라빛 알약. 회색 네모 버튼을 쓰지 않는다. */
@@ -1415,9 +1422,11 @@ class MainActivity : Activity() {
         elevation = 0f
         minHeight = dp(48)
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(dp(16), dp(8), dp(16), dp(8))
+        setSingleLine(false)
+        ellipsize = null
+        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(8), dp(12), dp(8))
     }
 
     /** 선택 칩(캐릭터 종류·모드·상태): 선택되면 주색으로 채운다. */
@@ -1437,10 +1446,12 @@ class MainActivity : Activity() {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(42)
+        minHeight = dp(44)
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
+        setSingleLine(false)
+        ellipsize = null
+        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        gravity = Gravity.CENTER
         textSize = 13f
         setPadding(dp(6), dp(6), dp(6), dp(6))
     }
@@ -1451,7 +1462,8 @@ class MainActivity : Activity() {
             cornerRadius = dp(14).toFloat()
             setColor(0xFFFFFCF7.toInt())
         }
-        setPadding(dp(14), dp(12), dp(14), dp(12))
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        minWidth = 0
         textSize = 15f
         setHintTextColor(0xFFA79C8F.toInt())
         // 행 안에서 가중치를 받은 입력칸(닉네임·그룹 만들기/가입)은
@@ -1474,6 +1486,11 @@ class MainActivity : Activity() {
             is Button -> if (view.tag != TAG_STYLED) styleSoft(view)
             is EditText -> styleInput(view)
             is Switch -> {
+                // 긴 라벨(조용히 모드 등)이 스위치 옆에서 잘리지 않게 줄바꿈.
+                view.setSingleLine(false)
+                view.ellipsize = null
+                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                if (view.minHeight < dp(48)) view.minHeight = dp(48)
                 val checked = intArrayOf(android.R.attr.state_checked)
                 val unchecked = intArrayOf()
                 view.thumbTintList = ColorStateList(
@@ -1484,6 +1501,13 @@ class MainActivity : Activity() {
                     arrayOf(checked, unchecked),
                     intArrayOf(0xFFD8CCE8.toInt(), 0xFFE4DAD0.toInt()),
                 )
+            }
+            // 제목·설명·이름 등 표시 텍스트는 … 없이 전부 줄바꿈으로 보인다.
+            // (긴 닉네임·그룹명·상태 메시지도 요소 밖으로 나가지 않는다.)
+            is TextView -> {
+                view.setSingleLine(false)
+                view.ellipsize = null
+                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             }
             is SeekBar -> {
                 view.progressTintList =
@@ -1501,7 +1525,7 @@ class MainActivity : Activity() {
     private fun cardBox(fill: Int = 0xFFFFFCF7.toInt()): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
                 setColor(fill)
@@ -1509,7 +1533,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(12)) }
+            ).apply { setMargins(0, 0, 0, dp(10)) }
         }
 
     private fun cardTitle(text: String, icon: LineIcon? = null): View {
@@ -1529,7 +1553,12 @@ class MainActivity : Activity() {
                     setMargins(0, 0, dp(8), 0)
                 },
             )
-            addView(title)
+            addView(
+                title,
+                LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                ),
+            )
         }
     }
 
@@ -1737,7 +1766,7 @@ class MainActivity : Activity() {
         )
         val profileCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, 0, 0)
+            setPadding(dp(12), 0, 0, 0)
         }
         val nameText = TextView(this).apply {
             textSize = 17f
@@ -1864,7 +1893,7 @@ class MainActivity : Activity() {
         )
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, 0, 0)
+            setPadding(dp(12), 0, 0, 0)
         }
         val nameText = TextView(this).apply {
             textSize = 20f
@@ -2376,7 +2405,7 @@ class MainActivity : Activity() {
 
         // 만들기: 입력칸과 버튼 사이에 간격을 두고 카드로 묶어 겹쳐 보이지 않게 한다.
         val createCard = cardBox().apply {
-            setPadding(dp(18), dp(16), dp(18), dp(18))
+            setPadding(dp(14), dp(12), dp(14), dp(14))
             (layoutParams as LinearLayout.LayoutParams)
                 .setMargins(0, dp(14), 0, dp(14))
         }
@@ -2402,8 +2431,8 @@ class MainActivity : Activity() {
         )
         val createBtn = Button(this).apply { text = "그룹 만들기" }
         stylePrimary(createBtn)
-        createBtn.minWidth = dp(112)
-        createBtn.setPadding(dp(16), dp(10), dp(16), dp(10))
+        createBtn.minWidth = 0
+        createBtn.setPadding(dp(14), dp(10), dp(14), dp(10))
         createBtn.setOnClickListener {
             // 렉으로 여러 번 눌러도 요청은 한 번만 나간다.
             if (createGroupInFlight) return@setOnClickListener
@@ -2420,7 +2449,7 @@ class MainActivity : Activity() {
             // 클릭 즉시 잠그고 로딩을 보여준다. 완료·실패 모두 복구한다.
             createGroupInFlight = true
             createBtn.isEnabled = false
-            createBtn.text = "만드는 중…"
+            createBtn.text = "만드는 중"
             createBtn.alpha = 0.55f
             createEdit.isEnabled = false
             fun restoreCreateBtn() {
@@ -2497,7 +2526,7 @@ class MainActivity : Activity() {
 
         // 그룹코드로 가입
         val joinCard = cardBox().apply {
-            setPadding(dp(18), dp(16), dp(18), dp(18))
+            setPadding(dp(14), dp(12), dp(14), dp(14))
             (layoutParams as LinearLayout.LayoutParams)
                 .setMargins(0, 0, 0, dp(14))
         }
@@ -2524,8 +2553,8 @@ class MainActivity : Activity() {
         val joinBtn = Button(this).apply { text = "코드로 가입" }
         styleSoft(joinBtn)
         joinBtn.minHeight = dp(52)
-        joinBtn.minWidth = dp(112)
-        joinBtn.setPadding(dp(16), dp(10), dp(16), dp(10))
+        joinBtn.minWidth = 0
+        joinBtn.setPadding(dp(14), dp(10), dp(14), dp(10))
         joinBtn.setOnClickListener {
             if (joinGroupInFlight) return@setOnClickListener
             if (Auth.loadUser(this@MainActivity) == null) {
@@ -2539,7 +2568,7 @@ class MainActivity : Activity() {
             }
             joinGroupInFlight = true
             joinBtn.isEnabled = false
-            joinBtn.text = "가입 중…"
+            joinBtn.text = "가입 중"
             joinBtn.alpha = 0.55f
             joinEdit.isEnabled = false
             fun restoreJoinBtn() {
@@ -2623,7 +2652,7 @@ class MainActivity : Activity() {
             currentGroups = Prefs.groupCache(this)
             renderGroups()
         }
-        groupStatusText?.text = "그룹 목록을 불러오는 중…"
+        groupStatusText?.text = "그룹 목록을 불러오는 중"
         Thread {
             try {
                 val groups = Auth.groups(this)
@@ -2721,7 +2750,7 @@ class MainActivity : Activity() {
         val temp = isPendingGroup(group)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(14))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
                 setColor(0xFFFFFCF7.toInt())
@@ -2771,7 +2800,7 @@ class MainActivity : Activity() {
             val capacity = if (group.capacity > 0) group.capacity else GroupLogic.CAPACITY
             val expiry = GroupLogic.inviteExpiryLabel(group.inviteExpiresAt)
             text = if (temp) {
-                "만드는 중…"
+                "만드는 중"
             } else {
                 "${group.memberCount}/${capacity}명" +
                     (expiry?.let { " · 그룹코드 $it" } ?: "")
@@ -3016,7 +3045,21 @@ class MainActivity : Activity() {
                 items[which].second()
             }
             .setNegativeButton("닫기", null)
-            .show()
+            .show().also { wrapDialogTitle(it) }
+    }
+
+    /** 긴 그룹명·닉네임이 다이얼로그 제목에서 …로 잘리지 않게 줄바꿈한다. */
+    private fun wrapDialogTitle(dialog: android.app.AlertDialog) {
+        dialog.findViewById<TextView>(android.R.id.title)?.apply {
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        }
+        dialog.findViewById<TextView>(android.R.id.message)?.apply {
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        }
     }
 
     private fun confirmDialog(title: String, message: String, action: () -> Unit) {
@@ -3025,7 +3068,7 @@ class MainActivity : Activity() {
             .setMessage(message)
             .setPositiveButton("확인") { _, _ -> action() }
             .setNegativeButton("취소", null)
-            .show()
+            .show().also { wrapDialogTitle(it) }
     }
 
     private fun renameGroupDialog(group: MorakGroup) {
@@ -3063,7 +3106,7 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("취소", null)
-            .show()
+            .show().also { wrapDialogTitle(it) }
     }
 
     /** 생성·재발급 직후에만 그룹코드를 보여준다(저장하지 않음). */
@@ -3093,7 +3136,7 @@ class MainActivity : Activity() {
                 toast("그룹코드를 복사했어요")
             }
             .setNegativeButton("닫기", null)
-            .show()
+            .show().also { wrapDialogTitle(it) }
     }
 
     /** 오버레이가 떠 있으면 이름·캐릭터·크기 변경을 바로 반영한다. */

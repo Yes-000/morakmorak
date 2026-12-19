@@ -211,7 +211,7 @@ function Block(props: {
 function Segmented<T extends string>(props: {
   label: string;
   value: T;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; ariaLabel?: string }[];
   onChange: (value: T) => void;
 }) {
   return (
@@ -222,6 +222,7 @@ function Segmented<T extends string>(props: {
           type="button"
           role="radio"
           aria-checked={props.value === o.value}
+          aria-label={o.ariaLabel}
           className={props.value === o.value ? 'segment picked' : 'segment'}
           onClick={() => props.onChange(o.value)}
         >
@@ -245,7 +246,7 @@ function QuitCampaignCard(props: { quit: QuitSettingsProps }) {
       label="감연 캠페인"
       desc={
         on
-          ? `${MODE_LABEL[effectiveMode(state.settings)]} · 꺼도 기록은 남아요.`
+          ? `${MODE_LABEL[effectiveMode(state.settings)].replace('이에요', '')} · 꺼도 기록은 남아요.`
           : '선택 기능이에요. 켜면 +1/−1 카운터와 요즘의 나 페이스메이커가 나타나요.'
       }
       headControl={
@@ -326,15 +327,11 @@ function CharacterPreview(props: {
         } as React.CSSProperties
       }
     >
-      <span className="activity-pill preview-activity-pill">
-        {/* 실제로 서버로 보내는 한 줄 문구 그대로 미리 보여준다. */}
-        {props.activityShare ? buildActivityText(prefs) : '활동 비공개'}
-      </span>
-      <span className="actor-body" style={{ opacity: prefs.stageOpacity }}>
+      <span className="actor-body preview-actor" style={{ opacity: prefs.stageOpacity }}>
         <Character
           bare
           label={name}
-          size={Math.round(56 * prefs.characterScale)}
+          size={Math.round(64 * prefs.characterScale)}
           bodyColor={props.cushionColor}
           variant={prefs.variant}
           custom={props.myCustom ?? null}
@@ -342,13 +339,21 @@ function CharacterPreview(props: {
           pose={props.effectivePresence === 'offline' ? 'sleep' : props.effectivePresence === 'away' ? 'doze' : 'idle'}
         />
       </span>
-      {prefs.showNameplate && (
-        <span className="nameplate stage-nameplate">
-          <span className={`presence-dot presence-${props.effectivePresence}`} aria-hidden="true" />
-          <span aria-hidden="true">{prefs.statusEmoji}</span>
-          {name} · 나
+      {/* 활동 알약·이름표를 캐릭터 옆에 쌓아 카드 폭을 채운다.
+          세로로만 쌓으면 양옆이 크게 비어 보였다. */}
+      <span className="preview-plates">
+        <span className="activity-pill preview-activity-pill">
+          {/* 실제로 서버로 보내는 한 줄 문구 그대로 미리 보여준다. */}
+          {props.activityShare ? buildActivityText(prefs) : '활동 비공개'}
         </span>
-      )}
+        {prefs.showNameplate && (
+          <span className="nameplate stage-nameplate">
+            <span className={`presence-dot presence-${props.effectivePresence}`} aria-hidden="true" />
+            <span aria-hidden="true">{prefs.statusEmoji}</span>
+            {name} · 나
+          </span>
+        )}
+      </span>
     </div>
   );
 }
@@ -516,7 +521,7 @@ function InfoSection(props: { loggedIn: boolean }) {
         </div>
       </Block>
       <div className="card limit-card">
-        <p>파일 첨부는 사진·영상·PDF·txt 2MB까지. 19세 이상 전용 · 의료 서비스를 대신하지 않아요 · 금연상담 1544-9030</p>
+        <p>파일 첨부는 사진·영상·PDF·txt 2MB까지. 19세 이상 전용 · 의료 서비스를 대신하지 않아요 · 금연상담 <span className="nowrap">1544-9030</span></p>
       </div>
     </>
   );
@@ -663,7 +668,7 @@ export function Settings(props: SettingsProps) {
               <Block
                 icon="chat"
                 label="상태 메시지"
-                desc="웹에서 직접 적는 문구예요. 앱·데스크톱 자동 감지를 켜 두면 그 기기 문구가 보여요."
+                desc="웹에서 직접 적는 문구예요. 자동 감지 시 그 기기 문구가 보여요."
               >
                 <input
                   className="text-input"
@@ -711,7 +716,7 @@ export function Settings(props: SettingsProps) {
               <Block
                 icon="music"
                 label="재생 중인 음악 공유"
-                desc="직접 적은 곡을 활동 문구 뒤에 함께 붙여요(합쳐서 40자까지)."
+                desc="활동 문구 뒤에 곡을 붙여요(40자까지)."
                 headControl={
                   <Switch
                     label="재생 중인 음악 공유"
@@ -761,7 +766,7 @@ export function Settings(props: SettingsProps) {
                   label="자동 자리비움"
                   value={String(prefs.awayMinutes)}
                   options={[
-                    { value: '0', label: '사용 안 함' },
+                    { value: '0', label: '안 함', ariaLabel: '자동 자리비움 사용 안 함' },
                     { value: '1', label: '1분' },
                     { value: '3', label: '3분' },
                     { value: '5', label: '5분' },
@@ -772,7 +777,7 @@ export function Settings(props: SettingsProps) {
                 <p className="hint block">자동 상태일 때 이 시간 동안 안 만지면 자리비움이 돼요.</p>
               </Block>
 
-              <Block icon="palette" label="꾸미기" desc="캐릭터와 색상을 골라요. 고른 항목에 체크가 붙어요.">
+              <Block icon="palette" label="꾸미기" desc="캐릭터와 색상을 골라요.">
                 <button
                   type="button"
                   className="group-entry-card settings-character-entry"
@@ -787,7 +792,7 @@ export function Settings(props: SettingsProps) {
                     <span>
                       {props.myCustom
                         ? `“${props.myCustom.name}” 적용 중 · 만들기·공유판·즐겨찾기`
-                        : '직접 도트를 찍어 만들기 · 공유판 랭킹·즐겨찾기'}
+                        : '도트 찍어 만들기 · 공유판·즐겨찾기'}
                     </span>
                   </span>
                   <span className="group-entry-arrow" aria-hidden="true">
@@ -882,7 +887,7 @@ export function Settings(props: SettingsProps) {
                     <Character
                       bare
                       label={f.name}
-                      size={56}
+                      size={48}
                       bodyColor={f.color}
                       variant={f.variant}
                       swirl={false}
@@ -977,20 +982,24 @@ export function Settings(props: SettingsProps) {
                 />
                 <div className="segmented" role="radiogroup" aria-label="전체 캐릭터 크기 빠른 선택">
                   {[
-                    { value: 0.6, label: '작게 60%' },
-                    { value: 1, label: '보통 100%' },
-                    { value: 1.3, label: '크게 130%' },
-                    { value: 1.6, label: '아주 크게 160%' },
+                    { value: 0.6, label: '작게', pct: '60%' },
+                    { value: 1, label: '보통', pct: '100%' },
+                    { value: 1.3, label: '크게', pct: '130%' },
+                    { value: 1.6, label: '아주 크게', pct: '160%' },
                   ].map((o) => (
                     <button
                       key={o.value}
                       type="button"
                       role="radio"
                       aria-checked={prefs.characterScale === o.value}
-                      className={prefs.characterScale === o.value ? 'segment picked' : 'segment'}
+                      aria-label={`${o.label} ${o.pct}`}
+                      className={prefs.characterScale === o.value ? 'segment segment-stack picked' : 'segment segment-stack'}
                       onClick={() => onPrefs({ characterScale: o.value })}
                     >
-                      {o.label}
+                      {/* 이름/퍼센트 2줄 고정: 한 줄로 두면 '아주 크게 160%'만
+                          접혀 높이가 들쭉날쭉해진다. */}
+                      <span>{o.label}</span>
+                      <span className="segment-sub">{o.pct}</span>
                     </button>
                   ))}
                 </div>
@@ -1009,7 +1018,7 @@ export function Settings(props: SettingsProps) {
               <Toggle
                 icon="steam"
                 label="머리 위 김 한 줄"
-                desc="개수와 무관하게 모두에게 같은 김이 올라요."
+                desc="모두에게 같은 김이 올라요."
                 checked={props.swirl}
                 onChange={props.onToggleSwirl}
               />
@@ -1053,7 +1062,7 @@ export function Settings(props: SettingsProps) {
               <Block
                 icon="layout"
                 label="캐릭터 위치"
-                desc="누르면 고정이 풀리고 전원이 그 가장자리로 걸어가요."
+                desc="누르면 고정이 풀리고 전원이 그쪽으로 걸어가요."
               >
                 <div
                   className={`layout-preview layout-${prefs.stagePosition}`}
@@ -1169,12 +1178,17 @@ function RecordTab(props: {
         <>
           {campaignCard}
           <div className="card settings-card record-today">
-            <span className="cell-label">오늘</span>
-            <p className="record-big-count" aria-label={count === null ? '오늘 아직 기록 없음' : `오늘 ${count}개비`}>
-              {count === null ? '—' : count}
-              {count !== null && <span className="record-big-unit">개비</span>}
-            </p>
-            {count === null && <p className="hint">아직 기록이 없어요. 0개비와는 달라요.</p>}
+            {/* 라벨 왼쪽·숫자 오른쪽 한 줄: 숫자만 가운데 두면 양옆이 크게 빈다. */}
+            <div className="record-today-head">
+              <span className="cell-label">오늘</span>
+              {count === null && (
+                <span className="hint record-today-empty">아직 기록이 없어요. 0개비와는 달라요.</span>
+              )}
+              <p className="record-big-count" aria-label={count === null ? '오늘 아직 기록 없음' : `오늘 ${count}개비`}>
+                {count === null ? '—' : count}
+                {count !== null && <span className="record-big-unit">개비</span>}
+              </p>
+            </div>
             <CounterButtons
               size="large"
               onPlus={quit.onPlus}
@@ -1184,7 +1198,7 @@ function RecordTab(props: {
             <p className="hint">피웠을 때 +1 · 잘못 눌렀을 때 −1</p>
           </div>
 
-          <div className="card settings-card">
+          <div className="card settings-card record-pace-card">
             <span className="cell-label">페이스</span>
             <p className="record-pace-line">{paceLine(state, now)}</p>
             {pace.status === 'retired' && (
@@ -1201,7 +1215,7 @@ function RecordTab(props: {
           <Toggle
             icon="idCard"
             label="요즘의 나 이름표"
-            desc="페이스메이커 아래 점선 이름표를 보여줘요."
+            desc="페이스메이커 아래 점선 이름표예요."
             checked={state.settings.pacemakerNameplate}
             onChange={quit.onTogglePacemakerNameplate}
           />
@@ -1215,7 +1229,7 @@ function RecordTab(props: {
           <Toggle
             icon="eye"
             label="가림 중에도 요즘의 나 보이기"
-            desc="가림 모드에서도 페이스메이커만 남겨요."
+            desc="가림 중에도 페이스메이커는 보여요."
             checked={state.settings.pacemakerInHide}
             onChange={quit.onTogglePacemakerInHide}
           />
@@ -1271,7 +1285,7 @@ function RecordTab(props: {
           <Toggle
             icon="share"
             label="친구에게 오늘 개수 보이기"
-            desc="기본 꺼짐. 시각·간격·페이스는 안 보여요."
+            desc="기본 꺼짐. 시각·간격은 안 보여요."
             checked={state.settings.shareCount}
             onChange={quit.onToggleShareCount}
           />
@@ -1283,7 +1297,7 @@ function RecordTab(props: {
       <Block
         icon="package"
         label="내보내기 / 가져오기"
-        desc="기록은 이 기기에만 있어요. 코드는 믿는 곳에만 보관하세요."
+        desc="기록은 이 기기에만 있어요. 코드는 믿는 곳에 보관하세요."
       >
         <button
           type="button"
@@ -1347,7 +1361,7 @@ function RecordTab(props: {
         )}
       </Block>
 
-      <p className="legal-note">19세 이상 전용 · 의료 서비스를 대신하지 않아요 · 금연상담 1544-9030</p>
+      <p className="legal-note">19세 이상 전용 · 의료 서비스를 대신하지 않아요 · 금연상담 <span className="nowrap">1544-9030</span></p>
     </>
   );
 }

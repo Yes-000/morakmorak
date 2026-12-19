@@ -749,7 +749,7 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 .attach-lightbox-name {
   flex: 1; min-width: 0;
   color: #f2f2ee; font-size: 13px; font-weight: 600;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.45;
 }
 .attach-lightbox-size { color: rgba(242, 242, 238, 0.65); font-weight: 500; }
 .attach-lightbox-btn {
@@ -766,7 +766,10 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
   color: var(--ink); cursor: pointer; max-width: 100%;
 }
 .history-row.mine .file-chip { background: var(--primary-soft); border-color: transparent; }
-.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-name {
+  flex: 1 1 auto; min-width: 0; text-align: left;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
 .file-size { font-size: 11.5px; color: var(--muted); flex: none; }
 .file-action { font-size: 12px; font-weight: 800; color: var(--primary); flex: none; }
 .file-stage { cursor: pointer; word-break: break-all; }
@@ -832,8 +835,8 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 }
 .file-menu-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .file-menu-name {
-  font-size: 15px; font-weight: 800;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 15px; font-weight: 800; line-height: 1.4;
+  white-space: normal; overflow-wrap: anywhere;
 }
 .file-menu-sub { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .file-menu-error { margin: 0; padding: 0 14px; font-size: 13px; font-weight: 600; color: var(--danger); }
@@ -2224,7 +2227,8 @@ html[data-theme='dark'] .studio-action-btn.primary-action { color: var(--on-prim
 .settings-history { padding: 10px; min-width: 0; }
 .history-row { min-width: 0; }
 .history-from {
-  max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 0 1 auto; max-width: 76px; min-width: 0;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
 }
 .history-text { min-width: 0; overflow-wrap: anywhere; }
 .footprint-row { grid-template-columns: 48px minmax(0, 1fr) 44px; gap: 8px; }
@@ -2259,3 +2263,174 @@ html[data-theme='dark'] .studio-action-btn.primary-action { color: var(--on-prim
   .setting-row-card { padding: 14px; }
   .setting-icon { width: 32px; height: 32px; }
 }
+
+/* ── UnM 설정 글씨 넘침·빈 공간 재수정 (2026-12-19) ──
+   사용자 지적: 글씨 옆 공간이 많은 요소, 글씨가 깨지는 구간,
+   말줄임(...) 금지, 요소 밖으로 나감 금지.
+   원칙: 설정 안 글씨는 전부 줄바꿈으로 보이고(말줄임 규칙은 위에서
+   제거), 카드는 내용 높이에 맞게 줄이며, 터치 영역은 44px를 지킨다. */
+.nowrap { white-space: nowrap; }
+
+/* 카드 패딩·간격 통일 축소 */
+.settings-content { gap: 10px; }
+.settings-content .card { padding: 14px; }
+.setting-row-card { gap: 10px; position: relative; }
+.settings-card { gap: 10px; }
+/* 머리(아이콘+제목+설명+토글)만 있는 토글·정보 행은 더 얇게 */
+.setting-row-card:has(> .setting-row-head:only-child) { padding: 12px 14px; }
+.setting-row-head { gap: 10px; }
+.settings-subhead { margin-top: 4px; }
+
+/* 글자 수(6/20 등): 입력 아래 한 줄을 통째로 차지하지 않게 카드
+   오른쪽 아래 여백에 얹는다. */
+.settings-content .setting-row-card:has(> .char-count) { padding-bottom: 26px; }
+.settings-content .char-count {
+  position: absolute; right: 14px; bottom: 7px; margin: 0;
+}
+
+/* 터치 영역 44px: 토글은 보이는 크기보다 넓게 눌리게, segmented·
+   색상·이모지·텍스트 버튼은 높이를 44px로 맞춘다. */
+.switch { width: 54px; height: 34px; }
+.switch::after {
+  content: ''; position: absolute; inset: -6px -2px;
+}
+.switch-knob { width: 28px; height: 28px; }
+.switch.on .switch-knob { transform: translateX(20px); }
+.segment { min-height: 44px; padding: 8px 6px; }
+.segment-stack { flex-direction: column; gap: 0; padding: 7px 4px; line-height: 1.25; }
+.segment-sub {
+  font-size: 11.5px; font-weight: 700; opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.record-bar-toggle .segment { min-height: 44px; padding: 6px 14px; }
+.chat-sticky-bar { padding: 3px 6px 3px 10px; gap: 2px; }
+.chat-sticky-bar .text-btn { min-height: 44px; padding: 6px 7px; }
+.group-leave-btn { min-height: 44px; padding: 8px 6px; }
+.emoji-btn { width: 44px; justify-self: center; }
+.color-swatch {
+  width: 44px; height: 44px; border-radius: 50%; justify-self: center;
+}
+.onboarding .color-swatch { width: 100%; height: 30px; border-radius: 50%; }
+.variant-card { padding: 8px 2px 7px; }
+
+/* 미리보기: 캐릭터 왼쪽, 활동 알약·이름표 오른쪽 가로 배치.
+   세로 스택일 때 양옆으로 크게 비던 공간을 없앤다. */
+.settings-preview {
+  flex-direction: row; align-items: center; justify-content: space-evenly;
+  gap: 16px; padding: 14px 16px;
+}
+.preview-actor { flex: none; line-height: 0; }
+.preview-plates {
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: 7px; min-width: 0; flex: 0 1 auto;
+}
+.preview-plates .preview-activity-pill { text-align: left; }
+.preview-plates .nameplate { justify-content: flex-start; text-align: left; }
+
+/* 슬라이더: 눌리는 높이를 28px로, 위아래 빈 마진을 줄인다 */
+.setting-block { gap: 4px; }
+.settings-content .slider {
+  height: 28px; margin: 0;
+  background: linear-gradient(var(--primary-soft), var(--primary-soft))
+    center / 100% 6px no-repeat;
+}
+
+/* 기록 오늘 카드: 라벨 왼쪽·숫자 오른쪽, 카운터는 54px */
+.record-today { gap: 10px; }
+.record-today-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+}
+.record-today-head .cell-label { flex: none; }
+.record-today-empty { flex: 1; min-width: 0; text-align: left; }
+.record-today-head .record-big-count {
+  margin: 0 0 0 auto; font-size: 38px; line-height: 1.1; text-align: right;
+}
+.record-today .counter-row.large .counter-btn { min-height: 54px; }
+.record-pace-card {
+  flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+}
+.record-pace-card .cell-label { flex: none; }
+.record-pace-line { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.record-pace-card .hint { flex-basis: 100%; }
+.count-bars { height: 84px; }
+
+/* 화면 배치 미리보기: 방향별 높이 + 가장자리 띠로 위치를 보여준다.
+   점 3개만 바닥에 있고 위가 비던 88px 상자를 줄인다. */
+.layout-preview { height: 54px; padding: 10px 14px; gap: 12px; }
+.layout-dot { width: 18px; height: 18px; }
+.layout-bottom {
+  background: linear-gradient(to top, var(--primary-soft) 0 12px, var(--panel-soft) 12px);
+}
+.layout-top {
+  background: linear-gradient(to bottom, var(--primary-soft) 0 12px, var(--panel-soft) 12px);
+}
+.layout-left {
+  height: 92px;
+  background: linear-gradient(to right, var(--primary-soft) 0 12px, var(--panel-soft) 12px);
+}
+.layout-right {
+  height: 92px;
+  background: linear-gradient(to left, var(--primary-soft) 0 12px, var(--panel-soft) 12px);
+}
+
+/* 그룹: 새로고침은 내용 폭만, 멤버 상태는 오른쪽으로, 카드 간격 축소 */
+.settings-content .row-gap > .group-switch { flex: none; margin-left: auto; }
+.settings-content .group-card { padding: 14px; gap: 10px; }
+.settings-content .group-form-card { padding: 14px; gap: 10px; }
+.group-form-card .cell-label:not(:first-child) { margin-top: 2px; }
+.settings-content .group-card .friend-row { padding: 5px 2px; gap: 10px; }
+.group-members-list .friend-meta {
+  flex-direction: row; align-items: center; gap: 4px 8px; flex-wrap: wrap;
+}
+.group-members-list .friend-name { min-width: 0; }
+.group-members-list .friend-meta .hint {
+  margin-left: auto; text-align: right; flex: none;
+}
+.group-visible-row { padding-top: 8px; }
+.settings-content .friend-action-card { padding: 12px 14px; }
+.group-entry-card { padding: 12px 14px; }
+.group-code-row { padding: 10px 12px; }
+
+/* 계정 친구 행: 이름+공유 토글이 첫 줄, 버튼 3개가 둘째 줄 균등 폭.
+   '친구 끊기'가 세로로 음절 쪼개지던 문제를 없앤다. */
+.settings-content .friend-row:not(.rich) { align-items: center; gap: 8px; }
+.settings-content .friend-row:not(.rich) > span:first-child {
+  flex: 1 1 90px; min-width: 0; overflow-wrap: anywhere;
+}
+.settings-content .friend-row:not(.rich) .share-toggle {
+  flex: 1 1 130px; min-height: 44px;
+}
+.settings-content .friend-row:not(.rich) .sub-btn {
+  flex: 1 1 28%; min-width: 72px; min-height: 44px; padding: 8px 6px;
+}
+.share-toggle { min-height: 44px; align-items: center; }
+.share-toggle input { width: 20px; height: 20px; flex: none; }
+.settings-content .row-gap > span {
+  flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere;
+}
+.settings-content .row-gap > .primary { flex: none; width: auto; min-width: 88px; }
+
+/* 기록 대화: 보낸 사람 이름·파일명 전부 줄바꿈, 행 폭을 넘지 않게 */
+.settings-history { padding: 10px; gap: 10px; }
+.history-row { width: 100%; gap: 6px; }
+.history-text { max-width: none; flex: 0 1 auto; min-width: 0; }
+.history-row .file-bubble {
+  flex: 1 1 auto; min-width: 0; max-width: none;
+}
+.history-time { white-space: nowrap; }
+.file-chip { width: 100%; min-width: 0; min-height: 44px; }
+.file-chip .line-icon { flex: none; }
+.file-caption { width: 100%; min-width: 0; align-items: flex-start; }
+.file-action-btn { min-height: 44px; }
+.file-menu-head { align-items: flex-start; }
+.file-menu-meta { flex: 1; }
+.file-menu-cancel { min-height: 48px; }
+.attach-lightbox-meta { align-items: flex-start; }
+.attach-lightbox-btn { min-height: 44px; }
+/* 파일 기록 행: 보낸 사람 이름을 윗줄로 올려 파일명이 좁은 열에서
+   한 글자씩 쪼개지지 않고 넓게 줄바꿈되게 한다. */
+.history-row:has(.file-bubble) { flex-wrap: wrap; }
+.history-row:has(.file-bubble) .history-from {
+  flex: 1 1 100%; max-width: none;
+}
+.history-row.mine:has(.file-bubble) .history-from { text-align: right; }

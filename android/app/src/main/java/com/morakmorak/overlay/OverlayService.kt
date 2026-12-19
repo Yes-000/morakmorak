@@ -29,6 +29,7 @@ import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
+import android.text.Layout
 import android.text.TextWatcher
 import android.util.DisplayMetrics
 import android.view.Gravity
@@ -3913,7 +3914,51 @@ class OverlayService : Service() {
         textSize = size
         setTextColor(0xFF33302B.toInt())
         if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setPadding(0, dp(14), 0, dp(4))
+        setPadding(0, dp(10), 0, dp(4))
+    }
+
+    /**
+     * 설정 패널 표시 텍스트 전수 줄바꿈: 제목·설명·버튼·행 라벨·이름이
+     * …로 잘리거나 요소 밖으로 나가지 않게 한다. 기본 버튼의 큰 최소
+     * 너비·옆 패딩(글씨 옆 빈 공간)도 줄이고 터치 영역은 44dp 이상
+     * 유지한다. 입력칸(EditText)은 한 줄 입력을 유지하되 행에서
+     * 눌리지 않게 최소 너비만 푼다. 이름표·활동 알약 등 설정 밖
+     * 오버레이 요소에는 적용하지 않는다.
+     */
+    private fun wrapSettingsText(view: View) {
+        when (view) {
+            is EditText -> view.minWidth = 0
+            is Switch -> {
+                view.setSingleLine(false)
+                view.ellipsize = null
+                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                if (view.minHeight < dp(48)) view.minHeight = dp(48)
+            }
+            is Button -> {
+                view.setSingleLine(false)
+                view.ellipsize = null
+                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                view.isAllCaps = false
+                // 아이콘 전용 버튼(순서 위/아래)은 44dp 터치 너비를 지킨다.
+                if (view.text.isNotEmpty()) view.minWidth = 0
+                if (view.minHeight < dp(44)) view.minHeight = dp(44)
+                val cap = dp(12)
+                if (view.paddingLeft > cap || view.paddingRight > cap) {
+                    view.setPadding(
+                        minOf(view.paddingLeft, cap), view.paddingTop,
+                        minOf(view.paddingRight, cap), view.paddingBottom,
+                    )
+                }
+            }
+            is TextView -> {
+                view.setSingleLine(false)
+                view.ellipsize = null
+                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            }
+        }
+        if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) wrapSettingsText(view.getChildAt(i))
+        }
     }
 
     // ---------- 설정 패널 인라인 그룹 관리 ----------
@@ -4015,9 +4060,11 @@ class OverlayService : Service() {
         elevation = 0f
         minHeight = dp(46)
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(dp(14), dp(8), dp(14), dp(8))
+        setSingleLine(false)
+        ellipsize = null
+        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(8), dp(12), dp(8))
         background = GradientDrawable().apply {
             cornerRadius = dp(999).toFloat()
             setColor(
@@ -4097,7 +4144,7 @@ class OverlayService : Service() {
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(0xFFEAE4F2.toInt())
@@ -4188,7 +4235,7 @@ class OverlayService : Service() {
         card.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { setMargins(dp(12), dp(2), dp(12), dp(6)) }
+        ).apply { setMargins(dp(10), dp(2), dp(10), dp(6)) }
         return card
     }
 
@@ -4207,6 +4254,7 @@ class OverlayService : Service() {
                 "로그인하면 그룹을 만들고 친구 캐릭터를 띄울 수 있어요. " +
                     "로그인은 앱 프로필 탭에서 해 주세요.",
             ))
+            wrapSettingsText(body)
             return
         }
         // 상태 줄 + 새로고침
@@ -4232,7 +4280,7 @@ class OverlayService : Service() {
         )
         statusRow.addView(
             overlayPillButton("새로고침") {
-                groupPanelMessage = "그룹 목록을 불러오는 중…"
+                groupPanelMessage = "그룹 목록을 불러오는 중"
                 renderGroupPanelBody()
                 fetchGroupsAsync(forPanel = true)
             },
@@ -4247,7 +4295,7 @@ class OverlayService : Service() {
         groupCodeNotice?.let { (groupName, code) ->
             val notice = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
                     setColor(0xFFEAE4F2.toInt())
@@ -4335,7 +4383,7 @@ class OverlayService : Service() {
         )
         createRow.addView(
             overlayPillButton(
-                if (overlayCreateInFlight) "만드는 중…" else "그룹 만들기",
+                if (overlayCreateInFlight) "만드는 중" else "그룹 만들기",
                 primary = true,
                 enabled = !overlayCreateInFlight,
             ) { createOverlayGroup() },
@@ -4367,11 +4415,12 @@ class OverlayService : Service() {
         )
         joinRow.addView(
             overlayPillButton(
-                if (overlayJoinInFlight) "가입 중…" else "코드로 가입",
+                if (overlayJoinInFlight) "가입 중" else "코드로 가입",
                 enabled = !overlayJoinInFlight,
             ) { joinOverlayGroup() },
         )
         body.addView(joinRow)
+        wrapSettingsText(body)
         groupPanelScroll?.post {
             groupPanelScroll?.scrollTo(0, if (scrollToTop) 0 else savedScrollY)
         }
@@ -4384,7 +4433,7 @@ class OverlayService : Service() {
         val temp = isPendingOverlayGroup(group)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(0xFFFFFCF7.toInt())
@@ -4407,7 +4456,7 @@ class OverlayService : Service() {
                 if (group.capacity > 0) group.capacity else GroupLogic.CAPACITY
             val expiry = GroupLogic.inviteExpiryLabel(group.inviteExpiresAt)
             text = if (temp) {
-                "만드는 중…"
+                "만드는 중"
             } else {
                 "${group.memberCount}/${capacity}명" +
                     (expiry?.let { " · 그룹코드 $it" } ?: "")
@@ -4740,7 +4789,7 @@ class OverlayService : Service() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(4), dp(10), 0)
+            setPadding(dp(14), dp(4), dp(8), 0)
         }
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4769,7 +4818,7 @@ class OverlayService : Service() {
         // 탭 줄: 캠페인 ON이면 오늘 기록 첫 번째, OFF면 기록 탭 없이 대화부터.
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(2), dp(12), dp(6))
+            setPadding(dp(8), dp(2), dp(8), dp(4))
         }
         settingsTabRow = tabRow
         panel.addView(tabRow)
@@ -4777,7 +4826,7 @@ class OverlayService : Service() {
         val stickyBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(2), dp(14), dp(6))
+            setPadding(dp(12), dp(2), dp(12), dp(4))
             visibility = View.GONE
         }
         settingsStickyBar = stickyBar
@@ -4785,7 +4834,7 @@ class OverlayService : Service() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), 0, dp(18), dp(18))
+            setPadding(dp(14), 0, dp(14), dp(14))
         }
         val scroll = ScrollView(this).apply {
             // 높이 0 + weight로 남은 공간만 차지해야 뷰포트가 패널 안에 들어간다.
@@ -4850,19 +4899,23 @@ class OverlayService : Service() {
                 textSize = 12.5f
                 isAllCaps = false
                 minWidth = 0
-                minHeight = dp(44)
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(dp(2), 0, dp(2), 0)
+                minHeight = dp(52)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(4), dp(2), dp(4))
                 // 활성 탭만 진한 선 색으로 구분한다.
                 val tabColor =
                     if (selected) 0xFF6D5A7E.toInt() else 0xFF6F675E.toInt()
                 setTextColor(tabColor)
                 labels[t]?.second?.let { icon ->
+                    // 아이콘을 라벨 위에 둔다. 옆에 두면 "내 캐릭터"가
+                    // 좁은 탭 칸에서 …로 잘렸다.
                     setCompoundDrawablesWithIntrinsicBounds(
-                        lineIconDrawable(icon, tabColor, 16), null, null, null,
+                        null, lineIconDrawable(icon, tabColor, 16), null, null,
                     )
-                    compoundDrawablePadding = dp(4)
+                    compoundDrawablePadding = dp(2)
                 }
                 alpha = if (selected) 1f else 0.65f
                 setOnClickListener {
@@ -4878,6 +4931,7 @@ class OverlayService : Service() {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
         }
+        wrapSettingsText(tabRow)
     }
 
     private fun rebuildSettingsContent() {
@@ -4899,6 +4953,7 @@ class OverlayService : Service() {
                 SettingsTab.SETTINGS -> buildSettingsTab()
             },
         )
+        wrapSettingsText(content)
         refreshHistoryStickyBar()
         if (settingsTab == SettingsTab.HISTORY) {
             settingsScroll?.post {
@@ -4960,9 +5015,9 @@ class OverlayService : Service() {
         val valueText = TextView(this).apply {
             text = format(value)
             textSize = 14f
-            setSingleLine(true)
+            gravity = Gravity.END
             setTextColor(0xFF6F675E.toInt())
-            setPadding(0, dp(14), 0, dp(4))
+            setPadding(dp(8), dp(10), 0, dp(4))
         }
         head.addView(valueText)
         box.addView(head)
@@ -5025,14 +5080,24 @@ class OverlayService : Service() {
             edit,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        row.addView(Button(this).apply {
-            text = buttonText
-            isAllCaps = false
-            minWidth = 0
-            setSingleLine(true)
-            setPadding(dp(14), 0, dp(14), 0)
-            setOnClickListener { onApply(edit.text.toString()) }
-        })
+        row.addView(
+            Button(this).apply {
+                text = buttonText
+                isAllCaps = false
+                minWidth = 0
+                minHeight = dp(44)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener { onApply(edit.text.toString()) }
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(8), 0, 0, 0) },
+        )
         edit.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 onApply(edit.text.toString()); true
@@ -5083,12 +5148,16 @@ class OverlayService : Service() {
             textSize = 12.5f
             isAllCaps = false
             minWidth = 0
-            setSingleLine(true)
-            setPadding(dp(8), 0, dp(8), 0)
+            minHeight = dp(44)
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             setCompoundDrawablesWithIntrinsicBounds(
                 lineIconDrawable(LineIcon.ARROW_UP, sizeDp = 15), null, null, null,
             )
-            compoundDrawablePadding = dp(4)
+            compoundDrawablePadding = dp(3)
             isEnabled = entries.isNotEmpty()
             setOnClickListener { settingsScroll?.smoothScrollTo(0, 0) }
         })
@@ -5097,12 +5166,16 @@ class OverlayService : Service() {
             textSize = 12.5f
             isAllCaps = false
             minWidth = 0
-            setSingleLine(true)
-            setPadding(dp(8), 0, dp(8), 0)
+            minHeight = dp(44)
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             setCompoundDrawablesWithIntrinsicBounds(
                 lineIconDrawable(LineIcon.ARROW_DOWN, sizeDp = 15), null, null, null,
             )
-            compoundDrawablePadding = dp(4)
+            compoundDrawablePadding = dp(3)
             isEnabled = entries.isNotEmpty()
             setOnClickListener { settingsScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
         })
@@ -5112,8 +5185,12 @@ class OverlayService : Service() {
             textSize = 12.5f
             isAllCaps = false
             minWidth = 0
-            setSingleLine(true)
-            setPadding(dp(8), 0, dp(8), 0)
+            minHeight = dp(44)
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             setTextColor(0xFFB3261E.toInt())
             isEnabled = entries.isNotEmpty()
         }
@@ -5127,6 +5204,7 @@ class OverlayService : Service() {
             }
         }
         bar.addView(clearBtn)
+        wrapSettingsText(bar)
     }
 
     /** 고급 설정 접기: 제목을 누르면 펼치고 접는다(기본 접힘). */
@@ -5151,7 +5229,7 @@ class OverlayService : Service() {
             isAllCaps = false
             minWidth = 0
             minHeight = dp(48)
-            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setPadding(dp(4), dp(6), dp(4), dp(6))
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setCompoundDrawablesWithIntrinsicBounds(chevron(false), null, null, null)
             compoundDrawablePadding = dp(6)
@@ -5466,7 +5544,7 @@ class OverlayService : Service() {
             box.addView(label("직접 적은 문구 (자동 감지가 없을 때만)"))
             box.addView(
                 textFieldRow(
-                    "예: 문서 작업 중 (비우면 사용 안 함)",
+                    "예: 문서 작업 중",
                     Prefs.activityText(this),
                     "적용",
                 ) { v ->
@@ -5544,8 +5622,9 @@ class OverlayService : Service() {
             }
         })
 
-        // 캐릭터 종류·색상 선택 셀은 위아래 줄 크기를 통일한다.
-        val selectionCellHeight = dp(76)
+        // 캐릭터 종류·색상 선택 셀은 최소 높이를 통일하되, 큰 글씨에서
+        // 라벨이 두 줄이 되면 셀도 함께 늘어난다(고정 높이로 자르지 않음).
+        val selectionCellMinHeight = dp(76)
         // 캐릭터 종류 고르기
         box.addView(label("내 캐릭터 고르기", bold = true))
         // 종류가 8종이라 한 줄에 다 넣으면 미니 캐릭터가 잘린다. 4개씩 줄바꿈.
@@ -5571,6 +5650,7 @@ class OverlayService : Service() {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
+                    minimumHeight = selectionCellMinHeight
                     setPadding(dp(4), dp(8), dp(4), dp(6))
                     setOnClickListener {
                         // 프리셋을 고르면 자체 캐릭터 적용은 해제된다.
@@ -5599,11 +5679,15 @@ class OverlayService : Service() {
                     textSize = 13f
                     setTextColor(0xFF33302B.toInt())
                     gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
                 })
                 variantCells.add(variant to cell)
                 variantRow.addView(
                     cell,
-                    LinearLayout.LayoutParams(0, selectionCellHeight, 1f),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                 )
             }
             variantRows.addView(variantRow)
@@ -5641,6 +5725,7 @@ class OverlayService : Service() {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                minimumHeight = selectionCellMinHeight
                 setPadding(dp(4), dp(8), dp(4), dp(6))
                 setOnClickListener {
                     // 몸통 색을 고르면 프리셋으로 돌아간다(자체 캐릭터 해제).
@@ -5669,7 +5754,7 @@ class OverlayService : Service() {
             colorCells.add(color to cell)
             row.addView(
                 cell,
-                LinearLayout.LayoutParams(0, selectionCellHeight, 1f),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
         }
         (listOf(0 to "기본") + PixelData.characterColors.map { it.second to it.first })
@@ -5682,8 +5767,8 @@ class OverlayService : Service() {
                 // 마지막 줄도 위 줄과 같은 셀 너비를 유지한다.
                 repeat(4 - chunk.size) {
                     colorRow.addView(
-                        View(this),
-                        LinearLayout.LayoutParams(0, selectionCellHeight, 1f),
+                        View(this).apply { minimumHeight = selectionCellMinHeight },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                     )
                 }
                 colorRows.addView(colorRow)
@@ -5724,9 +5809,12 @@ class OverlayService : Service() {
                     textSize = 13f
                     isAllCaps = false
                     minWidth = 0
-                    setSingleLine(true)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    setPadding(dp(4), 0, dp(4), 0)
+                    minHeight = dp(44)
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
                     setOnClickListener { openCharacterScreen(intent) }
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -5764,7 +5852,8 @@ class OverlayService : Service() {
                 text = emoji
                 textSize = 22f
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(6), dp(4), dp(6))
+                minHeight = dp(44)
+                setPadding(dp(2), dp(6), dp(2), dp(6))
                 setOnClickListener {
                     Prefs.setStatusEmoji(this@OverlayService, emoji)
                     applyAppearance()
@@ -5817,8 +5906,12 @@ class OverlayService : Service() {
                 text = name
                 isAllCaps = false
                 minWidth = 0
-                setSingleLine(true)
-                setPadding(dp(4), 0, dp(4), 0)
+                minHeight = dp(44)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(6), dp(4), dp(6))
                 setOnClickListener {
                     if (mode == "auto") {
                         Prefs.setPresenceMode(this@OverlayService, "auto")
@@ -5848,9 +5941,12 @@ class OverlayService : Service() {
                 text = name
                 isAllCaps = false
                 minWidth = 0
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(dp(4), 0, dp(4), 0)
+                minHeight = dp(44)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(6), dp(4), dp(6))
                 setOnClickListener {
                     Prefs.setManualPresence(this@OverlayService, p)
                     refreshPrefsCache(force = true)
@@ -5873,8 +5969,12 @@ class OverlayService : Service() {
                 text = if (minutes == 0) "끔" else "${minutes}분"
                 isAllCaps = false
                 minWidth = 0
-                setSingleLine(true)
-                setPadding(dp(2), 0, dp(2), 0)
+                minHeight = dp(44)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(6), dp(2), dp(6))
                 setOnClickListener {
                     Prefs.setAwayMinutes(this@OverlayService, minutes)
                     refreshPrefsCache(force = true)
@@ -5958,8 +6058,12 @@ class OverlayService : Service() {
                         textSize = 13f
                         isAllCaps = false
                         minWidth = 0
-                        setSingleLine(true)
-                        setPadding(dp(8), 0, dp(8), 0)
+                        minHeight = dp(44)
+                        setSingleLine(false)
+                        ellipsize = null
+                        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                        gravity = Gravity.CENTER
+                        setPadding(dp(8), dp(6), dp(8), dp(6))
                         setCompoundDrawablesWithIntrinsicBounds(
                             lineIconDrawable(LineIcon.EYE, sizeDp = 16),
                             null, null, null,
@@ -6002,6 +6106,11 @@ class OverlayService : Service() {
         val lineEdit = EditText(this).apply {
             hint = "한마디 (최대 ${NowPackage.GUEST_LINE_MAX}자)"
             setText(Prefs.statusMsg(this@OverlayService))
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             setSingleLine(true)
             textSize = 14f
         }
@@ -6069,7 +6178,12 @@ class OverlayService : Service() {
         }
 
         val importEdit = EditText(this).apply {
-            hint = "MORAK-GUEST.… 코드를 붙여넣으세요"
+            hint = "MORAK-GUEST 코드 붙여넣기"
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             setSingleLine(true)
             textSize = 13f
         }
@@ -6147,6 +6261,7 @@ class OverlayService : Service() {
                     ),
                 )
                 confirmBox.addView(row)
+                wrapSettingsText(confirmBox)
                 confirmBox.visibility = View.VISIBLE
             }
         })
@@ -6388,10 +6503,10 @@ class OverlayService : Service() {
                 updateBtn.visibility = View.VISIBLE
                 updateBtn.setOnClickListener {
                     updateBtn.isEnabled = false
-                    updateText.text = "다운로드 중… 0%"
+                    updateText.text = "다운로드 중 0%"
                     Updater.downloadAndInstall(
                         this@OverlayService, info,
-                        onProgress = { p -> updateText.text = "다운로드 중… $p%" },
+                        onProgress = { p -> updateText.text = "다운로드 중 $p%" },
                         onError = { msg ->
                             updateText.text = msg
                             updateBtn.isEnabled = true
@@ -6420,8 +6535,12 @@ class OverlayService : Service() {
                     text = name
                     isAllCaps = false
                     minWidth = 0
-                    setSingleLine(true)
-                    setPadding(dp(4), 0, dp(4), 0)
+                    minHeight = dp(44)
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
                     setOnClickListener {
                         Prefs.setEdge(this@OverlayService, edge)
                         // 위치 버튼을 누르면 고정이 전부 풀리고 전원이
@@ -6576,6 +6695,8 @@ class OverlayService : Service() {
                         null, null, null,
                     )
                     minWidth = dp(44)
+                    minHeight = dp(44)
+                    setPadding(0, 0, 0, 0)
                     isEnabled = index > 0
                     setOnClickListener {
                         val next = order.toMutableList()
@@ -6593,6 +6714,8 @@ class OverlayService : Service() {
                         null, null, null,
                     )
                     minWidth = dp(44)
+                    minHeight = dp(44)
+                    setPadding(0, 0, 0, 0)
                     isEnabled = index < order.size - 1
                     setOnClickListener {
                         val next = order.toMutableList()
@@ -6605,6 +6728,7 @@ class OverlayService : Service() {
                 })
                 orderBox.addView(row)
             }
+            wrapSettingsText(orderBox)
         }
         rebuildOrder()
         section.addView(orderBox)
@@ -6973,7 +7097,12 @@ class OverlayService : Service() {
             }
         })
         val importEdit = EditText(this).apply {
-            hint = "MORAK2.… 코드를 붙여넣으세요 (구 코드도 돼요)"
+            hint = "MORAK2 코드 붙여넣기"
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             setSingleLine(true)
             textSize = 13f
         }
@@ -7088,8 +7217,14 @@ class OverlayService : Service() {
             setTextColor(0xFFFFFCF7.toInt())
             setOnClickListener { onPlus(this) }
         }
+        minusBtn.minHeight = dp(52)
         todayRow.addView(minusBtn)
-        val plusLp = LinearLayout.LayoutParams(dp(84), dp(52))
+        plusBtn.minHeight = dp(52)
+        plusBtn.setPadding(dp(14), dp(10), dp(14), dp(10))
+        val plusLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
         plusLp.setMargins(dp(8), 0, 0, 0)
         todayRow.addView(plusBtn, plusLp)
         box.addView(todayRow)
@@ -7346,7 +7481,10 @@ class OverlayService : Service() {
                         textSize = 12f
                         setTextColor(0xFF6F675E.toInt())
                     },
-                    LinearLayout.LayoutParams(dp(58), LinearLayout.LayoutParams.WRAP_CONTENT),
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(0, 0, dp(8), 0) },
                 )
                 val foot = FootprintView(this).apply {
                     this.times = times ?: emptyList()
@@ -7366,8 +7504,12 @@ class OverlayService : Service() {
                         setTextColor(0xFF6F675E.toInt())
                         gravity = Gravity.END
                     },
-                    LinearLayout.LayoutParams(dp(48), LinearLayout.LayoutParams.WRAP_CONTENT),
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(dp(8), 0, 0, 0) },
                 )
+                wrapSettingsText(row)
                 container.addView(row)
             }
         }
