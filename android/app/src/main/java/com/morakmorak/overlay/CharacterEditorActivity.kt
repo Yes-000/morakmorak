@@ -55,6 +55,13 @@ class CharacterEditorActivity : Activity() {
         CustomCharacterLogic.DEFAULT_PALETTE.toMutableList()
     private var selectedIndex = 0
 
+    override fun onResume() {
+        super.onResume()
+        // 자기 앱 화면에서는 설정(태양) 아이콘이 내용을 가리지 않게 숨긴다.
+        OverlayService.mainActivityVisible = true
+        OverlayService.mainActivityVisibilityListener?.invoke()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_NEW
@@ -65,7 +72,7 @@ class CharacterEditorActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(32))
+            setPadding(dp(16), dp(14), dp(16), dp(40))
             setBackgroundColor(0xFFF7F3EE.toInt())
         }
         page.addView(titleText(
@@ -86,7 +93,7 @@ class CharacterEditorActivity : Activity() {
                         "공유판에 올리면 심사를 거쳐 공개돼요."
             },
             14f,
-        ).apply { setPadding(0, dp(6), 0, dp(14)) })
+        ).apply { setPadding(0, dp(4), 0, dp(8)) })
 
         // 이름 + 미리보기
         val nameCard = cardBox()
@@ -322,6 +329,8 @@ class CharacterEditorActivity : Activity() {
         ).apply { setPadding(0, dp(4), 0, 0) })
 
         setContentView(ScrollView(this).apply {
+            fitsSystemWindows = true
+            clipToPadding = false
             setBackgroundColor(0xFFF7F3EE.toInt())
             addView(page)
         })
@@ -332,6 +341,8 @@ class CharacterEditorActivity : Activity() {
     }
 
     override fun onPause() {
+        OverlayService.mainActivityVisible = false
+        OverlayService.mainActivityVisibilityListener?.invoke()
         super.onPause()
         // 이름만 바꾼 경우도 임시 저장에 남긴다.
         if (mode == MODE_NEW && ::editor.isInitialized) {

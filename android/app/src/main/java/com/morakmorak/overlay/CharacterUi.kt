@@ -28,11 +28,15 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(52)
+        minHeight = dp(38)
+        minimumHeight = dp(38)
+        minimumHeight = dp(42)
+        textSize = 14f
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(dp(20), dp(10), dp(20), dp(10))
+        setSingleLine(false)
+        ellipsize = null
+        includeFontPadding = false
+        setPadding(dp(14), dp(4), dp(14), dp(4))
     }
 
     fun Activity.styleSoft(btn: Button): Button = btn.apply {
@@ -41,11 +45,14 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(48)
+        minHeight = dp(40)
+        minimumHeight = dp(40)
+        textSize = 13.5f
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setPadding(dp(16), dp(8), dp(16), dp(8))
+        setSingleLine(false)
+        ellipsize = null
+        includeFontPadding = false
+        setPadding(dp(12), dp(4), dp(12), dp(4))
     }
 
     fun Activity.styleChip(btn: Button, selected: Boolean): Button = btn.apply {
@@ -65,10 +72,11 @@ internal object CharacterUi {
         elevation = 0f
         minHeight = dp(42)
         minWidth = 0
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
+        setSingleLine(false)
+        ellipsize = null
+        includeFontPadding = false
         textSize = 13f
-        setPadding(dp(6), dp(6), dp(6), dp(6))
+        setPadding(dp(6), dp(3), dp(6), dp(3))
     }
 
     fun Activity.styleInput(edit: EditText): EditText = edit.apply {
@@ -76,8 +84,8 @@ internal object CharacterUi {
             cornerRadius = dp(14).toFloat()
             setColor(0xFFFFFCF7.toInt())
         }
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        textSize = 15f
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        textSize = 14f
         setHintTextColor(0xFFA79C8F.toInt())
         if (layoutParams == null) {
             layoutParams = LinearLayout.LayoutParams(
@@ -91,7 +99,7 @@ internal object CharacterUi {
     fun Activity.cardBox(fill: Int = 0xFFFFFCF7.toInt()): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
                 setColor(fill)
@@ -99,7 +107,7 @@ internal object CharacterUi {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(12)) }
+            ).apply { setMargins(0, 0, 0, dp(8)) }
         }
 
     fun Activity.mutedText(text: String, size: Float = 13f): TextView =
@@ -109,7 +117,7 @@ internal object CharacterUi {
             setTextColor(0xFF6F675E.toInt())
         }
 
-    fun Activity.titleText(text: String, size: Float = 22f): TextView =
+    fun Activity.titleText(text: String, size: Float = 20f): TextView =
         TextView(this).apply {
             this.text = text
             textSize = size
@@ -140,8 +148,8 @@ internal object CharacterUi {
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
                     ).apply {
                         setMargins(
-                            if (i == 0) 0 else dp(4), dp(4),
-                            if (i == buttons.lastIndex) 0 else dp(4), dp(4),
+                            if (i == 0) 0 else dp(3), dp(3),
+                            if (i == buttons.lastIndex) 0 else dp(3), dp(3),
                         )
                     },
                 )

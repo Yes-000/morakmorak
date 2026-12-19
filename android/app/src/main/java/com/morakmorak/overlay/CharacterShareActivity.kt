@@ -53,6 +53,19 @@ class CharacterShareActivity : Activity() {
     private var loadingMy = false
     private val pendingIds = mutableSetOf<String>()
 
+    override fun onResume() {
+        super.onResume()
+        // 자기 앱 화면에서는 설정(태양) 아이콘이 내용을 가리지 않게 숨긴다.
+        OverlayService.mainActivityVisible = true
+        OverlayService.mainActivityVisibilityListener?.invoke()
+    }
+
+    override fun onPause() {
+        OverlayService.mainActivityVisible = false
+        OverlayService.mainActivityVisibilityListener?.invoke()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentTab = intent.getIntExtra(EXTRA_TAB, TAB_SHARE)
@@ -60,14 +73,14 @@ class CharacterShareActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(32))
+            setPadding(dp(16), dp(14), dp(16), dp(40))
             setBackgroundColor(0xFFF7F3EE.toInt())
         }
         page.addView(titleText("캐릭터"))
         page.addView(mutedText(
             "직접 만든 도트 캐릭터를 쓰고, 마음에 드는 캐릭터를 골라 적용해요.",
             14f,
-        ).apply { setPadding(0, dp(6), 0, dp(14)) })
+        ).apply { setPadding(0, dp(4), 0, dp(8)) })
 
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -92,6 +105,8 @@ class CharacterShareActivity : Activity() {
         page.addView(myBox)
 
         setContentView(ScrollView(this).apply {
+            fitsSystemWindows = true
+            clipToPadding = false
             setBackgroundColor(0xFFF7F3EE.toInt())
             addView(page)
         })
