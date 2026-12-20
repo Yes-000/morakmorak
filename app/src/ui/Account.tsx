@@ -3,7 +3,7 @@
 // 로그인 없이도 앱은 쓸 수 있고, 친구 동기화만 로그인이 필요하다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  api, clearPendingResetToken, errorMessage, loadToken, loadUser,
+  api, clearAuth, clearPendingResetToken, errorMessage, loadToken, loadUser,
   pendingResetToken, socialStartUrl,
   type AuthUser, type Providers, type ServerFriend,
 } from '../application/api';
@@ -117,6 +117,29 @@ export function AccountSection(props: Props) {
     props.showToast('로그아웃했어요.');
   };
 
+  // 메일 링크 재설정 확정. 서버가 전 세션을 폐기하므로 로컬 로그인도 비운다.
+  const confirmMailReset = async () => {
+    const mailToken = pendingResetToken();
+    if (!mailToken) return;
+    setBusy(true);
+    try {
+      const r = await api.confirmPasswordResetMail(mailToken, newPassword);
+      clearPendingResetToken();
+      clearAuth();
+      setUser(null);
+      setIsAdmin(false);
+      setNewPassword('');
+      setRecoveryCode(r.recoveryCode);
+      setResetOpen(false);
+      window.dispatchEvent(new Event('unm:auth-changed'));
+      props.showToast('비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.');
+    } catch (e) {
+      props.showToast(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!user) {
     return (
       <>
@@ -193,14 +216,12 @@ export function AccountSection(props: Props) {
               value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
             <button type="button" className="primary wide" disabled={busy}
               onClick={async () => {
+                if (pendingResetToken()) { await confirmMailReset(); return; }
                 setBusy(true);
                 try {
-                  const mailToken = pendingResetToken();
-                  const r = mailToken
-                    ? await api.confirmPasswordResetMail(mailToken, newPassword)
-                    : await api.resetPassword(email.trim(), resetCode.trim(), newPassword);
-                  clearPendingResetToken();
+                  const r = await api.resetPassword(email.trim(), resetCode.trim(), newPassword);
                   setRecoveryCode(r.recoveryCode);
+                  setNewPassword('');
                   props.showToast('비밀번호를 바꿨어요. 새 복구 코드를 보관해 주세요.');
                   setResetOpen(false);
                 } catch (e) { props.showToast(errorMessage(e)); } finally { setBusy(false); }
@@ -247,6 +268,21 @@ export function AccountSection(props: Props) {
 
   return (
     <>
+      {pendingResetToken() && (
+        <div className="card settings-card">
+          <p className="hint block">
+            메일 링크로 들어왔어요. 새 비밀번호를 정해 주세요.
+            바꾸면 모든 기기에서 로그아웃돼요.
+          </p>
+          <input className="text-input" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호" type="password"
+            value={newPassword} autoComplete="new-password"
+            onChange={(e) => setNewPassword(e.target.value)} />
+          <button type="button" className="primary wide" disabled={busy}
+            onClick={() => void confirmMailReset()}>
+            비밀번호 재설정
+          </button>
+        </div>
+      )}
       <div className="card settings-card">
         <div className="account-profile-row">
           <p className="hint block account-identity">

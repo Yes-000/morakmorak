@@ -76,3 +76,37 @@ describe('쿠키 세션 토큰 보관', () => {
     }
   });
 });
+
+describe('메일 링크 진입', () => {
+  it('재설정 링크는 토큰을 보관하고 resetPending을 알린다', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const orig = { window: g.window, localStorage: g.localStorage, sessionStorage: g.sessionStorage };
+    const session = new Map<string, string>();
+    let replaced = '';
+    g.localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    g.sessionStorage = {
+      getItem: (k: string) => session.get(k) ?? null,
+      setItem: (k: string, v: string) => { session.set(k, v); },
+      removeItem: (k: string) => { session.delete(k); },
+    };
+    g.window = {
+      location: { search: '?reset_token=test-reset-token-1234567890', pathname: '/' },
+      history: { replaceState: (_s: unknown, _t: string, url: string) => { replaced = url; } },
+    };
+    try {
+      const { handleAuthCallback, pendingResetToken } = await import('./api');
+      const result = await handleAuthCallback();
+      expect(result.resetPending).toBe(true);
+      expect(pendingResetToken()).toBe('test-reset-token-1234567890');
+      expect(replaced).toBe('/'); // 주소창에서 토큰 제거
+    } finally {
+      g.window = orig.window;
+      g.localStorage = orig.localStorage;
+      g.sessionStorage = orig.sessionStorage;
+    }
+  });
+});

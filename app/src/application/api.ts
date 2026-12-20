@@ -671,7 +671,15 @@ export function clearPendingResetToken() {
   try { sessionStorage.removeItem(RESET_TOKEN_KEY); } catch { /* 무시 */ }
 }
 
-export async function handleAuthCallback(): Promise<AuthUser | null> {
+export interface AuthCallbackResult {
+  user: AuthUser | null;
+  /** 재설정 메일 링크로 들어왔으면 true — 계정 화면을 바로 열어야 한다. */
+  resetPending: boolean;
+  /** 이메일 인증 링크 결과. 인증 링크가 아니었으면 undefined. */
+  emailVerified?: boolean;
+}
+
+export async function handleAuthCallback(): Promise<AuthCallbackResult> {
   try {
     await migrateLegacyToken();
     const params = new URLSearchParams(window.location.search);
@@ -679,15 +687,17 @@ export async function handleAuthCallback(): Promise<AuthUser | null> {
     const verifyToken = params.get('verify_token');
     if (verifyToken) {
       window.history.replaceState(null, '', window.location.pathname);
-      await api.confirmEmailVerification(verifyToken).catch(() => null);
-      return loadUser();
+      const emailVerified = await api.confirmEmailVerification(verifyToken)
+        .then(() => true)
+        .catch(() => false);
+      return { user: loadUser(), resetPending: false, emailVerified };
     }
     // 재설정 링크: 토큰은 sessionStorage에만 잠시 두고 계정 화면이 쓴다.
     const resetToken = params.get('reset_token');
     if (resetToken) {
       try { sessionStorage.setItem(RESET_TOKEN_KEY, resetToken); } catch { /* 무시 */ }
       window.history.replaceState(null, '', window.location.pathname);
-      return loadUser();
+      return { user: loadUser(), resetPending: true };
     }
     const loginError = params.get('login_error');
     if (loginError) {
@@ -697,16 +707,16 @@ export async function handleAuthCallback(): Promise<AuthUser | null> {
         : '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
     }
     const code = params.get('code');
-    if (!code) return null;
+    if (!code) return { user: null, resetPending: pendingResetToken() !== null };
     const r = await call<{ token?: string; user: AuthUser }>('/auth/exchange', {
       method: 'POST', body: { code },
     });
     saveAuth(r.token, r.user);
     window.history.replaceState(null, '', window.location.pathname);
-    return r.user;
+    return { user: r.user, resetPending: false };
   } catch (e) {
     if (e instanceof Error && e.message.includes('로그인')) throw e;
-    return null;
+    return { user: null, resetPending: pendingResetToken() !== null };
   }
 }
 

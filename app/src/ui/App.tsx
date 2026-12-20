@@ -372,9 +372,19 @@ export default function App() {
     // 오류 수집: 코드만, 통계 동의자만 서버가 받는다(개인정보 없음)
     const onError = () => { if (loadToken()) api.reportError('window_error').catch(() => {}); };
     window.addEventListener('error', onError);
-    handleAuthCallback().then((u) => {
-      if (u) {
-        setAuthUser(u);
+    handleAuthCallback().then(({ user: u, resetPending, emailVerified }) => {
+      if (u) setAuthUser(u);
+      if (resetPending) {
+        // 재설정 메일 링크: 홈에 떨어뜨리지 말고 새 비밀번호 입력 화면으로 바로 간다.
+        // 온보딩 전이어도 계정 화면이 열리도록 loginFlow를 함께 켠다.
+        setLoginFlow(true);
+        openSettings('account');
+        showToast('메일 링크로 들어왔어요. 새 비밀번호를 정해 주세요.');
+      } else if (emailVerified !== undefined) {
+        showToast(emailVerified
+          ? '이메일 인증이 완료됐어요.'
+          : '이메일 인증 링크가 만료됐거나 이미 사용됐어요.');
+      } else if (u) {
         showToast(`${u.name} 님, 로그인했어요.`);
       }
     }).catch((e) => showToast(e instanceof Error ? e.message : '소셜 로그인에 실패했어요.'));
