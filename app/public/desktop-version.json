@@ -1,9 +1,9 @@
 {
-  "version": "0.14.24",
+  "version": "0.14.25",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "3c1e2e335b3ac15552bd622358bfd987d198af4ff2419d63ff532f6da72b1765",
-  "size": 774600,
+  "sha256": "d8b67ebced66cc689aac9f9f2db0a709d34966e88ce9380acf67a215fafc5acf",
+  "size": 780195,
   "electronVersion": "39.8.10",
-  "notes": "동시접속이 늘어도 버티게 폴링과 서버를 다듬었어요.",
-  "signature": "LD0NMKDPB/UQLbmPLeIJz+BukVY0EedkwDVLwEu+3X320Bo67qux9JaO6mAJiwqTRityGSALQ4z862K0SHrtDQ=="
+  "notes": "좌·우 배치, 던지기 소리 설정, 메일 안내를 다듬었어요.",
+  "signature": "A02uPL7BP6/J9ZgMqdoWVr7CGs6Tor37yeKtsfv1wbeN5gAqeZvkEi9UpUJIxg9g0YVJy5ylXuTR3b6irGdLCw=="
 }

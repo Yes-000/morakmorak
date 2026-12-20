@@ -272,7 +272,7 @@ function loadAnchor(): WindowAnchor {
       edge?: StageEdge;
       alwaysOnTop?: boolean;
     };
-    if (parsed.edge === 'top' || parsed.edge === 'bottom') stageEdge = parsed.edge;
+    if (parsed.edge === 'top' || parsed.edge === 'bottom' || parsed.edge === 'left' || parsed.edge === 'right') stageEdge = parsed.edge;
     if (typeof parsed.alwaysOnTop === 'boolean') alwaysOnTopPref = parsed.alwaysOnTop;
     if (typeof parsed.right === 'number' && typeof parsed.bottom === 'number') return parsed;
   } catch {
@@ -753,7 +753,7 @@ app.whenReady().then(() => {
     refreshTrayMenu();
   });
   ipcMain.on('morak:set-stage-edge', (_e, edge: StageEdge) => {
-    if (edge !== 'bottom' && edge !== 'top') return;
+    if (edge !== 'bottom' && edge !== 'top' && edge !== 'left' && edge !== 'right') return;
     stageEdge = edge;
     positionWindow();
   });

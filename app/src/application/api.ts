@@ -293,7 +293,21 @@ export async function migrateLegacyToken(): Promise<void> {
 }
 
 export class ApiError extends Error {
-  constructor(public code: string, public status: number) { super(code); }
+  /** 서버가 그대로 보여주라고 준 안내 문구(메일 실패 등). 없으면 undefined */
+  serverMessage?: string;
+  constructor(public code: string, public status: number, serverMessage?: string) {
+    super(code);
+    this.serverMessage = serverMessage;
+  }
+}
+
+/** 메일 발송 결과 안내(서버 mailGuidance). message를 그대로 화면에 보여준다. */
+export interface MailGuidance {
+  sent: boolean;
+  status: 'sent' | 'failed' | 'not_configured';
+  message: string;
+  retryAfterSeconds?: number;
+  alternative?: string;
 }
 
 // 네트워크가 멈춰도 로딩이 영원히 돌지 않게 모든 요청에 상한을 둔다.
@@ -313,18 +327,29 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new ApiError(String(data.error ?? 'unknown'), res.status);
+  if (!res.ok) {
+    throw new ApiError(
+      String(data.error ?? 'unknown'),
+      res.status,
+      typeof data.message === 'string' ? data.message : undefined,
+    );
+  }
   return data as T;
 }
 
 export const api = {
   providers: () => call<Providers>('/auth/providers'),
   async register(email: string, password: string, name: string) {
-    const r = await call<{ token?: string; user: AuthUser; recoveryCode: string; verificationEmailSent?: boolean }>('/auth/register', {
+    const r = await call<{ token?: string; user: AuthUser; recoveryCode: string; verificationEmailSent?: boolean; verificationEmail?: MailGuidance }>('/auth/register', {
       method: 'POST', body: { email, password, name },
     });
     saveAuth(r.token, r.user);
-    return { user: r.user, recoveryCode: r.recoveryCode, verificationEmailSent: r.verificationEmailSent };
+    return {
+      user: r.user,
+      recoveryCode: r.recoveryCode,
+      verificationEmailSent: r.verificationEmailSent,
+      verificationEmail: r.verificationEmail,
+    };
   },
   resetPassword: (email: string, recoveryCode: string, newPassword: string) =>
     call<{ ok: boolean; recoveryCode: string }>('/auth/reset-password', {
@@ -332,7 +357,7 @@ export const api = {
     }),
   /** 재설정 메일 요청. 계정 존재 여부와 무관하게 항상 성공으로 온다. */
   requestPasswordResetMail: (email: string) =>
-    call<{ ok: boolean }>('/auth/password-reset/request', {
+    call<{ ok: boolean; message?: string; alternative?: string }>('/auth/password-reset/request', {
       method: 'POST', body: { email },
     }),
   confirmPasswordResetMail: (token: string, newPassword: string) =>
@@ -340,9 +365,10 @@ export const api = {
       method: 'POST', body: { token, newPassword },
     }),
   requestEmailVerification: () =>
-    call<{ ok: boolean; alreadyVerified?: boolean }>('/auth/email-verification/request', {
-      method: 'POST', body: {},
-    }),
+    call<{ ok: boolean; alreadyVerified?: boolean } & Partial<MailGuidance>>(
+      '/auth/email-verification/request',
+      { method: 'POST', body: {} },
+    ),
   confirmEmailVerification: (token: string) =>
     call<{ ok: boolean }>('/auth/email-verification/confirm', {
       method: 'POST', body: { token },
@@ -729,6 +755,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   invalid_recovery_code: '복구 코드가 맞지 않아요.',
   invalid_token: '링크가 만료됐거나 이미 썼어요. 다시 요청해 주세요.',
   mail_not_configured: '메일 발송이 아직 준비 중이에요. 복구 코드를 보관해 주세요.',
+  mail_send_failed: '메일 발송에 실패했어요. 잠시 후 다시 보내기를 눌러 주세요. 계속 안 오면 스팸함을 확인하거나, 복구 코드로 비밀번호를 재설정할 수 있어요.',
   no_email: '이메일 계정이 아니에요.',
   backup_unreadable: '백업을 읽을 수 없어요. 잠시 뒤에 다시 해 주세요.',
   blocked: '차단 관계라 할 수 없어요.',
@@ -770,6 +797,10 @@ export const ERROR_MESSAGES: Record<string, string> = {
   self: '내 캐릭터에는 할 수 없어요.',
 };
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return ERROR_MESSAGES[e.code] ?? '문제가 생겼어요. 잠시 뒤에 다시 해주세요.';
+  if (e instanceof ApiError) {
+    // 메일 실패처럼 서버가 안내 문구를 준 경우 그 문구를 그대로 보여준다.
+    if (e.serverMessage) return e.serverMessage;
+    return ERROR_MESSAGES[e.code] ?? '문제가 생겼어요. 잠시 뒤에 다시 해주세요.';
+  }
   return '네트워크 문제가 생겼어요. 연결을 확인해 주세요.';
 }

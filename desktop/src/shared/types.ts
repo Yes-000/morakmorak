@@ -65,7 +65,7 @@ export interface MorakBridge {
   /** 패널 열림 여부에 따라 창 높이를 조절한다 */
   setPanelOpen(open: boolean): void;
   /** 무대를 화면 아래/위 가장자리로 옮긴다 */
-  setStageEdge(edge: 'bottom' | 'top'): void;
+  setStageEdge(edge: 'bottom' | 'top' | 'left' | 'right'): void;
   /** 항상 위 토글 */
   setAlwaysOnTop(on: boolean): void;
   /** 시작 시 자동 실행 토글 (Windows 로그인 항목) */

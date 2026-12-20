@@ -2912,6 +2912,9 @@ class OverlayService : Service() {
     /** 짧은 사인파 비프(WebAudio식). 권한이 필요 없고 볼륨 설정을 따른다. */
     private fun playSound(kind: SoundKind) {
         if (!Prefs.soundOn(this)) return
+        // 던지기·맞기 소리는 따로 끌 수 있다(기본 켜짐, 효과음이 상위).
+        if ((kind == SoundKind.THROW || kind == SoundKind.HIT) &&
+            !Prefs.throwSound(this)) return
         val volume = Prefs.soundVolume(this)
         if (volume <= 0) return
         val notes: List<Pair<Double, Int>> = when (kind) {
@@ -6771,13 +6774,24 @@ class OverlayService : Service() {
                 }
             }
         }
-        updateBtn.setOnClickListener {
-            val info = pendingUpdate
-            if (info != null) startUpdate(info) else checkUpdate(auto = false)
+        val storeBuild = Updater.isStoreBuild(this)
+        if (storeBuild) {
+            // 스토어 빌드: 자체 APK 업데이트 없음. 버튼은 Play 스토어로 안내한다.
+            updateText.text =
+                "현재 버전 ${Updater.currentVersionName(this)} · 업데이트는 스토어에서 받아요"
+            updateBtn.text = "스토어에서 업데이트 확인"
+            updateBtn.setOnClickListener {
+                if (!Updater.openStoreListing(this)) toastLong("스토어를 열지 못했어요")
+            }
+        } else {
+            updateBtn.setOnClickListener {
+                val info = pendingUpdate
+                if (info != null) startUpdate(info) else checkUpdate(auto = false)
+            }
         }
         updateCard.addView(updateBtn)
         box.addView(updateCard)
-        checkUpdate(auto = true)
+        if (!storeBuild) checkUpdate(auto = true)
 
         val applied = Prefs.appliedCustom(this)
         val characterLabel = applied?.art?.name
@@ -7358,9 +7372,14 @@ class OverlayService : Service() {
         // 효과음
         section.addView(label("효과음", bold = true))
         section.addView(Switch(this).apply {
-            text = "보내기·받기·던지기 소리"
+            text = "보내기·받기 소리"
             isChecked = Prefs.soundOn(this@OverlayService)
             setOnCheckedChangeListener { _, v -> Prefs.setSoundOn(this@OverlayService, v) }
+        })
+        section.addView(Switch(this).apply {
+            text = "던지기 소리"
+            isChecked = Prefs.throwSound(this@OverlayService)
+            setOnCheckedChangeListener { _, v -> Prefs.setThrowSound(this@OverlayService, v) }
         })
         section.addView(
             sliderRow("효과음 볼륨", 0, 100, Prefs.soundVolume(this), { "$it" }) { v ->

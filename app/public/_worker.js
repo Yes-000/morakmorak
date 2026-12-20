@@ -12,9 +12,9 @@ const DOWNLOADS = {
   '/UnM-Setup.exe': {
     prefix: '/win-exe/exe-part-',
     parts: 5,
-    total: 91552000,
+    total: 91557237,
     type: 'application/octet-stream',
-    filename: 'UnM-Setup-0.14.22.exe',
+    filename: 'UnM-Setup-0.14.25.exe',
   },
 };
 const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';

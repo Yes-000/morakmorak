@@ -32,7 +32,7 @@ export type CharacterKind =
 export type BubbleTheme = 'cream' | 'mint' | 'sky' | 'rose' | 'ink';
 /** 패널 테마. 모바일과 같은 밝게/어둡게/시스템. 기본은 밝게(light) */
 export type ThemeMode = 'light' | 'dark' | 'system';
-export type StageEdge = 'bottom' | 'top';
+export type StageEdge = 'bottom' | 'top' | 'left' | 'right';
 /** 수동으로 고른 상태 값. 유효 상태 결정은 shared/presence.ts 참고 */
 export type ManualPresence = PresenceState;
 
@@ -88,6 +88,8 @@ export interface DesktopSettings {
   /** 세부(곡) 링크. 비어 있으면 이름 검색 링크로 폴백한다. */
   musicUrl: string;
   soundOn: boolean;
+  /** 던지기·맞기 소리. 기본 켜짐, 말풍선 소리(soundOn)가 꺼지면 함께 꺼진다. */
+  throwSound: boolean;
   /** 앱 밖 알림: 패널을 보고 있지 않을 때 채팅·파일·말랑공을 OS 알림으로 알린다. */
   notifyOutside: boolean;
   /** 글자 크기 배율(패널·도크). 1 / 1.125 / 1.25 중 하나. */
@@ -149,6 +151,7 @@ export function defaultDesktopSettings(): DesktopSettings {
     musicTitle: '',
     musicUrl: '',
     soundOn: true,
+    throwSound: true,
     notifyOutside: false,
     textScale: 1,
     reduceMotion: false,
@@ -263,6 +266,7 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     musicTitle: str(r.musicTitle, d.musicTitle, 40),
     musicUrl: str(r.musicUrl, d.musicUrl, 500),
     soundOn: bool(r.soundOn, d.soundOn),
+    throwSound: bool(r.throwSound, d.throwSound),
     notifyOutside: bool(r.notifyOutside, d.notifyOutside),
     textScale: [1, 1.125, 1.25].includes(r.textScale as number)
       ? (r.textScale as number)
@@ -275,7 +279,7 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     bubbleSize: clampNum(r.bubbleSize, 0.85, 1.25, d.bubbleSize),
     bubbleOpacity: clampNum(r.bubbleOpacity, 0.55, 1, d.bubbleOpacity),
     bubbleTheme: oneOf(r.bubbleTheme, ['cream', 'mint', 'sky', 'rose', 'ink'], d.bubbleTheme),
-    stageEdge: oneOf(r.stageEdge, ['bottom', 'top'], d.stageEdge),
+    stageEdge: oneOf(r.stageEdge, ['bottom', 'top', 'left', 'right'], d.stageEdge),
     charOpacity: clampNum(r.charOpacity, 0.5, 1, d.charOpacity),
     alwaysOnTop: bool(r.alwaysOnTop, d.alwaysOnTop),
     launchAtLogin: bool(r.launchAtLogin, d.launchAtLogin),

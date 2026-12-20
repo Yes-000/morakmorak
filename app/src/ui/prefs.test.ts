@@ -127,6 +127,14 @@ describe('대화 기록 저장소 (morakmorak:chat:v1)', () => {
     expect(loadPrefs().darkMode).toBe('light');
   });
 
+  it('던지기 소리는 기본 켜짐이고 끈 저장값을 유지한다', () => {
+    expect(loadPrefs().throwSound).toBe(true);
+    store.set('morakmorak:prefs:v1', JSON.stringify({ throwSound: false }));
+    expect(loadPrefs().throwSound).toBe(false);
+    store.set('morakmorak:prefs:v1', JSON.stringify({}));
+    expect(loadPrefs().throwSound).toBe(true);
+  });
+
   it('캐릭터 크기는 0.6~1.6 범위로 보정된다', () => {
     store.set('morakmorak:prefs:v1', JSON.stringify({ characterScale: 9 }));
     expect(loadPrefs().characterScale).toBe(1.6);

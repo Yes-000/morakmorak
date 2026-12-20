@@ -21,7 +21,7 @@ describe('데스크톱 설정 정규화', () => {
       bubbleOpacity: 0.1,
       soundVolume: -1,
       characterKind: 'dragon',
-      stageEdge: 'left',
+      stageEdge: 'diagonal',
       darkMode: 'yes',
     });
     expect(s.charSize).toBe(1.6); // 모바일과 같은 60~160%
@@ -151,6 +151,18 @@ describe('테마(밝게/어둡게/시스템)와 머리 위 김', () => {
   it('resolveTheme는 선택값을 그대로 적용한다', () => {
     expect(resolveTheme('dark')).toBe('dark');
     expect(resolveTheme('light')).toBe('light');
+  });
+
+  it('좌·우 가장자리 배치를 저장값 그대로 유지한다', () => {
+    expect(normalizeDesktopSettings({ stageEdge: 'left' }).stageEdge).toBe('left');
+    expect(normalizeDesktopSettings({ stageEdge: 'right' }).stageEdge).toBe('right');
+    expect(normalizeDesktopSettings({ stageEdge: 'diagonal' }).stageEdge).toBe('bottom');
+  });
+
+  it('던지기 소리는 기본 켜짐이고 끈 저장값을 유지한다', () => {
+    expect(normalizeDesktopSettings({}).throwSound).toBe(true);
+    expect(normalizeDesktopSettings({ throwSound: false }).throwSound).toBe(false);
+    expect(normalizeDesktopSettings({ throwSound: 'no' }).throwSound).toBe(true);
   });
 
   it('showSteam 저장값을 유지하고 깨진 값은 켜짐으로 보정한다', () => {

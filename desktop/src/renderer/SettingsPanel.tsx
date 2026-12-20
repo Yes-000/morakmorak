@@ -1221,9 +1221,27 @@ export function SettingsPanel(props: Props) {
                 >
                   상단
                 </button>
-                <span className="layout-screen" aria-hidden="true">
-                  <span className="layout-screen-label">내 화면</span>
-                </span>
+                <div className="layout-middle">
+                  <button
+                    type="button"
+                    className={s.stageEdge === 'left' ? 'layout-edge layout-edge-left active' : 'layout-edge layout-edge-left'}
+                    aria-pressed={s.stageEdge === 'left'}
+                    onClick={() => onChange({ stageEdge: 'left' })}
+                  >
+                    좌측
+                  </button>
+                  <span className="layout-screen" aria-hidden="true">
+                    <span className="layout-screen-label">내 화면</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={s.stageEdge === 'right' ? 'layout-edge layout-edge-right active' : 'layout-edge layout-edge-right'}
+                    aria-pressed={s.stageEdge === 'right'}
+                    onClick={() => onChange({ stageEdge: 'right' })}
+                  >
+                    우측
+                  </button>
+                </div>
                 <button
                   type="button"
                   className={s.stageEdge === 'bottom' ? 'layout-edge layout-edge-bottom active' : 'layout-edge layout-edge-bottom'}
@@ -1282,6 +1300,9 @@ export function SettingsPanel(props: Props) {
             </CardRow>
             <CardRow icon="volume" title="말풍선 소리" description="말풍선이 뜰 때 짧은 소리가 나요.">
               <ToggleControl label="말풍선 소리" checked={s.soundOn} onChange={(v) => onChange({ soundOn: v })} />
+            </CardRow>
+            <CardRow icon="volume" title="던지기 소리" description="눈덩이를 던지고 맞을 때 소리가 나요. 말풍선 소리를 끄면 함께 꺼져요.">
+              <ToggleControl label="던지기 소리" checked={s.throwSound} onChange={(v) => onChange({ throwSound: v })} />
             </CardRow>
             <CardRow icon="sliders" title="소리 크기" stacked>
               <RangeControl

@@ -566,11 +566,21 @@ class MainActivity : Activity() {
                 }
             }
         }
-        updateBtn.setOnClickListener {
-            val info = pendingUpdate
-            if (info != null) startUpdate(info) else checkUpdate(auto = false)
+        if (Updater.isStoreBuild(this)) {
+            // 스토어 빌드: 자체 APK 업데이트 없음. 버튼은 Play 스토어로 안내한다.
+            updateText.text =
+                "현재 버전 ${Updater.currentVersionName(this)} · 업데이트는 스토어에서 받아요"
+            updateBtn.text = "스토어에서 업데이트 확인"
+            updateBtn.setOnClickListener {
+                if (!Updater.openStoreListing(this)) toast("스토어를 열지 못했어요")
+            }
+        } else {
+            updateBtn.setOnClickListener {
+                val info = pendingUpdate
+                if (info != null) startUpdate(info) else checkUpdate(auto = false)
+            }
+            checkUpdate(auto = true)
         }
-        checkUpdate(auto = true)
 
         // 홈 요약: 내 프로필 · 그룹 멤버 현황 (오늘 기록은 캠페인 ON일 때만).
         buildHomeCards(root)
@@ -1019,10 +1029,17 @@ class MainActivity : Activity() {
             })
             section.addView(sectionTitle("효과음"))
             section.addView(Switch(this).apply {
-                text = "보내기·받기·던지기 소리"
+                text = "보내기·받기 소리"
                 isChecked = Prefs.soundOn(this@MainActivity)
                 setOnCheckedChangeListener { _, v ->
                     Prefs.setSoundOn(this@MainActivity, v)
+                }
+            })
+            section.addView(Switch(this).apply {
+                text = "던지기 소리"
+                isChecked = Prefs.throwSound(this@MainActivity)
+                setOnCheckedChangeListener { _, v ->
+                    Prefs.setThrowSound(this@MainActivity, v)
                 }
             })
             section.addView(pctSlider(

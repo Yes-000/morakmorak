@@ -1084,29 +1084,6 @@ export function Settings(props: SettingsProps) {
                   format={pct}
                   onChange={(characterScale) => onPrefs({ characterScale })}
                 />
-                <div className="segmented" role="radiogroup" aria-label="전체 캐릭터 크기 빠른 선택">
-                  {[
-                    { value: 0.6, label: '작게', pct: '60%' },
-                    { value: 1, label: '보통', pct: '100%' },
-                    { value: 1.3, label: '크게', pct: '130%' },
-                    { value: 1.6, label: '아주 크게', pct: '160%' },
-                  ].map((o) => (
-                    <button
-                      key={o.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.characterScale === o.value}
-                      aria-label={`${o.label} ${o.pct}`}
-                      className={prefs.characterScale === o.value ? 'segment segment-stack picked' : 'segment segment-stack'}
-                      onClick={() => onPrefs({ characterScale: o.value })}
-                    >
-                      {/* 이름/퍼센트 2줄 고정: 한 줄로 두면 '아주 크게 160%'만
-                          접혀 높이가 들쭉날쭉해진다. */}
-                      <span>{o.label}</span>
-                      <span className="segment-sub">{o.pct}</span>
-                    </button>
-                  ))}
-                </div>
               </Block>
               <Block icon="opacity" label="캐릭터 불투명도" desc="캐릭터가 화면에 얼마나 또렷하게 보일지 정해요.">
                 {sizePreview}
@@ -1356,6 +1333,13 @@ export function Settings(props: SettingsProps) {
                 desc="말풍선이 뜰 때 짧은 소리를 내요."
                 checked={prefs.bubbleSound}
                 onChange={() => onPrefs({ bubbleSound: !prefs.bubbleSound })}
+              />
+              <Toggle
+                icon="volume"
+                label="던지기 소리"
+                desc="눈덩이를 던지고 맞을 때 소리를 내요. 말풍선 소리를 끄면 함께 꺼져요."
+                checked={prefs.throwSound}
+                onChange={() => onPrefs({ throwSound: !prefs.throwSound })}
               />
               <Block icon="volume" label="소리 크기" desc="말랑공 소리도 같은 크기로 나요.">
                 <SliderControl

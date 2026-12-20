@@ -109,7 +109,12 @@ async function call(
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new Error(String(data.error ?? 'unknown'));
+  if (!res.ok) {
+    const err = new Error(String(data.error ?? 'unknown')) as Error & { serverMessage?: string };
+    // 메일 실패처럼 서버가 안내 문구를 준 경우 화면에 그대로 보여준다.
+    if (typeof data.message === 'string') err.serverMessage = data.message;
+    throw err;
+  }
   return data;
 }
 
@@ -126,6 +131,7 @@ const MESSAGES: Record<string, string> = {
   provider_not_configured: '아직 준비 중인 로그인 방식이에요.',
   rate_limited: '요청이 많아요. 잠시 뒤에 다시 해주세요.',
   mail_not_configured: '메일 발송이 아직 준비 중이에요. 복구 코드를 보관해 주세요.',
+  mail_send_failed: '메일 발송에 실패했어요. 잠시 후 다시 보내기를 눌러 주세요. 계속 안 오면 스팸함을 확인하거나, 복구 코드로 비밀번호를 재설정할 수 있어요.',
   no_email: '이메일 계정이 아니에요.',
   backup_unreadable: '백업을 읽을 수 없어요. 잠시 뒤에 다시 해 주세요.',
   blocked: '차단 관계라 할 수 없어요.',
@@ -136,6 +142,8 @@ const MESSAGES: Record<string, string> = {
 };
 
 function errorText(e: unknown, fallback: string): string {
+  const serverMessage = (e as { serverMessage?: unknown })?.serverMessage;
+  if (typeof serverMessage === 'string' && serverMessage) return serverMessage;
   return MESSAGES[(e as Error).message] ?? fallback;
 }
 
@@ -328,7 +336,9 @@ export function AccountSection(props: AccountSectionProps = {}) {
       // 가입 직후 한 번만 주는 복구 코드를 반드시 보여준다(잊으면 재설정 불가).
       if (isRegister && typeof r.recoveryCode === 'string') setRecoveryCode(r.recoveryCode);
       await applyAuthResponse(r);
-      setMessage('');
+      // 인증 메일 발송 결과(실패 포함)를 가입 직후 바로 알려준다.
+      const mail = r.verificationEmail as { sent?: boolean; message?: string } | undefined;
+      setMessage(isRegister && mail && !mail.sent && mail.message ? mail.message : '');
     } catch (e) {
       setMessage(errorText(e, '문제가 생겼어요. 잠시 뒤에 다시 해주세요.'));
     } finally {
@@ -379,8 +389,10 @@ export function AccountSection(props: AccountSectionProps = {}) {
     }
     setBusy(true);
     try {
-      await call('/auth/password-reset/request', { email: trimmedEmail });
-      setMessage('가입된 이메일이면 재설정 링크를 보냈어요. 메일 링크를 아래 칸에 붙여넣어 주세요.');
+      const r = await call('/auth/password-reset/request', { email: trimmedEmail });
+      setMessage(typeof r.message === 'string' && r.message
+        ? r.message
+        : '가입된 이메일이면 재설정 링크를 보냈어요. 메일 링크를 아래 칸에 붙여넣어 주세요.');
     } catch (e) {
       setMessage(errorText(e, '메일을 보내지 못했어요. 잠시 뒤 다시 해주세요.'));
     } finally {
@@ -700,7 +712,9 @@ export function AccountSection(props: AccountSectionProps = {}) {
                       const r = await call('/auth/email-verification/request', {});
                       setMessage(r.alreadyVerified
                         ? '이미 인증된 이메일이에요.'
-                        : '인증 메일을 보냈어요. 메일함에서 링크를 눌러 주세요.');
+                        : typeof r.message === 'string' && r.message
+                          ? r.message
+                          : '인증 메일을 보냈어요. 메일함에서 링크를 눌러 주세요.');
                     } catch (e) {
                       setMessage(errorText(e, '인증 메일을 보내지 못했어요. 다시 해 주세요.'));
                     }

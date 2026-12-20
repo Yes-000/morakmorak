@@ -119,6 +119,20 @@ type PinMap = Record<string, { x: number; y: number }>;
 
 const reducedMotion = prefersReducedMotion;
 
+/** 좌·우 무대는 세로축을 따라 걷는다. 내부 좌표 x=축 방향, y=안쪽 방향으로 통일한다. */
+export function isVerticalEdge(edge: StageEdge): boolean {
+  return edge === 'left' || edge === 'right';
+}
+function axisLength(edge: StageEdge): number {
+  return isVerticalEdge(edge) ? window.innerHeight : window.innerWidth;
+}
+/** 내부 (축, 안쪽) 좌표를 화면 transform으로 바꾼다. */
+export function axisTransform(edge: StageEdge, along: number, cross: number): string {
+  return isVerticalEdge(edge)
+    ? `translate(${cross}px, ${along}px)`
+    : `translate(${along}px, ${cross}px)`;
+}
+
 /** 저장된 고정 위치끼리 겹쳐 있으면(옛 버전·창 크기 변경) 가장 가까운 빈 자리로 옮긴다 */
 function normalizePins(
   pins: PinMap,
@@ -201,7 +215,7 @@ export function Stage({
   onProjectileHit,
   onProjectileMiss,
 }: Props) {
-  const [width, setWidth] = useState(() => window.innerWidth);
+  const [width, setWidth] = useState(() => axisLength(edge));
   const [balls, setBalls] = useState<FlyingBall[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   // 길게 눌러 고정한 캐릭터: id -> {x, yOffset}. 내 캐릭터와 상대 모두
@@ -214,13 +228,13 @@ export function Stage({
       for (const [id, pin] of Object.entries(parsed)) {
         if (pin && Number.isFinite(pin.x) && Number.isFinite(pin.y)) valid[id] = pin;
       }
-      return normalizePins(valid, characters, window.innerWidth, charSize);
+      return normalizePins(valid, characters, axisLength(edge), charSize);
     } catch {
       return {};
     }
   });
   const [walkers, setWalkersState] = useState<WalkerState[]>(() =>
-    spreadWalkers(characters, pins, window.innerWidth, charSize),
+    spreadWalkers(characters, pins, axisLength(edge), charSize),
   );
   const [yOffsets, setYOffsetsState] = useState<Record<string, number>>({});
   // 위치의 권위는 ref다. rAF 틱은 ref를 진행시키고 DOM transform을
@@ -278,7 +292,7 @@ export function Stage({
       const c = latest.current.characters[i];
       if (!node || !c) return;
       const y = pinsRef.current[c.id]?.y ?? yOffsetsRef.current[c.id] ?? 0;
-      node.style.transform = `translate(${effXOf(i, list)}px, ${y}px)`;
+      node.style.transform = axisTransform(latest.current.edge, effXOf(i, list), y);
     });
   };
   const commitWalkers = (next: WalkerState[], syncState = true) => {
@@ -396,9 +410,23 @@ export function Stage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gatherNonce]);
 
+  const prevEdgeRef = useRef(edge);
+  useEffect(() => {
+    if (prevEdgeRef.current === edge) return;
+    prevEdgeRef.current = edge;
+    // 축이 바뀌면 고정 좌표의 의미가 달라져 고정을 풀고 새 가장자리에 퍼뜨린다.
+    savePins({});
+    updateYOffsets({});
+    const next = axisLength(edge);
+    setWidth(next);
+    commitWalkers(spreadWalkers(latest.current.characters, {}, next, latest.current.charSize));
+    // savePins는 렌더마다 새로 만들어지지만 동작은 같다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edge]);
+
   useEffect(() => {
     const onResize = () => {
-      const next = window.innerWidth;
+      const next = axisLength(latest.current.edge);
       setWidth((prev) => {
         if (prev !== next) {
           updateWalkers((w) => {
@@ -568,8 +596,8 @@ export function Stage({
               meX + meDir * placement.aheadUnits * bodyWidth(size),
             ),
           );
-          // 안쪽 방향: 하단 무대는 위(-), 상단 무대는 아래(+).
-          const sideSign = stageEdge === 'top' ? 1 : -1;
+          // 안쪽 방향: 하단·우측 무대는 음(-), 상단·좌측 무대는 양(+).
+          const sideSign = stageEdge === 'top' || stageEdge === 'left' ? 1 : -1;
           let targetY = meY + sideSign * placement.sideUnits * bodyHeight(size);
           const prevPace = paceRef.current;
           if (!prevPace) {
@@ -604,7 +632,7 @@ export function Stage({
           }
           const paceNode = paceNodeRef.current;
           if (paceNode && paceNext) {
-            paceNode.style.transform = `translate(${paceNext.x}px, ${paceNext.y}px)`;
+            paceNode.style.transform = axisTransform(stageEdge, paceNext.x, paceNext.y);
           }
         }
       }
@@ -783,14 +811,17 @@ export function Stage({
         timer = arm();
       }
       setDraggingId(id);
+      const vertical = isVerticalEdge(latest.current.edge);
       const max = Math.max(WALKER_MARGIN, latest.current.width - WALKER_MARGIN - WALKER_SLOT);
-      curX = Math.min(max, Math.max(WALKER_MARGIN, walkerX + dx));
+      curX = Math.min(max, Math.max(WALKER_MARGIN, walkerX + (vertical ? dy : dx)));
       // 보이지 않는 벽 없이 화면 전체를 자유롭게. 이름표·말풍선이 잘리지
-      // 않을 만큼만(위아래 200px) 남기고, 끝에 닿으면 가장자리에 딱 붙는다.
-      const yRange = Math.max(0, window.innerHeight - 200);
-      curY = latest.current.edge === 'top'
-        ? Math.min(yRange, Math.max(0, startYOffset + dy))
-        : Math.min(0, Math.max(-yRange, startYOffset + dy));
+      // 않을 만큼만(200px) 남기고, 끝에 닿으면 가장자리에 딱 붙는다.
+      const crossSize = vertical ? window.innerWidth : window.innerHeight;
+      const yRange = Math.max(0, crossSize - 200);
+      const crossDelta = vertical ? dx : dy;
+      curY = latest.current.edge === 'top' || latest.current.edge === 'left'
+        ? Math.min(yRange, Math.max(0, startYOffset + crossDelta))
+        : Math.min(0, Math.max(-yRange, startYOffset + crossDelta));
       // 드래그 이동은 DOM 직접 조작으로만 반영하고 상태 동기화는 놓을 때 한다.
       updateYOffsets((prev) => ({ ...prev, [id]: curY }), false);
       updateWalkers(
@@ -864,14 +895,22 @@ export function Stage({
       {balls.map((ball) => (
         <span
           key={ball.seq}
-          className="projectile"
+          className={`projectile${isVerticalEdge(edge) ? ' projectile-vertical' : ''}`}
           style={
-            {
-              left: ball.fromX,
-              '--dx': `${ball.dx}px`,
-              '--arc': `${-Math.min(150, 46 + Math.abs(ball.dx) * 0.22)}px`,
-              '--dur': `${Math.min(1.05, 0.55 + Math.abs(ball.dx) / 1400)}s`,
-            } as React.CSSProperties
+            isVerticalEdge(edge)
+              ? ({
+                  top: ball.fromX,
+                  '--dy': `${ball.dx}px`,
+                  // 안쪽으로 부풀어 오르는 포물선(좌측은 오른쪽, 우측은 왼쪽)
+                  '--arc-x': `${(edge === 'left' ? 1 : -1) * Math.min(120, 40 + Math.abs(ball.dx) * 0.2)}px`,
+                  '--dur': `${Math.min(1.05, 0.55 + Math.abs(ball.dx) / 1400)}s`,
+                } as React.CSSProperties)
+              : ({
+                  left: ball.fromX,
+                  '--dx': `${ball.dx}px`,
+                  '--arc': `${-Math.min(150, 46 + Math.abs(ball.dx) * 0.22)}px`,
+                  '--dur': `${Math.min(1.05, 0.55 + Math.abs(ball.dx) / 1400)}s`,
+                } as React.CSSProperties)
           }
           aria-hidden="true"
           onAnimationEnd={() => {
@@ -888,9 +927,11 @@ export function Stage({
           ref={paceNodeRef}
           className="walker pacemaker-walker"
           style={{
-            transform: `translate(${(paceRef.current ?? pacePos).x}px, ${
-              (paceRef.current ?? pacePos).y
-            }px)`,
+            transform: axisTransform(
+              edge,
+              (paceRef.current ?? pacePos).x,
+              (paceRef.current ?? pacePos).y,
+            ),
             zIndex: 1,
           }}
         >
@@ -938,9 +979,11 @@ export function Stage({
             }}
             className={`walker${draggingId === c.id ? ' dragging' : ''}`}
             style={{
-              transform: `translate(${effX}px, ${
-                pins[c.id]?.y ?? yOffsetsRef.current[c.id] ?? 0
-              }px)`,
+              transform: axisTransform(
+                edge,
+                effX,
+                pins[c.id]?.y ?? yOffsetsRef.current[c.id] ?? 0,
+              ),
               zIndex: draggingId === c.id ? 5 : 2,
             }}
           >

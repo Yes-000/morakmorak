@@ -77,6 +77,10 @@ export const CHAT_BAR_HEIGHT = 44;
 export const STAGE_STRIP_HEIGHT = 144 + CHAT_BAR_HEIGHT;
 /** 패널이 열렸을 때 창 높이. 너비는 무대와 같은 전체 너비이고, 패널은 오른쪽 위에 뜬다. */
 export const PANEL_WINDOW_HEIGHT = 780;
+/** 좌·우 무대 띠 너비(말풍선·캐릭터·이름표가 들어가는 폭). */
+export const STAGE_STRIP_WIDTH = 188;
+/** 패널이 열렸을 때 좌·우 무대 창 너비. 패널은 안쪽에 뜬다. */
+export const PANEL_WINDOW_WIDTH = 700;
 
 /**
  * 저장된 앵커가 가리키는 모니터의 작업 영역을 고른다.
@@ -101,9 +105,20 @@ export function pickWorkArea(anchor: WindowAnchor, workAreas: Rect[], primary: R
  * 패널이 열리면 같은 너비·바닥선으로 위로만 자란다(투명 영역은 클릭 통과).
  * 작업 영역이 원하는 높이보다 낮으면 작업 영역 높이에 맞춘다.
  */
-export type StageEdge = 'bottom' | 'top';
+export type StageEdge = 'bottom' | 'top' | 'left' | 'right';
 
 export function stripBounds(workArea: Rect, panelOpen: boolean, edge: StageEdge = 'bottom'): Rect {
+  if (edge === 'left' || edge === 'right') {
+    const wanted = panelOpen ? PANEL_WINDOW_WIDTH : STAGE_STRIP_WIDTH;
+    const width = Math.min(wanted, workArea.width);
+    return {
+      // 왼쪽 가장자리면 왼쪽선 고정으로 오른쪽으로, 오른쪽이면 오른쪽선 고정으로 왼쪽으로 자란다.
+      x: edge === 'left' ? workArea.x : workArea.x + workArea.width - width,
+      y: workArea.y,
+      width,
+      height: workArea.height,
+    };
+  }
   const wanted = panelOpen ? PANEL_WINDOW_HEIGHT : STAGE_STRIP_HEIGHT;
   const height = Math.min(wanted, workArea.height);
   return {

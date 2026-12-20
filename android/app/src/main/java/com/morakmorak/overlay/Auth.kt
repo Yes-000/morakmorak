@@ -182,7 +182,12 @@ object Auth {
     }
 
     // ---------- API ----------
-    class ApiException(val code: String, val status: Int = 0) : Exception(code)
+    class ApiException(
+        val code: String,
+        val status: Int = 0,
+        /** 서버가 그대로 보여주라고 준 안내 문구(메일 실패 등). */
+        val serverMessage: String? = null,
+    ) : Exception(code)
 
     private fun call(
         context: Context,
@@ -205,7 +210,10 @@ object Auth {
         val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
             ?.bufferedReader()?.readText() ?: "{}"
         val json = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
-        if (status !in 200..299) throw ApiException(json.optString("error", "unknown"), status)
+        if (status !in 200..299) throw ApiException(
+            json.optString("error", "unknown"), status,
+            json.optString("message").ifBlank { null },
+        )
         return json
     }
 
@@ -226,6 +234,9 @@ object Auth {
     /** 가입/재설정 직후 한 번만 보여줄 복구 코드. */
     var lastRecoveryCode: String? = null
 
+    /** 가입 직후 인증 메일 발송 실패 안내(성공이면 null). 화면에 한 번 보여준다. */
+    var lastMailMessage: String? = null
+
     /** 백그라운드 스레드에서 호출할 것. */
     fun register(context: Context, email: String, password: String, name: String): User {
         val json = call(
@@ -234,6 +245,10 @@ object Auth {
         )
         saveToken(context, json.getString("token"))
         lastRecoveryCode = json.optString("recoveryCode").ifBlank { null }
+        val mail = json.optJSONObject("verificationEmail")
+        lastMailMessage = if (mail != null && !mail.optBoolean("sent")) {
+            mail.optString("message").ifBlank { null }
+        } else null
         return parseUser(json).also { saveUser(context, it) }
     }
 
@@ -317,12 +332,13 @@ object Auth {
         return json.optString("recoveryCode").ifBlank { null }
     }
 
-    /** 재설정 링크 메일 요청. 계정 존재 여부와 무관하게 성공으로 온다. */
-    fun requestPasswordResetMail(context: Context, email: String) {
-        call(
+    /** 재설정 링크 메일 요청. 서버 안내 문구를 돌려준다(계정 존재 비노출). */
+    fun requestPasswordResetMail(context: Context, email: String): String? {
+        val json = call(
             context, "/auth/password-reset/request", "POST",
             JSONObject().put("email", email),
         )
+        return json.optString("message").ifBlank { null }
     }
 
     /** 공지·최소 버전 확인. (공지 제목, 최소 버전 코드) */
@@ -1066,6 +1082,9 @@ object Auth {
         "invalid_recovery_code" -> "복구 코드가 맞지 않아요."
         "mail_not_configured" ->
             "메일 발송이 아직 준비 중이에요. 복구 코드로 재설정해 주세요."
+        "mail_send_failed" ->
+            "메일 발송에 실패했어요. 잠시 후 다시 보내기를 눌러 주세요. " +
+                "계속 안 오면 스팸함을 확인하거나, 복구 코드로 비밀번호를 재설정할 수 있어요."
         "unauthorized", "invalid_token", "session_expired" ->
             "로그인이 만료됐어요. 다시 로그인해 주세요."
         "group_full", "capacity_exceeded", "group_capacity_exceeded" ->

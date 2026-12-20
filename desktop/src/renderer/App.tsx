@@ -308,7 +308,7 @@ export function App() {
   const [ui, setUi] = useState<DesktopSettings>(() => {
     const base = ephemeral ? defaultDesktopSettings() : loadUiSettings();
     if (params.get('dark') === '1') { base.themeMode = 'dark'; base.darkMode = true; }
-    if (params.get('edge') === 'top') base.stageEdge = 'top';
+    if (['top', 'bottom', 'left', 'right'].includes(params.get('edge') ?? '')) base.stageEdge = params.get('edge') as DesktopSettings['stageEdge'];
     if (params.get('conceal') === '1') base.conceal = true;
     if (ephemeral) {
       base.musicSharing = true;
@@ -572,9 +572,12 @@ export function App() {
 
   const sound = useCallback(
     (kind: Parameters<typeof playSound>[0]) => {
-      if (!ui.quiet) playSound(kind, ui.soundOn, ui.soundVolume);
+      if (ui.quiet) return;
+      // 던지기·맞기 소리는 따로 끌 수 있다(기본 켜짐, 말풍선 소리가 상위).
+      if ((kind === 'throw' || kind === 'hit') && !ui.throwSound) return;
+      playSound(kind, ui.soundOn, ui.soundVolume);
     },
-    [ui.quiet, ui.soundOn, ui.soundVolume],
+    [ui.quiet, ui.soundOn, ui.soundVolume, ui.throwSound],
   );
 
   const bubbleMs = useCallback(
@@ -615,8 +618,11 @@ export function App() {
   // ---------- 메인 프로세스 연동 ----------
   useEffect(() => {
     // 패널·미니 패널·채팅 팝오버가 열리면 창을 위로 늘린다(투명 영역은 클릭 통과)
-    window.morak?.setPanelOpen(panelOpen || chatPopoverOpen || miniOpen);
-  }, [panelOpen, chatPopoverOpen, miniOpen]);
+    window.morak?.setPanelOpen(
+      panelOpen || chatPopoverOpen || miniOpen ||
+        (chatOpen && (ui.stageEdge === 'left' || ui.stageEdge === 'right')),
+    );
+  }, [panelOpen, chatPopoverOpen, miniOpen, chatOpen, ui.stageEdge]);
   useEffect(() => {
     window.morak?.setStageEdge(ui.stageEdge);
   }, [ui.stageEdge]);
@@ -795,7 +801,20 @@ export function App() {
           });
           sound('receive');
         } else if (e.type === 'ball') {
-          sound('hit');
+          // 공 수신: 보낸 친구가 무대에 있으면 그쪽에서 날아오고,
+          // 없으면 맞은 반응(흔들림)과 소리만 낸다.
+          const sender = stageFriendsRef.current.find(
+            (f) => f.id === e.fromId || f.name === e.fromName,
+          );
+          if (sender) {
+            sound('throw');
+            projectileSeq.current += 1;
+            setProjectile({ seq: projectileSeq.current, fromId: sender.id, toId: 'me' });
+          } else {
+            sound('hit');
+            setHitId('me');
+            later(() => setHitId((h) => (h === 'me' ? null : h)), 750);
+          }
         } else if (e.type === 'grow') {
           sound('grow');
         }

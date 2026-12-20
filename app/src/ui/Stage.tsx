@@ -816,7 +816,10 @@ export function Stage(props: StageProps) {
 
   function sound(kind: 'send' | 'receive' | 'land' | 'ball') {
     const p = liveRef.current.prefs;
-    if (p.bubbleSound && !p.quietMode) playPop(p.soundVolume, kind);
+    if (!p.bubbleSound || p.quietMode) return;
+    // 던지기·맞기 소리는 따로 끌 수 있다(기본 켜짐, 기존 소리 설정이 상위).
+    if ((kind === 'ball' || kind === 'land') && !p.throwSound) return;
+    playPop(p.soundVolume, kind);
   }
 
   /** 말풍선을 띄우고 실제 표시 시간(ms, 배율 적용)을 돌려준다. */

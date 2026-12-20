@@ -302,6 +302,11 @@ object Prefs {
     fun setSoundOn(ctx: Context, v: Boolean) =
         sp(ctx).edit().putBoolean("soundOn", v).apply()
 
+    /** 던지기·맞기 소리. 기본 켜짐, 효과음(soundOn)이 꺼지면 함께 꺼진다. */
+    fun throwSound(ctx: Context): Boolean = sp(ctx).getBoolean("throwSound", true)
+    fun setThrowSound(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("throwSound", v).apply()
+
     /** 효과음 볼륨 0~100. */
     fun soundVolume(ctx: Context): Int = sp(ctx).getInt("soundVolume", 60).coerceIn(0, 100)
     fun setSoundVolume(ctx: Context, v: Int) =

@@ -92,6 +92,10 @@ export function AccountSection(props: Props) {
         const r = await api.register(email.trim(), password, registerName);
         u = r.user;
         setRecoveryCode(r.recoveryCode);
+        // 인증 메일 발송 결과(실패 포함)를 가입 직후 바로 알려준다.
+        if (r.verificationEmail && !r.verificationEmail.sent) {
+          props.showToast(r.verificationEmail.message);
+        }
       } else {
         u = await api.login(email.trim(), password);
       }
@@ -199,8 +203,9 @@ export function AccountSection(props: Props) {
                       if (!email.trim()) { props.showToast('아이디(이메일)를 먼저 입력해 주세요.'); return; }
                       setBusy(true);
                       try {
-                        await api.requestPasswordResetMail(email.trim());
-                        props.showToast('가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요.');
+                        const r = await api.requestPasswordResetMail(email.trim());
+                        props.showToast(r.message ??
+                          '가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요.');
                       } catch (e) { props.showToast(errorMessage(e)); } finally { setBusy(false); }
                     }}>
                     재설정 링크 메일로 받기
@@ -420,7 +425,7 @@ export function AccountSection(props: Props) {
                   const r = await api.requestEmailVerification();
                   props.showToast(r.alreadyVerified
                     ? '이미 인증된 이메일이에요.'
-                    : '인증 메일을 보냈어요. 메일함에서 링크를 눌러 주세요.');
+                    : r.message ?? '인증 메일을 보냈어요. 메일함에서 링크를 눌러 주세요.');
                 } catch (e) { props.showToast(errorMessage(e)); }
               }}>
               이메일 인증 메일 보내기

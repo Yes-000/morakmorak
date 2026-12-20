@@ -375,9 +375,13 @@ internal class AccountForm(
                         )
                         val code = Auth.lastRecoveryCode
                         Auth.lastRecoveryCode = null
+                        val mailMessage = Auth.lastMailMessage
+                        Auth.lastMailMessage = null
                         root.post {
                             setBusy(false)
                             passwordEdit.text.clear()
+                            // 인증 메일 발송 실패를 가입 직후 바로 알려준다.
+                            if (mailMessage != null) toast(mailMessage)
                             onLoggedIn(user, code)
                         }
                     } catch (e: Exception) {
@@ -442,10 +446,11 @@ internal class AccountForm(
         setBusy(true)
         Thread {
             try {
-                Auth.requestPasswordResetMail(context, email)
+                val message = Auth.requestPasswordResetMail(context, email)
                 root.post {
                     setBusy(false)
-                    toast("가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요")
+                    toast(message
+                        ?: "가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요")
                 }
             } catch (e: Exception) {
                 root.post {
@@ -457,7 +462,7 @@ internal class AccountForm(
     }
 
     private fun errorText(e: Exception): String =
-        if (e is Auth.ApiException) Auth.errorMessage(e.code)
+        if (e is Auth.ApiException) e.serverMessage ?: Auth.errorMessage(e.code)
         else "네트워크 문제가 생겼어요"
 }
 

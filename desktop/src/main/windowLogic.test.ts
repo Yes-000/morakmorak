@@ -3,7 +3,9 @@ import {
   HideController,
   CHAT_BAR_HEIGHT,
   PANEL_WINDOW_HEIGHT,
+  PANEL_WINDOW_WIDTH,
   STAGE_STRIP_HEIGHT,
+  STAGE_STRIP_WIDTH,
   boundsFromAnchor,
   clampAnchor,
   defaultAnchor,
@@ -84,6 +86,26 @@ describe('전체 너비 하단 띠 무대', () => {
     const panel = stripBounds(primary, true, 'top');
     expect(panel.y).toBe(0);
     expect(panel.height).toBe(PANEL_WINDOW_HEIGHT);
+  });
+
+  it('좌·우 가장자리 무대는 전체 높이 세로 띠로 붙고 패널이 안쪽으로 자란다', () => {
+    expect(stripBounds(primary, false, 'left')).toEqual({
+      x: 0, y: 0, width: STAGE_STRIP_WIDTH, height: primary.height,
+    });
+    expect(stripBounds(primary, false, 'right')).toEqual({
+      x: primary.width - STAGE_STRIP_WIDTH, y: 0,
+      width: STAGE_STRIP_WIDTH, height: primary.height,
+    });
+    const leftPanel = stripBounds(primary, true, 'left');
+    expect(leftPanel.x).toBe(0);
+    expect(leftPanel.width).toBe(PANEL_WINDOW_WIDTH);
+    const rightPanel = stripBounds(primary, true, 'right');
+    expect(rightPanel.x + rightPanel.width).toBe(primary.width);
+    expect(rightPanel.width).toBe(PANEL_WINDOW_WIDTH);
+    // 보조 모니터에서도 그 모니터 가장자리에 붙는다
+    expect(stripBounds(secondary, false, 'left').x).toBe(secondary.x);
+    expect(stripBounds(secondary, false, 'right').x)
+      .toBe(secondary.x + secondary.width - STAGE_STRIP_WIDTH);
   });
 
   it('작업 영역이 낮으면 그 높이를 넘지 않는다', () => {

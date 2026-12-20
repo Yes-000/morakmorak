@@ -41,6 +41,8 @@ export interface Prefs {
   /** 세부(곡) 링크. 비어 있으면 이름 검색 링크로 폴백한다. */
   musicUrl: string;
   bubbleSound: boolean;
+  /** 던지기·맞기 소리. 기본 켜짐, 말풍선 소리(bubbleSound)가 꺼지면 함께 꺼진다. */
+  throwSound: boolean;
   soundVolume: number; // 0..1
   characterScale: number; // 0.6..1.6
   showNameplate: boolean;
@@ -75,6 +77,7 @@ export const DEFAULT_PREFS: Prefs = {
   musicTitle: '',
   musicUrl: '',
   bubbleSound: true,
+  throwSound: true,
   soundVolume: 0.6,
   characterScale: 1,
   showNameplate: true,
@@ -133,6 +136,8 @@ export function parsePrefs(raw: string | null): Prefs | null {
       merged.darkMode = DEFAULT_PREFS.darkMode;
     }
     merged.notifyOutside = merged.notifyOutside === true;
+    // 던지기 소리는 구버전(없음)이면 기존 소리 설정을 따라 켜짐으로 본다.
+    merged.throwSound = merged.throwSound !== false;
     merged.reduceMotion = merged.reduceMotion === true;
     // 구버전/깨진 크기 값도 현재 범위(0.6~1.6)로 보정한다.
     merged.characterScale =
