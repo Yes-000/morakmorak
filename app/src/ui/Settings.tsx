@@ -106,7 +106,7 @@ export interface SettingsProps {
   swirl: boolean;
   onToggleSwirl: () => void;
   activityShare: boolean;
-  /** 세부 보이기 눈 토글(기본 숨김). 상위가 켜져 있어도 감으면 세부만 숨는다. */
+  /** 세부 보이기 눈 토글(기본 켜짐). 상위가 켜져 있어도 감으면 세부만 숨는다. */
   activityDetailShare: boolean;
   /** 서버에 저장된 현재 상위 활동 문구(자동 감지 기기가 보낸 문구일 수 있다). */
   serverActivity?: string | null;
@@ -828,8 +828,8 @@ export function Settings(props: SettingsProps) {
                   label="세부 활동 보이기"
                   desc={
                     props.activityDetailShare
-                      ? '눈 뜸 · 곡명·영상 제목 같은 세부까지 함께 보여요.'
-                      : '눈 감음(기본) · 세부만 숨고 앱 이름 같은 상위 활동은 그대로 보여요.'
+                      ? '눈 뜸(기본) · 곡명·영상 제목 같은 세부까지 함께 보여요.'
+                      : '눈 감음 · 세부만 숨고 앱 이름 같은 상위 활동은 그대로 보여요.'
                   }
                 >
                   <button

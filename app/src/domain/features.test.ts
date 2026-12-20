@@ -91,6 +91,23 @@ describe('온보딩·감연 캠페인', () => {
     expect(explicit.settings.mode).toBe('quit');
   });
 
+  it('세부 활동 기본 켜짐: 옛 저장은 한 번 켜지고, 직접 끈 선택은 존중한다', () => {
+    expect(initialState().settings.activityDetailShare).toBe(true);
+    const legacy = normalizeState({
+      days: {},
+      settings: { activityDetailShare: false },
+      onboardingDone: true,
+    })!;
+    expect(legacy.settings.activityDetailShare).toBe(true);
+    expect(legacy.settings.activityDetailDefaultV2).toBe(true);
+    const explicitOff = normalizeState({
+      days: {},
+      settings: { activityDetailShare: false, activityDetailDefaultV2: true },
+      onboardingDone: true,
+    })!;
+    expect(explicitOff.settings.activityDetailShare).toBe(false);
+  });
+
   it('기록 전체 삭제는 기록만 지우고 모드·프로필·친구는 남긴다', () => {
     let s = recordPlus(completeOnboarding(initialState(), 'reduce'), NOW);
     s = { ...s, profile: { name: '은상', cushionColor: '#DCE7EF' } };

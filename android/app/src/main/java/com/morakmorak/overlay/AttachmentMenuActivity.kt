@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -52,10 +53,12 @@ class AttachmentMenuActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(16), dp(8), dp(14))
             addView(TextView(this@AttachmentMenuActivity).apply {
+                // 긴 파일명도 …로 자르지 않고 전부 줄바꿈해 보여준다.
                 text = meta.fileName
                 textSize = 16f
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
                 setTextColor(0xFF33302B.toInt())
                 setPadding(dp(16), 0, dp(16), dp(2))
             })
@@ -79,7 +82,9 @@ class AttachmentMenuActivity : Activity() {
         dialog = AlertDialog.Builder(
             this, android.R.style.Theme_Material_Light_Dialog_Alert,
         )
-            .setView(column)
+            // 파일명이 아주 길어 다이얼로그가 화면보다 커져도
+            // 메뉴 항목까지 스크롤해 닿을 수 있게 한다.
+            .setView(ScrollView(this).apply { addView(column) })
             .setNegativeButton("취소") { _, _ -> finish() }
             .setOnCancelListener { finish() }
             .show()
@@ -122,6 +127,9 @@ class AttachmentMenuActivity : Activity() {
                 TextView(this@AttachmentMenuActivity).apply {
                     text = AttachmentActionLogic.labelFor(action)
                     textSize = 16f
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
                     setTextColor(0xFF33302B.toInt())
                     setPadding(dp(14), 0, 0, 0)
                 },

@@ -278,6 +278,22 @@ function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
+/**
+ * 이름표 절반 너비 추정(px). 긴 닉네임(최대 20자) 이름표가 무대
+ * 가장자리에서 잘리지 않게 plate-shift 클램프에 쓴다. 매 프레임
+ * offsetWidth를 읽으면 레이아웃이 강제되므로 글자 수로 넉넉히
+ * 추정한다(한글·이모지 11px, 그 외 6.5px, 패딩·점·배지 포함).
+ * CSS max-width(240px)의 절반인 120px을 넘지 않는다.
+ */
+function estimatePlateHalfWidth(def: ActorDef, isMe: boolean): number {
+  let width = 16 + 12; // 좌우 패딩 + 상태 점·간격
+  if (def.statusEmoji) width += 18;
+  for (const ch of def.name) width += (ch.codePointAt(0) ?? 0) > 0x1100 ? 11 : 6.5;
+  if (isMe) width += 30; // '· 나'
+  if (def.guestLabel) width += 44 + def.guestLabel.length * 9;
+  return Math.min(120, Math.max(44, width / 2));
+}
+
 export interface QuitStageProps {
   /** 감연 캠페인 온/오프. 꺼져 있으면 카운터·개수 칩·페이스 줄이 없다. */
   quitCampaign: boolean;
@@ -2221,14 +2237,19 @@ export function Stage(props: StageProps) {
                 );
           node.style.setProperty('--bubble-shift', `${shift}px`);
           node.style.setProperty('--bubble-lift', `${lifts[i] ?? 0}px`);
-          const halfPlate = 44;
-          const plateShift =
-            edge === 'left' || edge === 'right'
-              ? 0
-              : Math.max(
-                  6 - (centerPx - halfPlate),
-                  Math.min(0, stageWidth - 6 - (centerPx + halfPlate)),
-                );
+          // 긴 닉네임 이름표도 무대 안에 머물게 실제 폭 추정으로 민다.
+          // 좌·우 가장자리에서는 이름표 중심이 레인 위치만큼 안쪽이다.
+          const halfPlate = estimatePlateHalfWidth(def, i === 0);
+          const plateCenterPx =
+            edge === 'left'
+              ? lanePx + halfPlate
+              : edge === 'right'
+                ? stageWidth - lanePx - halfPlate
+                : centerPx;
+          const plateShift = Math.max(
+            6 - (plateCenterPx - halfPlate),
+            Math.min(0, stageWidth - 6 - (plateCenterPx + halfPlate)),
+          );
           node.style.setProperty('--plate-shift', `${plateShift}px`);
         }
       });
@@ -2331,13 +2352,16 @@ export function Stage(props: StageProps) {
           }
           const centerPx = (paceRt.x / 100) * stageWidth;
           const halfPlate = 44;
-          const plateShift =
-            edge === 'left' || edge === 'right'
-              ? 0
-              : Math.max(
-                  6 - (centerPx - halfPlate),
-                  Math.min(0, stageWidth - 6 - (centerPx + halfPlate)),
-                );
+          const plateCenterPx =
+            edge === 'left'
+              ? lanePx + halfPlate
+              : edge === 'right'
+                ? stageWidth - lanePx - halfPlate
+                : centerPx;
+          const plateShift = Math.max(
+            6 - (plateCenterPx - halfPlate),
+            Math.min(0, stageWidth - 6 - (plateCenterPx + halfPlate)),
+          );
           node.style.setProperty('--plate-shift', `${plateShift}px`);
           const halfBubble = 94;
           const bubbleShift =

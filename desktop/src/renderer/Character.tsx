@@ -297,7 +297,7 @@ export function Character({
         </span>
       )}
       {!mini && activityPill && (
-        <span className="activity-pill" role="status">
+        <span className={`activity-pill activity-pill-${bubbleAlign}`} role="status">
           {activityPill}
         </span>
       )}

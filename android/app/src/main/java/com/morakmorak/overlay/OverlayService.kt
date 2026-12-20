@@ -237,7 +237,14 @@ private class BarsView(context: Context) : View(context) {
             }
             val label = labels.getOrNull(i) ?: ""
             if (label.isNotEmpty()) {
-                canvas.drawText(label, cx, height - 8f, labelPaint)
+                // 양끝 라벨은 중심을 글자 반너비만큼 안쪽으로 당겨
+                // 뷰 경계에서 잘리지 않게 한다.
+                val half = labelPaint.measureText(label) / 2f
+                val labelCx = cx.coerceIn(
+                    half + 2f,
+                    maxOf(half + 2f, width - half - 2f),
+                )
+                canvas.drawText(label, labelCx, height - 8f, labelPaint)
             }
         }
     }
@@ -2073,11 +2080,15 @@ class OverlayService : Service() {
             resizeActorWindow(actor)
         }
         actor.view.bubble = text
+        // 긴 문구는 말풍선이 여러 줄로 늘어나므로 창 높이도 함께 키운다
+        // (안 그러면 윗줄이 창 위로 잘린다).
+        resizeActorWindow(actor)
         actor.view.invalidate()
         val scaled = durationMs * Prefs.bubbleDurationPct(this) / 100L
         handler.postDelayed({
             if (actor.view.bubble == text) {
                 actor.view.bubble = null
+                resizeActorWindow(actor)
                 actor.view.invalidate()
             }
         }, scaled)
@@ -3578,7 +3589,9 @@ class OverlayService : Service() {
         val qFoot = FootprintView(this)
         qFootRow.addView(
             qFoot,
-            LinearLayout.LayoutParams(dp(260), dp(30)),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(30),
+            ),
         )
         val qGap = TextView(this).apply {
             textSize = 13f
@@ -3676,10 +3689,15 @@ class OverlayService : Service() {
         }
         chatBox = chatArea
 
-        // 이모지/스티커 + 기록 열기 + 내 활동 보기 줄
-        val emojiRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // 이모지/스티커 + 기록 열기 + 내 활동 보기 줄.
+        // 한 줄 고정 행이면 좁은 패널·큰 글씨에서 마지막 아이콘이
+        // 패널 밖으로 밀리므로 흐름 레이아웃으로 다음 줄로 넘긴다.
+        val emojiRow = ChipFlowLayout(this).apply {
+            gapPx = dp(4)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
         fun chip(text: String, action: () -> Unit) {
             emojiRow.addView(
@@ -3694,7 +3712,7 @@ class OverlayService : Service() {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
+                ),
             )
         }
         fun iconChip(icon: LineIcon, desc: String, action: () -> Unit): LineIconView {
@@ -3708,9 +3726,7 @@ class OverlayService : Service() {
             }
             emojiRow.addView(
                 view,
-                LinearLayout.LayoutParams(dp(36), dp(36)).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
-                },
+                LinearLayout.LayoutParams(dp(36), dp(36)),
             )
             return view
         }
@@ -4132,9 +4148,9 @@ class OverlayService : Service() {
      * 요소에는 적용하지 않는다.
      */
     private fun wrapSettingsText(view: View) {
-        // 스크롤 안쪽 clip을 풀면 elevation 자식이 헤더·탭바·패널 밖으로
-        // 새어 나온다. 그림자는 패딩·마진 안에서만 보이게 clip을 유지한다.
-        with(UiTheme) { view.clipToBoundsDeep() }
+        // 그림자는 중간 컨테이너에서 끊기지 않게 풀고, 스크롤
+        // 뷰포트만 경계로 유지해 헤더·탭바·패널 밖 탈출을 막는다.
+        with(UiTheme) { view.fixShadowClip() }
         // 쌓인 박스 요소 사이 간격 확보(흐름 레이아웃 안은 자체 간격).
         if ((view is Button || view is Switch || view is EditText) &&
             view.parent !is ChipFlowLayout
@@ -5044,8 +5060,9 @@ class OverlayService : Service() {
             // 스크롤 내용이 비치거나 겹쳐 보이지 않게 한다.
             setBackgroundColor(UiTheme.PANEL)
             elevation = dp(6).toFloat()
-            clipChildren = true
-            clipToPadding = true
+            // 닫기 버튼 그림자가 헤더 경계에서 끊기지 않게(패널이 최종 경계).
+            clipChildren = false
+            clipToPadding = false
         }
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5069,14 +5086,15 @@ class OverlayService : Service() {
         header.addView(closeBtn)
         panel.addView(header)
         val stickyBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            // 라벨 행 + 버튼 행 2행 구성. 한 행에 라벨(weight)+버튼 3개를
+            // 넣으면 좁은 패널에서 라벨이 한 글자씩 세로로 깨진다.
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(2), dp(12), dp(8))
             visibility = View.GONE
             setBackgroundColor(UiTheme.PANEL)
             elevation = dp(6).toFloat()
-            clipChildren = true
-            clipToPadding = true
+            clipChildren = false
+            clipToPadding = false
         }
         settingsStickyBar = stickyBar
         panel.addView(stickyBar)
@@ -5193,6 +5211,9 @@ class OverlayService : Service() {
                     text = label
                     textSize = 12f
                     gravity = Gravity.CENTER
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
                     setTextColor(color)
                     setTypeface(
                         typeface,
@@ -5212,10 +5233,10 @@ class OverlayService : Service() {
                 item,
                 LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                ).apply { setMargins(dp(4), 0, dp(4), 0) },
+                ).apply { setMargins(dp(2), 0, dp(2), 0) },
             )
         }
-        with(UiTheme) { tabRow.clipToBoundsDeep() }
+        with(UiTheme) { tabRow.allowShadowOverflow() }
     }
 
     private fun rebuildSettingsContent() {
@@ -5413,88 +5434,83 @@ class OverlayService : Service() {
         }
         bar.visibility = View.VISIBLE
         val entries = Prefs.chatHistory(this)
-        bar.addView(
+        // 1행: 아이콘 + 개수 라벨. 라벨이 행 전체 너비를 써서
+        // 좁은 패널(320dp)에서도 세로로 깨지지 않는다.
+        val labelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        labelRow.addView(
             LineIconView(this, LineIcon.CHAT, 0xFF33302B.toInt()),
             LinearLayout.LayoutParams(dp(20), dp(20)).apply {
                 setMargins(0, 0, dp(8), 0)
             },
         )
-        bar.addView(
+        labelRow.addView(
             TextView(this).apply {
                 text = "대화 ${entries.size}개"
                 textSize = 14f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(0xFF33302B.toInt())
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        bar.addView(Button(this).apply {
-            text = "맨 위"
+        bar.addView(labelRow)
+        // 2행: 버튼들은 흐름 레이아웃이라 좁으면 다음 줄로 넘어간다.
+        // "정말 지울까요?"로 길어져도 라벨을 밀어내지 않는다.
+        // 높이는 고정하지 않는다(두 줄이 되면 박스도 함께 늘어난다).
+        val buttonRow = ChipFlowLayout(this)
+        fun stickyButton(
+            text: String,
+            icon: LineIcon?,
+            enabled: Boolean,
+            onClick: (Button) -> Unit,
+        ): Button = Button(this).apply {
+            this.text = text
             textSize = 12.5f
             isAllCaps = false
             minWidth = 0
+            minimumWidth = 0
             minHeight = dp(36)
+            minimumHeight = dp(36)
             setSingleLine(false)
             ellipsize = null
             breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(3), dp(14), dp(3))
-            setCompoundDrawablesWithIntrinsicBounds(
-                lineIconDrawable(LineIcon.ARROW_UP, sizeDp = 15), null, null, null,
-            )
-            compoundDrawablePadding = dp(3)
-            isEnabled = entries.isNotEmpty()
-            setOnClickListener { settingsScroll?.smoothScrollTo(0, 0) }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(36),
-        ).apply { setMargins(dp(8), dp(4), 0, dp(4)) })
-        bar.addView(Button(this).apply {
-            text = "맨 아래"
-            textSize = 12.5f
-            isAllCaps = false
-            minWidth = 0
-            minHeight = dp(36)
-            setSingleLine(false)
-            ellipsize = null
-            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(3), dp(14), dp(3))
-            setCompoundDrawablesWithIntrinsicBounds(
-                lineIconDrawable(LineIcon.ARROW_DOWN, sizeDp = 15), null, null, null,
-            )
-            compoundDrawablePadding = dp(3)
-            isEnabled = entries.isNotEmpty()
-            setOnClickListener { settingsScroll?.fullScroll(ScrollView.FOCUS_DOWN) }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(36),
-        ).apply { setMargins(dp(8), dp(4), 0, dp(4)) })
-        var confirmClear = false
-        val clearBtn = Button(this).apply {
-            text = "기록 지우기"
-            textSize = 12.5f
-            isAllCaps = false
-            minWidth = 0
-            minHeight = dp(36)
-            setSingleLine(false)
-            ellipsize = null
-            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-            gravity = Gravity.CENTER
-            setPadding(dp(14), dp(3), dp(14), dp(3))
-            setTextColor(0xFFB3261E.toInt())
-            isEnabled = entries.isNotEmpty()
+            if (icon != null) {
+                setCompoundDrawablesWithIntrinsicBounds(
+                    lineIconDrawable(icon, sizeDp = 15), null, null, null,
+                )
+                compoundDrawablePadding = dp(3)
+            }
+            isEnabled = enabled
+            setOnClickListener { onClick(this) }
         }
-        clearBtn.setOnClickListener {
+        buttonRow.addView(stickyButton(
+            "맨 위", LineIcon.ARROW_UP, entries.isNotEmpty(),
+        ) { settingsScroll?.smoothScrollTo(0, 0) })
+        buttonRow.addView(stickyButton(
+            "맨 아래", LineIcon.ARROW_DOWN, entries.isNotEmpty(),
+        ) { settingsScroll?.fullScroll(ScrollView.FOCUS_DOWN) })
+        var confirmClear = false
+        val clearBtn = stickyButton(
+            "기록 지우기", null, entries.isNotEmpty(),
+        ) { btn ->
             if (!confirmClear) {
                 confirmClear = true
-                clearBtn.text = "정말 지울까요?"
+                btn.text = "정말 지울까요?"
             } else {
                 Prefs.clearChat(this@OverlayService)
                 rebuildSettingsContent()
             }
-        }
-        bar.addView(clearBtn, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(36),
-        ).apply { setMargins(dp(8), dp(4), 0, dp(4)) })
+        }.apply { setTextColor(0xFFB3261E.toInt()) }
+        buttonRow.addView(clearBtn)
+        bar.addView(buttonRow)
         wrapSettingsText(bar)
     }
 
@@ -5795,7 +5811,7 @@ class OverlayService : Service() {
     }
 
     /**
-     * 세부 보이기 눈 토글: 기본 숨김. 감으면 세부 문구를 서버에서도
+     * 세부 보이기 눈 토글: 기본 켜짐. 감으면 세부 문구를 서버에서도
      * 지우고, 상위 활동은 그대로 둔다. 상위가 꺼져 있으면 선호만
      * 저장하고 서버 전송은 하지 않는다(다른 기기 상위를 끄지 않기 위해).
      */
@@ -6743,6 +6759,7 @@ class OverlayService : Service() {
                     desaturate = false,
                     bubble = actor.view.bubble,
                     customArt = actor.view.customArt,
+                    cellWidth = cellW.toFloat(),
                 )
             }
             if (showPace) {
@@ -6752,6 +6769,7 @@ class OverlayService : Service() {
                     cellW * visible.size + cellW / 2f, height * 0.72f,
                     desaturate = true,
                     customArt = Prefs.appliedCustom(this)?.art,
+                    cellWidth = cellW.toFloat(),
                 )
                 QuitDomain.paceRangeText(records, now, zone())?.let { paceText ->
                     canvas.drawText(paceText, width / 2f, height - 90f, subPaint)
@@ -6786,6 +6804,7 @@ class OverlayService : Service() {
         centerX: Float, baseY: Float, desaturate: Boolean,
         bubble: String? = null,
         customArt: CustomCharacterArt? = null,
+        cellWidth: Float = 360f,
     ) {
         val view = CharacterView(this).apply {
             bare = true
@@ -6816,6 +6835,12 @@ class OverlayService : Service() {
             textSize = 36f
             textAlign = Paint.Align.CENTER
         }
+        // 긴 닉네임이 옆 칸·이미지 밖으로 나가지 않게 칸 너비에 맞춰 줄인다.
+        val nameW = namePaint.measureText(name)
+        if (nameW > cellWidth - 16f && nameW > 0f) {
+            namePaint.textSize =
+                maxOf(18f, 36f * (cellWidth - 16f) / nameW)
+        }
         canvas.drawText(name, centerX, baseY + 52f, namePaint)
         if (!bubble.isNullOrBlank()) {
             val bubblePaint = Paint().apply {
@@ -6828,29 +6853,36 @@ class OverlayService : Service() {
                 textSize = 32f
                 textAlign = Paint.Align.CENTER
             }
-            val textW = bubbleTextPaint.measureText(bubble)
-            val boxW = textW + 44f
+            var textW = bubbleTextPaint.measureText(bubble)
+            val maxBoxW = canvas.width - 40f
+            if (textW + 44f > maxBoxW && textW > 0f) {
+                bubbleTextPaint.textSize =
+                    maxOf(18f, 32f * (maxBoxW - 44f) / textW)
+                textW = bubbleTextPaint.measureText(bubble)
+            }
+            val boxW = minOf(textW + 44f, maxBoxW)
             val boxH = 62f
-            val left = centerX - boxW / 2f
+            val left = (centerX - boxW / 2f)
+                .coerceIn(20f, maxOf(20f, canvas.width - boxW - 20f))
             val top = baseY - h - boxH - 18f
             canvas.drawRoundRect(
                 android.graphics.RectF(left, top, left + boxW, top + boxH),
                 28f, 28f, bubblePaint,
             )
-            canvas.drawText(bubble, centerX, top + 42f, bubbleTextPaint)
+            canvas.drawText(bubble, left + boxW / 2f, top + 42f, bubbleTextPaint)
         }
     }
 
     /**
      * 활동·음악 공유 설정(내 캐릭터 탭). 상위 활동은 기본 꺼짐이고
-     * 켜면 기본으로 보이며, 세부(곡명)는 눈 토글 기본 숨김이다.
+     * 켜면 기본으로 보이며, 세부(곡명)는 눈 토글 기본 켜짐이다.
      * 그룹 멤버가 내 캐릭터를 눌렀을 때만 말풍선으로 보인다.
      */
     private fun addActivityMusicBlock(box: LinearLayout) {
         box.addView(label("활동 · 음악 공유", bold = true))
         addActivityShareControls(box, showManual = true)
         val detailSwitch = Switch(this).apply {
-            text = "세부 활동 보이기 (눈 토글, 기본 숨김)"
+            text = "세부 활동 보이기 (눈 토글, 기본 켜짐)"
             isChecked = Prefs.shareActivityDetail(this@OverlayService)
             setOnCheckedChangeListener { _, v -> setActivityDetailShare(v) }
         }
@@ -6882,8 +6914,9 @@ class OverlayService : Service() {
             if (v.isNotBlank()) Prefs.setShareMusic(this, true)
             syncDetailIfSharing()
         })
+        box.addView(noteText("곡 링크는 선택이에요. 비우면 이름 검색으로 열려요."))
         box.addView(textFieldRow(
-            "곡 링크 (선택, 비우면 이름 검색으로 열려요)",
+            "곡 링크 (선택)",
             Prefs.musicUrl(this),
             "적용",
         ) { v ->
@@ -7620,6 +7653,7 @@ class OverlayService : Service() {
         actors.filter { it.name != "나" && !isGroupActor(it) }.forEach { actor ->
             if (actor.view.bubble != null) {
                 actor.view.bubble = null
+                resizeActorWindow(actor)
                 actor.view.invalidate()
             }
         }
@@ -8512,8 +8546,12 @@ class OverlayService : Service() {
             view.pose = target.pose
             view.facingLeft = me.view.facingLeft
         }
+        // 말풍선이 여러 줄로 커진 동안에도 창이 화면 밖으로
+        // 밀려나 이름표가 잘리지 않게 표시 위치만 가둔다.
         params.x = pacemakerFx.roundToInt()
+            .coerceIn(0, maxOf(0, screenW - params.width))
         params.y = pacemakerFy.roundToInt()
+            .coerceIn(0, maxOf(0, screenH - params.height))
         runCatching { wm.updateViewLayout(view, params) }
         // 이름표 탭 창을 이름표 위치에 맞춘다.
         val tapView = pacemakerTapView
@@ -8526,8 +8564,8 @@ class OverlayService : Service() {
                 tapView.visibility = View.VISIBLE
                 tapParams.width = bounds.width().roundToInt().coerceAtLeast(1)
                 tapParams.height = bounds.height().roundToInt().coerceAtLeast(1)
-                tapParams.x = (pacemakerFx + bounds.left).roundToInt()
-                tapParams.y = (pacemakerFy + bounds.top).roundToInt()
+                tapParams.x = params.x + bounds.left.roundToInt()
+                tapParams.y = params.y + bounds.top.roundToInt()
                 runCatching { wm.updateViewLayout(tapView, tapParams) }
             }
         }
@@ -8543,11 +8581,14 @@ class OverlayService : Service() {
         // 범위 말풍선: "요즘 이쯤 4~6개비였어요 · 오늘 3개비"
         val text = QuitDomain.paceRangeText(records, now, zone()) ?: return
         view.bubble = text
+        // 범위 문구는 길어 여러 줄이 되므로 창 높이를 함께 키운다.
+        applyPacemakerAppearance()
         view.invalidate()
         val scaled = 4000L * Prefs.bubbleDurationPct(this) / 100L
         handler.postDelayed({
             if (view.bubble == text) {
                 view.bubble = null
+                applyPacemakerAppearance()
                 view.invalidate()
             }
         }, scaled)

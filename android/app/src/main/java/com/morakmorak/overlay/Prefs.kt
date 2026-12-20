@@ -307,7 +307,7 @@ object Prefs {
     fun setSoundVolume(ctx: Context, v: Int) =
         sp(ctx).edit().putInt("soundVolume", v.coerceIn(0, 100)).apply()
 
-    // ---------- 활동 / 음악 공유 (기본 OFF, 세부는 기본 숨김) ----------
+    // ---------- 활동 / 음악 공유 (상위 기본 OFF, 세부는 기본 켜짐) ----------
 
     /** 상위 활동 공유(설정 탭 토글). 켜면 앱 이름이 기본으로 보인다. */
     fun shareActivity(ctx: Context): Boolean = sp(ctx).getBoolean("shareActivity", false)
@@ -315,13 +315,27 @@ object Prefs {
         sp(ctx).edit().putBoolean("shareActivity", v).apply()
 
     /**
-     * 세부 활동 보이기 눈 토글. 기본 숨김(눈 감음)이라 곡명 같은
-     * 세부는 뜬 경우에만 보이고 서버로 간다. 상위를 꺼도 선호는 남는다.
+     * 세부 활동 보이기 눈 토글. 기본 켜짐(눈 뜸)이라 곡명 같은
+     * 세부는 상위를 켜면 함께 보이고, 감으면 숨는다. 상위를 꺼도
+     * 선호는 남는다. 기본값이 숨김이던 버전의 저장값은 표시가
+     * 없을 때 한 번 켜짐으로 옮기고, 이후 직접 끈 선택은 존중한다.
      */
-    fun shareActivityDetail(ctx: Context): Boolean =
-        sp(ctx).getBoolean("shareActivityDetail", false)
+    fun shareActivityDetail(ctx: Context): Boolean {
+        val prefs = sp(ctx)
+        if (!prefs.getBoolean("shareActivityDetailDefaultV2", false)) {
+            prefs.edit()
+                .putBoolean("shareActivityDetail", true)
+                .putBoolean("shareActivityDetailDefaultV2", true)
+                .apply()
+            return true
+        }
+        return prefs.getBoolean("shareActivityDetail", true)
+    }
     fun setShareActivityDetail(ctx: Context, v: Boolean) =
-        sp(ctx).edit().putBoolean("shareActivityDetail", v).apply()
+        sp(ctx).edit()
+            .putBoolean("shareActivityDetail", v)
+            .putBoolean("shareActivityDetailDefaultV2", true)
+            .apply()
 
     fun activityText(ctx: Context): String = sp(ctx).getString("activityText", "") ?: ""
     fun setActivityText(ctx: Context, v: String) =

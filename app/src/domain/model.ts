@@ -28,7 +28,9 @@ export interface Settings {
   swirl: boolean; // 머리 위 김 한 줄 표시 (기본 켜짐, 페이스메이커는 항상 없음)
   hide: boolean; // 가림 모드: 개수 행·발자국·칩 숨김, 페이스메이커 기본 숨김
   activityShare: boolean; // 상위 활동 공유 (기본 꺼짐, 설정 탭 토글)
-  activityDetailShare: boolean; // 세부 활동 보이기 눈 토글 (기본 숨김=눈 감음)
+  activityDetailShare: boolean; // 세부 활동 보이기 눈 토글 (기본 켜짐=눈 뜸)
+  /** 세부 기본값 켜짐 마이그레이션 완료 표시. 없으면 옛 기본(숨김)에서 한 번 켜짐으로 옮긴다. */
+  activityDetailDefaultV2: boolean;
   /**
    * 감연 캠페인 온/오프. 기본 OFF(신규). 켰을 때만 카운터·페이스메이커·
    * 기록 탭 감연 요소가 보인다. 꺼도 기록은 그대로 보존된다.
@@ -96,7 +98,8 @@ export function initialState(): AppState {
       swirl: true,
       hide: false,
       activityShare: false,
-      activityDetailShare: false,
+      activityDetailShare: true,
+      activityDetailDefaultV2: true,
       quitCampaign: false, // 신규 기본 OFF — 메신저가 기본이다
       mode: 'reduce',
       shareCount: false,
@@ -1097,10 +1100,14 @@ export function normalizeState(raw: unknown): AppState | null {
       swirl: bool(settingsRaw.swirl, base.settings.swirl),
       hide: bool(settingsRaw.hide, base.settings.hide),
       activityShare: bool(settingsRaw.activityShare, base.settings.activityShare),
-      activityDetailShare: bool(
-        settingsRaw.activityDetailShare,
-        base.settings.activityDetailShare,
-      ),
+      // 세부 기본값이 숨김→켜짐으로 바뀌었다. 표시가 없는 기존 저장은
+      // 옛 기본값으로 남아 있을 수 있어 한 번 켜짐으로 옮기고, 이후
+      // 사용자가 직접 끈 선택은 표시가 있어 그대로 존중한다.
+      activityDetailShare:
+        settingsRaw.activityDetailDefaultV2 === true
+          ? bool(settingsRaw.activityDetailShare, true)
+          : true,
+      activityDetailDefaultV2: true,
       quitCampaign,
       mode:
         legacyMode === 'reduce' || legacyMode === 'quit'
@@ -1266,6 +1273,7 @@ function parseCommonSchema(
       activityShare: b.activityShare ?? current.settings.activityShare,
       activityDetailShare:
         b.activityDetailShare ?? current.settings.activityDetailShare,
+      activityDetailDefaultV2: true,
       // 캠페인 토글은 선택 필드. 없으면 가져온 mode로 판정한다
       // (다른 플랫폼 코드: reduce/quit=켜짐, messenger=꺼짐).
       quitCampaign: b.quitCampaign ?? quit.mode !== 'messenger',

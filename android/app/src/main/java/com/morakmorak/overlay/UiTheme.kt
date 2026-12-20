@@ -55,27 +55,29 @@ internal object UiTheme {
     const val INPUT_BORDER: Int = 0xFFC4B49C.toInt()
 
     /**
-     * 버튼·카드 elevation 그림자가 부모 경계에서 잘리지 않게 한다.
-     * 단, 스크롤 뷰포트 안쪽은 절대 풀지 않는다: 스크롤 안 컨테이너의
-     * clip을 풀면 elevation 있는 자식이 뷰포트를 벗어나 헤더·탭바·
-     * 패널 밖까지 그려진다(실기기 스크린샷으로 확인된 깨짐).
-     * 스크롤 안 그림자는 패딩·마진 공간 안에서만 보인다.
+     * 버튼·카드 elevation 그림자가 중간 컨테이너 경계에서 끊기지
+     * 않게 한다. 경계는 스크롤 뷰포트 하나만 지킨다:
+     * - ScrollView/HorizontalScrollView: clip 유지. 뷰포트 밖(헤더·
+     *   탭바·패널 밖)으로는 내용이 절대 그려지지 않는다.
+     * - 그 안의 일반 컨테이너: clip 해제. 그림자가 이웃 마진·패딩
+     *   공간으로 자연스럽게 번진다.
+     * 이전에는 안쪽 컨테이너까지 전부 clip이라 박스 그림자가
+     * 경계에서 뚝 끊겨 보였다. 반대로 스크롤 자체의 clip까지
+     * 풀면 내용이 헤더 위로 새므로 스크롤만은 반드시 유지한다.
      */
     fun View.allowShadowOverflow() {
-        if (this is ScrollView || this is HorizontalScrollView) return
         if (this is ViewGroup) {
-            clipChildren = false
-            clipToPadding = false
+            fixShadowClip()
             for (i in 0 until childCount) getChildAt(i).allowShadowOverflow()
         }
     }
 
-    /** 패널처럼 경계 밖으로 아무것도 나가면 안 되는 트리의 clip을 되돌린다. */
-    fun View.clipToBoundsDeep() {
+    /** 이 뷰 하나의 clip만 그림자 규칙에 맞춘다(재귀는 호출 쪽). */
+    fun View.fixShadowClip() {
         if (this is ViewGroup) {
-            clipChildren = true
-            clipToPadding = true
-            for (i in 0 until childCount) getChildAt(i).clipToBoundsDeep()
+            val isScroll = this is ScrollView || this is HorizontalScrollView
+            clipChildren = isScroll
+            clipToPadding = isScroll
         }
     }
 

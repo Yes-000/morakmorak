@@ -30,7 +30,7 @@ export interface AuthUser {
   activityShare?: boolean;
   /** 공유를 켠 경우에만 현재 상위 활동 문구, 아니면 null. */
   activity?: string | null;
-  /** 세부 활동 눈 토글 선호(서버 원본, 기본 숨김). 상위가 꺼져도 유지된다. */
+  /** 세부 활동 눈 토글 선호(서버 원본, 기본 켜짐). 상위가 꺼져도 유지된다. */
   activityDetailShare?: boolean;
   /** 상위+눈을 모두 켠 경우에만 세부 문구, 아니면 null. */
   activityDetail?: string | null;
@@ -52,7 +52,7 @@ export interface ServerFriend {
   /** 수락된 친구이고 상대가 활동 공유를 켠 경우에만 문구가 온다. */
   activityShare?: boolean;
   activity?: string | null;
-  /** 세부까지 허용한 경우에만 세부 문구가 온다(기본 숨김). */
+  /** 세부까지 허용한 경우에만 세부 문구가 온다(기본 켜짐). */
   activityDetailShare?: boolean;
   activityDetail?: string | null;
   activityDetailUrl?: string | null;

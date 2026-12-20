@@ -1,7 +1,7 @@
 // Windows ZIP은 Pages 파일 한도(25MB)를 넘어 조각(/win/win-part-00..06)으로
 // 올려 두고, 다운로드 요청 때 순서대로 이어 붙여 하나의 ZIP으로 흘려보낸다.
 const PARTS = 7;
-const TOTAL = 138360649;
+const TOTAL = 133557012;
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);

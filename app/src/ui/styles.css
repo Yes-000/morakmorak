@@ -3118,3 +3118,129 @@ button { overflow: visible; }
   font-size: 13px; font-weight: 700; color: var(--muted);
   line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all;
 }
+
+/* ── 320px 글씨 흘러넘침·세로 깨짐 전 화면 전수 수정 (2026-12-20) ──
+   원칙: 말줄임(...) 금지. 짧은 라벨·버튼은 nowrap+flex:none으로
+   음절 단위 세로 깨짐을 막고, 자리가 모자라면 행을 나눈다(flex-wrap).
+   긴 이름·파일명·코드·URL은 overflow-wrap:anywhere로 카드 안에서
+   줄바꿈한다. 텍스트 블록은 keep-all+anywhere라 긴 한 단어도
+   화면 밖으로 나가지 않는다. */
+html, body { overflow-x: clip; }
+img, video { max-width: 100%; }
+h1, h2, h3, h4, p, .hint, .entrusted, .core-line, .demo-declaration,
+.friend-status, .profile-name, .profile-status, .profile-account,
+.studio-card-name, .group-code-text .hint, .editor-size-btn span {
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.text-input { min-width: 0; }
+
+/* 기록 대화 고정 바: 라벨(대화 N개)과 버튼 3개가 서로를 눌러
+   세로로 깨지지 않는다. 320px에서는 버튼이 다음 행으로 내려가고,
+   기록 지우기는 오른쪽 끝에 붙는다. */
+.chat-sticky-bar { flex-wrap: wrap; }
+.chat-sticky-bar .cell-label {
+  flex: 1 0 auto; white-space: nowrap; min-width: max-content;
+}
+.chat-sticky-bar .text-btn { flex: none; white-space: nowrap; }
+.chat-sticky-bar .chat-clear-btn { margin-left: auto; }
+
+/* 그룹 카드 머리: 제목이 길어도 전환/사용 중 버튼은 한 줄로 남고,
+   제목·설명 쪽이 줄어들며 줄바꿈한다. */
+.group-head > div:first-child { flex: 1 1 auto; min-width: 0; }
+.sub-btn.group-switch, .sub-btn.group-code-btn, .sub-btn.nickname-save,
+.group-leave-btn, .back-btn { flex: none; white-space: nowrap; }
+.group-code-row, .group-visible-row { flex-wrap: wrap; }
+.group-visible-label { flex-wrap: wrap; min-width: 0; }
+.friend-meta { flex: 1 1 auto; min-width: 0; }
+.friend-name { overflow-wrap: anywhere; }
+.group-member .zzz, .friend-avatar .zzz { right: -2px; top: -2px; }
+
+/* 대화 기록 행: 긴 보낸 사람 이름이 좁은 열에서 한 글자씩
+   쪼개지지 않게 최소 폭을 보장하고, 본문이 남은 폭에서 접힌다. */
+.history-row { min-width: 0; }
+.history-from {
+  flex: 0 0 auto; max-width: 84px; min-width: 0;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.35;
+}
+.history-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.history-time { flex: none; white-space: nowrap; }
+.history-interaction { min-width: 0; overflow-wrap: anywhere; }
+.chat-history-head { flex-wrap: wrap; }
+.chat-history-head .chat-history-note { flex: 1 1 160px; min-width: 0; }
+.chat-history-head .danger-text { flex: none; white-space: nowrap; }
+
+/* 홈 카드: 긴 닉네임 옆 상태(활동중)가 세로로 깨지지 않게
+   다음 줄로 내리고, 그룹 멤버가 많으면 그룹명·설명이 아래 행으로. */
+.home-me-name { flex-wrap: wrap; }
+.home-me-presence { flex: none; white-space: nowrap; }
+.home-group-card { flex-wrap: wrap; }
+.home-group-members { max-width: 100%; }
+.home-group-text { flex: 1 1 140px; min-width: 0; }
+.home-today-headline, .home-today-detail { overflow-wrap: anywhere; }
+
+/* 온보딩 모드 카드: 미리보기 캐릭터가 텍스트 열을 90px대로
+   눌러 라벨이 세로로 깨지던 것을 행 분리로 푼다. */
+.mode-choice { flex-wrap: wrap; }
+.mode-text { flex: 1 1 170px; min-width: 0; }
+.mode-choice-label { flex-wrap: wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  /* 색상 10개가 한 행에서 셀보다 커져 겹치던 것: 5개씩 두 행 */
+  .onboarding .color-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+/* 무대 이름표·말풍선: 긴 닉네임(최대 20자)·긴 한 단어가
+   무대 가장자리에서 잘리지 않고 알약 안에서 줄바꿈한다. */
+.stage-nameplate {
+  width: max-content;
+  max-width: min(240px, calc(100vw - 48px));
+  white-space: normal; overflow-wrap: anywhere;
+  text-align: center; justify-content: center;
+}
+.settings-preview .stage-nameplate { max-width: 100%; }
+.sub-btn.nickname-save { padding-left: 12px; padding-right: 12px; }
+.stage-bubble, .activity-pill { overflow-wrap: anywhere; }
+.bubble {
+  white-space: normal; overflow-wrap: anywhere;
+  max-width: 180px; text-align: center;
+}
+
+/* 캐릭터 공유판·에디터: 긴 캐릭터 이름(최대 20자)과 짧은
+   액션 버튼이 카드 열 안에서 넘치거나 세로로 깨지지 않게. */
+.studio-card, .studio-podium .studio-card { min-width: 0; }
+.studio-action-btn { flex: none; white-space: nowrap; }
+.studio-applied-text { min-width: 0; }
+.studio-applied-text strong { overflow-wrap: anywhere; }
+.studio-report-head > span { flex: 1 1 auto; min-width: 0; }
+.studio-report-head strong { overflow-wrap: anywhere; }
+.editor-name-row .text-input { flex: 1 1 auto; min-width: 0; }
+.editor-name-row .char-count { flex: none; white-space: nowrap; }
+.editor-custom-color-row { flex-wrap: wrap; }
+.editor-color-input-wrap { flex: none; white-space: nowrap; }
+.editor-zoom-slider { flex: 1 1 72px; min-width: 48px; }
+.editor-current-color > span:nth-child(2) { min-width: 0; }
+@media (max-width: 420px) {
+  /* 도구 6개가 한 행에 눌리거나 5+1로 어긋나지 않게 3개씩 두 행 */
+  .editor-tool-btn { flex: 1 1 28%; }
+}
+
+/* 프로필·설정 행: 이메일·긴 상태 문구가 카드 밖으로 나가지 않게 */
+.profile-record-text { min-width: 0; }
+.profile-hero { max-width: 100%; }
+.record-today-head { flex-wrap: wrap; }
+.record-big-count { flex: none; white-space: nowrap; }
+.slider-value { flex: none; white-space: nowrap; }
+.setting-row-head .setting-text { overflow-wrap: anywhere; }
+
+/* 파일·첨부: 긴 파일명은 접히고, 크기·액션 라벨은 한 줄로 */
+.file-chip { flex-wrap: wrap; }
+.file-size, .file-action { white-space: nowrap; }
+.file-caption { overflow-wrap: anywhere; }
+.attach-lightbox-btn { white-space: nowrap; }
+.file-action-btn { min-width: 0; }
+.attach-menu-item { min-width: 0; overflow-wrap: anywhere; }
+
+/* 하단 탭바: 320px에서 라벨이 알약 밖으로 밀리지 않게 여백 축소 */
+@media (max-width: 360px) {
+  .tabbar { gap: 4px; padding-left: 6px; padding-right: 6px; }
+  .tabbar-btn { padding-left: 10px; padding-right: 10px; }
+}

@@ -18,7 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
  * 그룹 멤버 한 명. characterColor는 ARGB 정수(0이면 종류 기본색).
  * 활동은 2단계다: 상위는 공유를 켠 멤버만 [activityShare]=true와
  * 문구가 오고, 세부는 눈까지 뜬 멤버만 [activityDetailShare]=true와
- * 세부 문구가 온다(기본 숨김). 꺼져 있으면 서버가 null로 내려준다.
+ * 세부 문구가 온다(기본 켜짐). 꺼져 있으면 서버가 null로 내려준다.
  */
 data class GroupMember(
     val id: String,
@@ -314,7 +314,7 @@ object Auth {
                 "activityDetailShare",
                 json.optBoolean("activity_detail_share", false),
             ),
-            // 세부는 상위+눈을 모두 켠 경우에만 받는다(기본 숨김 방어).
+            // 세부는 상위+눈을 모두 켠 경우에만 받는다(눈 감음 방어).
             activityDetail = if (
                 json.optBoolean(
                     "activityShare", json.optBoolean("activity_share", false),

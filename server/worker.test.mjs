@@ -955,7 +955,7 @@ test('활동 공유: 기본 꺼짐, 켜면 그룹/친구에게 보이고 끄면 
   assert.equal((await memberOf()).activity, null);
 });
 
-test('활동 2단계: 세부는 눈 토글 기본 숨김, 뜰 때만 보이고 감으면 문구 삭제', async () => {
+test('활동 2단계: 세부는 눈 토글 기본 켜짐, 감으면 문구 삭제', async () => {
   const env = makeEnv();
   const a = (await register(env, 'a@example.com', '에이')).json;
   const b = (await register(env, 'b@example.com', '비')).json;
@@ -972,17 +972,17 @@ test('활동 2단계: 세부는 눈 토글 기본 숨김, 뜰 때만 보이고 �
     'SELECT activity_share, activity_text, activity_detail_share, activity_detail_text FROM users WHERE id = ?')
     .get(a.user.id);
 
-  // 기본: 세부 숨김. 상위를 켜고 세부를 같이 보내도 눈이 감겨 있으면
-  // 세부 문구는 저장되지도, 보이지도 않는다.
+  // 기본: 세부 켜짐. detailShare를 생략하고 상위를 켜면 세부까지
+  // 저장되고 보인다(신규 계정 기본값).
   let res = await put({ share: true, activity: 'YouTube 하는 중', detail: '♪ 어떤 영상' });
   assert.equal(res.status, 200);
   assert.equal((await memberOf()).activity, 'YouTube 하는 중');
-  assert.equal((await memberOf()).activityDetailShare, false);
-  assert.equal((await memberOf()).activityDetail, null);
-  assert.equal((await friendOf()).activityDetail, null);
+  assert.equal((await memberOf()).activityDetailShare, true);
+  assert.equal((await memberOf()).activityDetail, '♪ 어떤 영상');
+  assert.equal((await friendOf()).activityDetail, '♪ 어떤 영상');
   assert.deepEqual({ ...row() }, {
     activity_share: 1, activity_text: 'YouTube 하는 중',
-    activity_detail_share: 0, activity_detail_text: null,
+    activity_detail_share: 1, activity_detail_text: '♪ 어떤 영상',
   });
 
   // 눈을 뜨면 세부까지 보인다(그룹·친구 모두).
@@ -1051,14 +1051,14 @@ test('세부 링크: 눈을 뜬 경우에만 저장·노출, 감으면 링크도
   const put = (body) => handle(req('/me/activity', { method: 'PUT', token: a.token, body }), env);
   const url = 'https://www.youtube.com/watch?v=abc123';
 
-  // 눈 감음: 링크를 보내도 저장·노출되지 않는다.
+  // 기본 켜짐: detailShare 생략 시 세부와 링크가 함께 보인다.
   let res = await put({
     share: true, activity: 'YouTube 하는 중', detail: '♪ 어떤 영상', detailUrl: url,
   });
   assert.equal(res.status, 200);
-  assert.equal((await memberOf()).activityDetailUrl, null);
+  assert.equal((await memberOf()).activityDetailUrl, url);
 
-  // 눈 뜸: 세부와 링크가 함께 보인다.
+  // 눈 뜸 명시: 세부와 링크가 함께 보인다.
   res = await put({
     share: true, activity: 'YouTube 하는 중',
     detailShare: true, detail: '♪ 어떤 영상', detailUrl: url,

@@ -17,7 +17,7 @@
 // - 활동은 2단계다. 상위(activity_share 기본 꺼짐, activity_text 예:
 //   "Chrome 하는 중")는 설정 탭 토글로 켜면 그룹 멤버/친구에게 보이고,
 //   끄면 텍스트를 삭제한다. 세부(activity_detail_share 눈 토글, 기본
-//   숨김, activity_detail_text 예: 곡명·영상 제목)는 눈을 뜬 경우에만
+//   켜짐, activity_detail_text 예: 곡명·영상 제목)는 눈이 뜬 경우에만
 //   보이고 저장된다 — 숨김이면 세부 문구를 DB에 남기지 않는다.
 // - 파일 첨부는 D1 BLOB(무료 티어): 1개 약 2MB(1,990,000바이트, D1 행 상한 때문),
 //   사용자 총 20MB/30개, 30일 만료.
@@ -1346,7 +1346,7 @@ async function oauthCallback(request, env, provider, origin) {
   } else {
     userId = crypto.randomUUID();
     await db.prepare(
-      'INSERT INTO users (id, email, pw_hash, display_name, friend_code, created_at) VALUES (?, NULL, NULL, ?, ?, ?)')
+      'INSERT INTO users (id, email, pw_hash, display_name, friend_code, activity_detail_default_v2, created_at) VALUES (?, NULL, NULL, ?, ?, 1, ?)')
       .bind(userId, nickname, await newFriendCode(db), Date.now()).run();
     await db.prepare(
       'INSERT INTO identities (provider, provider_user_id, user_id) VALUES (?, ?, ?)')
@@ -1482,7 +1482,7 @@ export async function handle(request, env) {
       // 원문은 가입 응답으로 한 번만 보여준다.
       const recoveryCode = randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase();
       await db.prepare(
-        'INSERT INTO users (id, email, pw_hash, display_name, friend_code, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        'INSERT INTO users (id, email, pw_hash, display_name, friend_code, recovery_hash, activity_detail_default_v2, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
         .bind(id, email, await hashPassword(body.password, env.PEPPER),
           cleanName(body.name), await newFriendCode(db),
           await sha256Hex(recoveryCode + '\0' + env.PEPPER), Date.now()).run();
@@ -1649,7 +1649,7 @@ export async function handle(request, env) {
       // share=false면 상위·세부 문구를 모두 삭제한다(다시 켜도 옛 문구가
       // 되살아나지 않음). 눈 선호(detailShare)는 다음에 켤 때를 위해 남긴다.
       await db.prepare(
-        'UPDATE users SET activity_share = ?, activity_text = ?, activity_detail_share = ?, activity_detail_text = ?, activity_detail_url = ? WHERE id = ?')
+        'UPDATE users SET activity_share = ?, activity_text = ?, activity_detail_share = ?, activity_detail_text = ?, activity_detail_url = ?, activity_detail_default_v2 = 1 WHERE id = ?')
         .bind(body.share ? 1 : 0, text, detailShare ? 1 : 0, detailText, detailUrl, me.id).run();
       const user = publicUser({
         ...me,

@@ -9,17 +9,20 @@ export interface ActivitySettings {
    */
   sharing: boolean;
   /**
-   * 세부 활동 보이기 눈 토글. 기본 숨김(눈 감음): 곡명·영상 제목 같은
-   * 세부는 감겨 있으면 보이지도, 서버로 보내지지도 않는다.
+   * 세부 활동 보이기 눈 토글. 기본 켜짐(눈 뜸): 곡명·영상 제목 같은
+   * 세부는 감으면 보이지도, 서버로 보내지지도 않는다.
    */
   detailSharing: boolean;
+  /** 세부 기본값 켜짐 마이그레이션 완료 표시(없으면 한 번 켜짐으로 옮긴다). */
+  detailDefaultV2: boolean;
   /** 감지 실패/꺼짐일 때 쓰는 수동 상태. null이면 표시 없음 */
   manualStatus: string | null;
 }
 
 export const DEFAULT_SETTINGS: ActivitySettings = {
   sharing: false,
-  detailSharing: false,
+  detailSharing: true,
+  detailDefaultV2: true,
   manualStatus: null,
 };
 

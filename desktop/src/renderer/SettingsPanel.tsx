@@ -474,8 +474,8 @@ export function SettingsPanel(props: Props) {
               title="세부 활동 보이기"
               description={
                 activity.settings.detailSharing
-                  ? '눈 뜸 · 곡명·영상 제목 같은 세부까지 함께 보여요.'
-                  : '눈 감음(기본) · 세부만 숨고 앱 이름 같은 상위 활동은 그대로 보여요.'
+                  ? '눈 뜸(기본) · 곡명·영상 제목 같은 세부까지 함께 보여요.'
+                  : '눈 감음 · 세부만 숨고 앱 이름 같은 상위 활동은 그대로 보여요.'
               }
             >
               <button

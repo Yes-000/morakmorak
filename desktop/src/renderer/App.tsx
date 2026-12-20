@@ -772,7 +772,7 @@ export function App() {
   const resolvedTheme = resolveTheme(ui.themeMode, systemDark);
 
   // 활동 공유 서버 동기화(2단계): 상위 기본 꺼짐, 세부 눈 토글 기본
-  // 숨김. 상위를 켠 경우에만 문구를 보내고, 세부는 눈까지 뜬 경우에만
+  // 켜짐. 상위를 켠 경우에만 문구를 보내고, 세부는 눈이 뜬 경우에만
   // 함께 보낸다. 끄는 순간 삭제 PUT을 한 번 보내고, 처음부터 꺼져
   // 있으면 보내지 않아 다른 기기에서 켠 공유를 지우지 않는다.
   const activitySharing = activity.settings.sharing;

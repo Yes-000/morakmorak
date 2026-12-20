@@ -34,7 +34,7 @@ export interface RealStageMember {
 /**
  * 멤버 활동 문구(2단계). 상위는 공유를 켠 경우에만, 세부는 눈까지
  * 뜬 경우에만 붙인다. 서버가 문구를 실어 보내도 허용이 없으면
- * 표시하지 않는다(기본 꺼짐·세부 기본 숨김·hover/tap 전용).
+ * 표시하지 않는다(상위 기본 꺼짐·세부 기본 켜짐·hover/tap 전용).
  */
 function memberDetailAllowed(member: ServerGroupMember): boolean {
   const share = member.activityShare ?? member.activity_share;

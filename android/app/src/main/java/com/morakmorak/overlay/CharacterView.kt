@@ -128,6 +128,7 @@ class CharacterView(context: Context) : View(context) {
         if (bare) return spriteWidth()
         // 긴 이름표가 잘리지 않게 이름표 너비를 반영한다.
         val plateW = if (showNameplate) {
+            plateText.textSize = 30f
             (plateText.measureText(plateLabel()) + 64f).toInt()
         } else 0
         val imageW = bubbleImage?.let { bubbleImageSize(it).first + 32 } ?: 0
@@ -160,7 +161,16 @@ class CharacterView(context: Context) : View(context) {
     private fun bubbleLineH(): Float = bubbleTextSize() * 1.24f
     private fun bubbleAreaH(): Int {
         if (bare) return 0
-        val textH = (bubbleLineH() * 2 + 48f).toInt()
+        // 기본은 2줄 자리(레이아웃 안정). 긴 문구가 3~4줄로 늘어나면
+        // 영역도 함께 키워 윗줄이 창 밖으로 잘리지 않게 한다.
+        var textH = (bubbleLineH() * 2 + 48f).toInt()
+        val text = bubble
+        if (!text.isNullOrEmpty()) {
+            bubbleText.textSize = bubbleTextSize()
+            val basisW = if (width > 0) width else contentWidth()
+            val lines = wrap(text, bubbleText, basisW - 52f).size
+            textH = maxOf(textH, (bubbleLineH() * lines + 44f).toInt())
+        }
         val image = bubbleImage ?: return textH
         // 썸네일 + 위아래 여백 + 꼬리 자리
         return maxOf(textH, bubbleImageSize(image).second + 44)
@@ -588,8 +598,17 @@ class CharacterView(context: Context) : View(context) {
 
     private fun drawNameplate(canvas: Canvas, top: Float) {
         val label = plateLabel()
-        val textW = plateText.measureText(label)
-        val boxW = textW + if (hideStatusDot) 36f else 52f
+        plateText.textSize = 30f
+        var textW = plateText.measureText(label)
+        val padW = if (hideStatusDot) 36f else 52f
+        // 오버레이 창은 이름표 너비만큼 넓어 그대로지만, 앱 안 무대처럼
+        // 칸이 좁으면 긴 닉네임이 옆 칸으로 넘친다. 그때만 글자를 줄인다.
+        if (width > 0 && textW + padW > width - 8f && textW > 0f) {
+            plateText.textSize =
+                maxOf(17f, 30f * (width - 8f - padW) / textW)
+            textW = plateText.measureText(label)
+        }
+        val boxW = textW + padW
         val left = (width - boxW) / 2f
         val rect = RectF(left, top + 4f, left + boxW, top + 42f)
         canvas.drawRoundRect(rect, 19f, 19f, platePaint)
@@ -626,7 +645,13 @@ class CharacterView(context: Context) : View(context) {
             val chipText = Paint().apply {
                 isAntiAlias = true; color = Color.WHITE; textSize = 24f
             }
-            val chipW = chipText.measureText(chip) + 28f
+            var chipTextW = chipText.measureText(chip)
+            if (width > 0 && chipTextW + 28f > width - 8f && chipTextW > 0f) {
+                chipText.textSize =
+                    maxOf(15f, 24f * (width - 36f) / chipTextW)
+                chipTextW = chipText.measureText(chip)
+            }
+            val chipW = chipTextW + 28f
             val chipLeft = (width - chipW) / 2f
             val chipRect = RectF(chipLeft, top + 46f, chipLeft + chipW, top + 76f)
             canvas.drawRoundRect(chipRect, 15f, 15f, chipPaint)
@@ -675,7 +700,7 @@ class CharacterView(context: Context) : View(context) {
     private fun wrap(text: String, p: Paint, maxW: Float): List<String> {
         val lines = mutableListOf<String>()
         var rest = text
-        while (rest.isNotEmpty() && lines.size < 3) {
+        while (rest.isNotEmpty() && lines.size < 4) {
             var count = p.breakText(rest, true, maxW, null)
             if (count <= 0) count = 1
             lines.add(rest.substring(0, count))

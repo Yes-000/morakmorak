@@ -240,7 +240,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * 세부 보이기 눈 토글 변경: 기본 숨김. 상위 활동은 그대로 두고
+     * 세부 보이기 눈 토글 변경: 기본 켜짐. 상위 활동은 그대로 두고
      * 세부만 보이고/숨긴다. 상위가 꺼져 있으면 선호만 저장한다.
      */
     private fun onActivityDetailToggled(detailShare: Boolean) {
@@ -609,7 +609,6 @@ class MainActivity : Activity() {
                 this.pose = pose
                 pixel = 3
                 seasonTint = NowPackage.seasonTintArgb(LocalDate.now().monthValue)
-                setOnClickListener { onTap(this) }
             }
             stageViews.add(view)
             stage.addView(
@@ -618,6 +617,22 @@ class MainActivity : Activity() {
                     0, view.contentHeight(), 1f,
                 ),
             )
+            // 탭 말풍선이 3~4줄로 늘어나면 칸 높이도 맞춰 윗줄 잘림을 막고,
+            // 말풍선이 사라진 뒤에는 원래 높이로 되돌린다.
+            view.setOnClickListener {
+                onTap(view)
+                fun fitStageHeight() {
+                    (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                        val want = view.contentHeight()
+                        if (lp.height != want) {
+                            lp.height = want
+                            view.requestLayout()
+                        }
+                    }
+                }
+                fitStageHeight()
+                view.postDelayed({ fitStageHeight() }, 3600)
+            }
         }
         stageCharacter(
             Prefs.myName(this), Prefs.myVariant(this),
@@ -1024,9 +1039,9 @@ class MainActivity : Activity() {
         }
         activityShareSwitch = shareSwitch
         root.addView(shareSwitch)
-        // 세부 눈 토글(기본 숨김): 상위와 별개로 세부만 정한다.
+        // 세부 눈 토글(기본 켜짐): 상위와 별개로 세부만 정한다.
         val detailSwitch = Switch(this).apply {
-            text = "세부 활동 보이기 (눈 토글, 기본 숨김)"
+            text = "세부 활동 보이기 (눈 토글, 기본 켜짐)"
             isChecked = Prefs.shareActivityDetail(this@MainActivity)
             setOnCheckedChangeListener { _, v -> onActivityDetailToggled(v) }
         }
@@ -1641,7 +1656,7 @@ class MainActivity : Activity() {
             tabBar.addView(
                 item,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(4), 0, dp(4), 0) },
+                    .apply { setMargins(dp(2), 0, dp(2), 0) },
             )
         }
         val shell = LinearLayout(this).apply {
@@ -1796,8 +1811,9 @@ class MainActivity : Activity() {
      * 다시 그려지는 영역은 renderGroups가 다시 호출한다.
      */
     private fun softenTree(view: View) {
-        // 스크롤 안쪽 clip을 풀면 내용이 헤더·탭바 밖으로 새어 나온다.
-        with(UiTheme) { view.clipToBoundsDeep() }
+        // 그림자는 중간 컨테이너에서 끊기지 않게, 스크롤 뷰포트만
+        // 경계로 유지한다(UiTheme.fixShadowClip).
+        with(UiTheme) { view.fixShadowClip() }
         // 세로로 쌓인 박스 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩
         // 확보한다(이웃과 합쳐 8dp 간격). 흐름 레이아웃 안의 칩은
         // 자체 간격이 있어 건드리지 않는다.
@@ -3581,9 +3597,30 @@ class MainActivity : Activity() {
                 }
             })
         }
+        // 기본 목록 항목은 한 줄 … 처리라 긴 닉네임이 잘린다.
+        // 줄바꿈되는 항목 뷰를 쓰는 어댑터로 바꾼다.
+        val menuAdapter = object : android.widget.ArrayAdapter<String>(
+            this,
+            android.R.layout.simple_list_item_1,
+            items.map { it.first },
+        ) {
+            override fun getView(
+                position: Int,
+                convertView: View?,
+                parent: android.view.ViewGroup,
+            ): View {
+                val row = super.getView(position, convertView, parent)
+                (row as? TextView)?.apply {
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                }
+                return row
+            }
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle(group.name)
-            .setItems(items.map { it.first }.toTypedArray()) { _, which ->
+            .setAdapter(menuAdapter) { _, which ->
                 items[which].second()
             }
             .setNegativeButton("닫기", null)

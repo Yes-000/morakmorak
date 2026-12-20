@@ -63,9 +63,15 @@ for (const sql of [
   // activity_share 기본 0이라 기존 사용자는 활동 공유 꺼짐 상태로 시작한다.
   'ALTER TABLE users ADD COLUMN activity_share INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE users ADD COLUMN activity_text TEXT',
-  // 활동 2단계(2026-12-19): 세부(곡명·영상 제목)는 눈 토글 기본 숨김(0).
-  // 기존 사용자는 세부 숨김 상태로 시작하고, 세부 문구는 비어 있다.
-  'ALTER TABLE users ADD COLUMN activity_detail_share INTEGER NOT NULL DEFAULT 0',
+  // 활동 2단계(2026-12-19): 세부(곡명·영상 제목)는 눈 토글.
+  // 기본값은 2026-12-20에 숨김→켜짐으로 바뀌었다(아래 마이그레이션).
+  'ALTER TABLE users ADD COLUMN activity_detail_share INTEGER NOT NULL DEFAULT 1',
+  // 세부 기본값 켜짐 마이그레이션 표시. 기존 행은 0으로 들어오고,
+  // 아래 UPDATE가 한 번만 켜짐으로 옮긴 뒤 표시를 1로 남긴다.
+  // 이후 사용자가 직접 끈 선택은 표시가 있어 재배포에도 존중된다.
+  // 신규 계정은 worker INSERT가 표시를 1로 넣어 기본 켜짐으로 시작한다.
+  'ALTER TABLE users ADD COLUMN activity_detail_default_v2 INTEGER NOT NULL DEFAULT 0',
+  'UPDATE users SET activity_detail_share = 1, activity_detail_default_v2 = 1 WHERE activity_detail_default_v2 = 0',
   'ALTER TABLE users ADD COLUMN activity_detail_text TEXT',
   'ALTER TABLE users ADD COLUMN activity_detail_url TEXT',
   // attachments 테이블은 뒤의 schema.sql이 만들므로 FK 없이 컬럼만 추가한다

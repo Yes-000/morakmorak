@@ -98,7 +98,7 @@ class CharacterShareActivity : Activity() {
         page.addView(shareBox)
         page.addView(myBox)
 
-        with(UiTheme) { page.clipToBoundsDeep() }
+        with(UiTheme) { page.allowShadowOverflow() }
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
             clipToPadding = true
@@ -210,6 +210,11 @@ class CharacterShareActivity : Activity() {
     private fun renderAll() {
         renderShare()
         renderMy()
+        // 동적으로 다시 그린 카드 그림자도 경계에서 끊기지 않게.
+        with(UiTheme) {
+            shareBox.allowShadowOverflow()
+            myBox.allowShadowOverflow()
+        }
     }
 
     /** 좋아요·즐겨찾기 낙관적 반영: 모든 목록의 같은 캐릭터를 함께 바꾼다. */
@@ -489,12 +494,21 @@ class CharacterShareActivity : Activity() {
                 ).apply { setMargins(0, 0, dp(8), 0) }
             })
         }
-        titleRow.addView(TextView(this).apply {
-            text = title
-            textSize = 16f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
-        })
+        titleRow.addView(
+            TextView(this).apply {
+                text = title
+                textSize = 16f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(0xFF33302B.toInt())
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+            },
+            // 배지 옆 남은 너비 안에서 줄바꿈한다(긴 캐릭터 이름).
+            LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            ),
+        )
         col.addView(titleRow)
         col.addView(mutedText(sub))
         row.addView(

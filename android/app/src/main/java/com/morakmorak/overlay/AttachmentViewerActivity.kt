@@ -96,10 +96,12 @@ class AttachmentViewerActivity : Activity() {
             setBackgroundColor(0x66000000)
             addView(
                 TextView(this@AttachmentViewerActivity).apply {
+                    // 긴 파일명도 …로 자르지 않고 줄바꿈한다(바가 함께 늘어난다).
                     text = meta.fileName
                     textSize = 14f
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
                     setTextColor(Color.WHITE)
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -183,6 +185,9 @@ class AttachmentViewerActivity : Activity() {
                 text = label
                 textSize = 12f
                 gravity = Gravity.CENTER
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
                 setTextColor(Color.WHITE)
                 setPadding(0, dp(3), 0, dp(2))
             })
