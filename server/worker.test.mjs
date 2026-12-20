@@ -2527,3 +2527,183 @@ test('어드민 사용량 프록시 지표와 usage-check 임계 평가', async 
   assert.equal(evaluateUsage({ workersRequestsPerDay: 75_000 }).exitCode, 1);
   assert.equal(evaluateUsage({ d1RowsWrittenPerDay: 95_000 }).exitCode, 2);
 });
+
+test('채팅 도배 방지: 동일 내용 중복·버스트 제한 429와 재시도 안내', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'spam-a@example.com')).json;
+  const b = (await register(env, 'spam-b@example.com')).json;
+  await befriend(env, a, b);
+  const send = (body) => handle(req('/events', {
+    method: 'POST', token: a.token, body: { to: b.user.id, type: 'chat', body },
+  }), env);
+  assert.equal((await send('같은 말')).status, 201);
+  // 짧은 시간 안 같은 본문(공백 차이 포함)은 중복으로 막고 재시도 안내를 준다
+  let res = await send('같은  말');
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get('Retry-After')) >= 1);
+  const dup = await res.json();
+  assert.equal(dup.error, 'duplicate_message');
+  assert.ok(dup.retryAfterSeconds >= 1 && dup.retryAfterSeconds <= 5);
+  assert.match(dup.message, /다시|잠시/);
+  // 다른 본문은 정상 전송되고, 중복으로 막힌 메시지는 DB에 남지 않는다
+  assert.equal((await send('다른 말')).status, 201);
+  const rows = env._sqlite.prepare(
+    "SELECT COUNT(*) c FROM events WHERE type = 'chat'").get();
+  assert.equal(rows.c, 2);
+
+  // 버스트: 10초 안에 서로 다른 메시지 8개까지, 9번째는 429
+  const c = (await register(env, 'spam-c@example.com')).json;
+  const d = (await register(env, 'spam-d@example.com')).json;
+  await befriend(env, c, d);
+  for (let i = 0; i < 8; i++) {
+    res = await handle(req('/events', {
+      method: 'POST', token: c.token,
+      body: { to: d.user.id, type: 'chat', body: '메시지 ' + i },
+    }), env);
+    assert.equal(res.status, 201, 'burst ' + i);
+  }
+  res = await handle(req('/events', {
+    method: 'POST', token: c.token,
+    body: { to: d.user.id, type: 'chat', body: '메시지 9' },
+  }), env);
+  assert.equal(res.status, 429);
+  const limited = await res.json();
+  assert.equal(limited.error, 'chat_rate_limited');
+  assert.ok(limited.retryAfterSeconds >= 1);
+  assert.ok(res.headers.get('Retry-After'));
+
+  // 그룹 채팅도 같은 중복 제한을 받는다
+  const { json: created } = await createGroup(env, a);
+  await joinGroup(env, b, created.inviteCode);
+  const groupSend = (body) => handle(req(`/groups/${created.group.id}/events`, {
+    method: 'POST', token: a.token, body: { type: 'chat', body },
+  }), env);
+  assert.equal((await groupSend('그룹 같은 말')).status, 201);
+  res = await groupSend('그룹 같은 말');
+  assert.equal(res.status, 429);
+  assert.equal((await res.json()).error, 'duplicate_message');
+});
+
+test('공개 응답만 캐시 헤더, 개인 응답은 no-store 유지', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'cache@example.com')).json;
+  for (const path of ['/health', '/auth/providers', '/app-config', '/notices']) {
+    const res = await handle(req(path), env);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get('Cache-Control'), /^public, max-age=\d+/, path);
+    assert.equal(res.headers.get('Vary'), 'Origin', path);
+  }
+  for (const path of ['/me', '/friends', '/events?since=0', '/groups']) {
+    const res = await handle(req(path, { token: a.token }), env);
+    assert.equal(res.headers.get('Cache-Control'), 'no-store', path);
+  }
+});
+
+test('변화 없는 재전송은 D1 쓰기를 생략한다 (활동/공유/개수)', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'nowrite-a@example.com')).json;
+  const b = (await register(env, 'nowrite-b@example.com')).json;
+  await befriend(env, a, b);
+  const changes = () =>
+    env._sqlite.prepare('SELECT total_changes() c').get().c;
+  const activity = { share: true, activity: 'Chrome 하는 중' };
+  await handle(req('/me/activity', { method: 'PUT', token: a.token, body: activity }), env);
+  await handle(req('/share', {
+    method: 'PUT', token: a.token, body: { friendId: b.user.id, enabled: true },
+  }), env);
+  await handle(req('/counts', {
+    method: 'PUT', token: a.token, body: { date: '2026-12-20', count: 3 },
+  }), env);
+  const before = changes();
+  // 전부 같은 값 재전송: 응답은 200이지만 행 변경은 0이어야 한다
+  let res = await handle(req('/me/activity', { method: 'PUT', token: a.token, body: activity }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/share', {
+    method: 'PUT', token: a.token, body: { friendId: b.user.id, enabled: true },
+  }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/counts', {
+    method: 'PUT', token: a.token, body: { date: '2026-12-20', count: 3 },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal(changes() - before, 0);
+  // 실제로 바뀌면 쓴다
+  await handle(req('/counts', {
+    method: 'PUT', token: a.token, body: { date: '2026-12-20', count: 4 },
+  }), env);
+  assert.ok(changes() - before >= 1);
+});
+
+test('메일 발송 실패 안내와 재시도 동선, 일시 오류는 1회 재시도', async () => {
+  const env = makeEnv({ BREVO_API_KEY: 'test-key', MAIL_FROM: 'UnM <sender@example.com>' });
+  const origFetch = globalThis.fetch;
+  let attempts = 0;
+  // 첫 시도 500, 재시도 성공 → 가입 인증 메일은 결국 발송됨
+  globalThis.fetch = async () => {
+    attempts++;
+    return new Response('{}', { status: attempts === 1 ? 500 : 201 });
+  };
+  try {
+    const a = (await register(env, 'retry@example.com')).json;
+    assert.equal(a.verificationEmailSent, true);
+    assert.equal(a.verificationEmail.status, 'sent');
+    assert.equal(attempts, 2);
+    // 계속 실패하면 재발송 응답에 안내 문구/재시도 동선이 드러난다
+    globalThis.fetch = async () => new Response('{}', { status: 500 });
+    const res = await handle(req('/auth/email-verification/request', {
+      method: 'POST', token: a.token, body: {},
+    }), env);
+    assert.equal(res.status, 502);
+    assert.equal(res.headers.get('Retry-After'), '60');
+    const body = await res.json();
+    assert.equal(body.error, 'mail_send_failed');
+    assert.match(body.message, /다시 보내기/);
+    assert.equal(body.retry.path, '/auth/email-verification/request');
+    assert.equal(body.alternative, 'recovery_code');
+    // 재설정 요청은 실패해도 계정 존재를 드러내지 않게 모두 같은 안내
+    const known = await (await handle(req('/auth/password-reset/request', {
+      method: 'POST', body: { email: 'retry@example.com' },
+    }), env)).json();
+    const unknown = await (await handle(req('/auth/password-reset/request', {
+      method: 'POST', body: { email: 'nobody2@example.com' },
+    }), env)).json();
+    assert.deepEqual(known, unknown);
+    assert.match(known.message, /스팸함/);
+    assert.equal(known.alternative, 'recovery_code');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  // 미연동 가입 응답도 상태와 대안(복구 코드)을 알려준다
+  const env2 = makeEnv();
+  const b = (await register(env2, 'nomail2@example.com')).json;
+  assert.equal(b.verificationEmailSent, false);
+  assert.equal(b.verificationEmail.status, 'not_configured');
+  assert.match(b.verificationEmail.message, /복구 코드/);
+});
+
+test('usage-check 투영 경고와 정리 인덱스 존재', async () => {
+  const { evaluateUsage } = await import('./usage-check.mjs');
+  // UTC 정오(하루 50% 경과)에 60% 사용 → 현재는 주의 미만이지만
+  // 하루 끝 예상 120%라 주의로 올린다
+  const noon = new Date('2026-12-20T12:00:00Z');
+  const projected = evaluateUsage({ workersRequestsPerDay: 60_000 }, undefined, noon);
+  assert.equal(projected.worst, 'warn');
+  assert.equal(projected.exitCode, 1);
+  const row = projected.rows.find((r) => r.key === 'workersRequestsPerDay');
+  assert.equal(row.reason, 'projected_over_limit');
+  assert.equal(row.remaining, 40_000);
+  assert.equal(row.projected, 120_000);
+  // 하루 초반(25% 미만)에는 투영으로 경고하지 않는다(오경보 방지)
+  const early = evaluateUsage(
+    { workersRequestsPerDay: 60_000 }, undefined, new Date('2026-12-20T03:00:00Z'));
+  assert.equal(early.rows[0].reason, null);
+  assert.equal(early.exitCode, 0);
+
+  const env = makeEnv();
+  const indexes = env._sqlite.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name);
+  for (const name of ['idx_events_from_created', 'idx_events_type_created',
+    'idx_sessions_expires', 'idx_email_tokens_expires', 'idx_login_attempts_window']) {
+    assert.ok(indexes.includes(name), name);
+  }
+});

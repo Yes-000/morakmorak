@@ -80,7 +80,9 @@ node server/admin.mjs set <내 사용자ID> --deploy
   웹 /api 프록시도 Pages Functions 호출이라 같은 무료 한도를 나눠 쓴다.
 - 코드로 점검(읽기 전용): `server/usage-check.mjs`가 Cloudflare GraphQL
   Analytics로 오늘(UTC) Workers 요청·D1 행 읽기/쓰기를 한도와 비교해
-  70% 주의(종료 코드 1)/90% 위험(종료 코드 2)을 낸다.
+  70% 주의(종료 코드 1)/90% 위험(종료 코드 2)을 낸다. 현재 비율이 낮아도
+  하루 경과 비율로 투영한 하루 끝 예상치가 한도를 넘으면(하루 25% 경과
+  뒤부터) 주의로 올리고, 남은 양과 예상치를 함께 출력한다.
   ```bash
   CLOUDFLARE_API_TOKEN=<Account Analytics: Read 토큰> \
   CLOUDFLARE_ACCOUNT_ID=<계정 ID> node server/usage-check.mjs
@@ -101,6 +103,28 @@ node server/admin.mjs set <내 사용자ID> --deploy
 - 비용의 핵심 변수: 이벤트 폴링 15초 간격. 사용자 1,000명이 하루 8시간
   켜면 약 190만 요청으로 한도를 넘으므로, 그 전에 폴링 간격 확대나
   유료 전환($5/월)을 결정한다.
+- 코드 쪽 무료 한도 보완(2026-12-20, 다음 배포부터 적용):
+  - 제한값은 `worker.js` 상단 `CONFIG` 객체에 모았다. 유료 전환 시
+    이 값들만 올리면 된다(`usage-check.mjs` LIMITS도 같은 값으로 맞출 것).
+  - 채팅 도배: 사용자별 10초 8개/분당 30개 + 같은 대상 5초 안 동일 본문
+    중복 차단(인메모리, isolate 단위) + 기존 DB 행 분당 30행. 429 응답에
+    `Retry-After`/`retryAfterSeconds`/`message` 재시도 안내 포함.
+  - D1 쓰기 절감: presence는 5분 간격 유지, 활동 문구/프로필/캐릭터/공유
+    동의/개수/통계 동의/그룹 표시·이름은 값이 같으면 쓰기 생략,
+    없는 토큰·교환 코드·OAuth 상태는 DELETE 생략, 로그인 성공 시 실패
+    기록이 있을 때만 삭제. 만료 정리는 배치 삭제(테이블당 최대
+    5,000행×10배치/회)로 나눠 하루 쓰기 한도를 정리 작업이 다 먹지 않게
+    하고, 전송마다 도는 이벤트 카운트와 정리 조건에 인덱스를 추가했다
+    (`schema.sql`, 배포 시 자동 적용되는 것이 마이그레이션이다).
+  - 캐시: 개인정보 없는 공개 GET(`/health`, `/auth/providers`,
+    `/app-config`, `/notices`)만 짧은 `Cache-Control: public`을 준다.
+    개인 응답·첨부 다운로드는 `no-store` 유지(차단/권한 회수 즉시 반영).
+    브라우저 캐시는 이 헤더로 동작하지만, Cloudflare 엣지 캐시는
+    대시보드 Cache Rules 설정이 따로 있어야 한다(**[사용자]** 선택 사항,
+    무료 범위. 켜면 공지 반영이 캐시 시간만큼 늦어질 수 있다).
+  - 돈이 들어 제외한 것: Workers 유료 플랜, D1 유료 확장, R2 첨부 이전,
+    Durable Objects/WebSocket 실시간 전환, 유료 메일 발송량 확대,
+    외부 모니터링/알림 서비스. 전부 무료 범위 안에서만 보완했다.
 
 ## 5-1. 이메일 인증/비밀번호 재설정 메일 (선택 연동)
 
@@ -128,6 +152,11 @@ node server/admin.mjs set <내 사용자ID> --deploy
   `RESEND_API_KEY`+인증 도메인 `MAIL_FROM`으로 전환할 수 있다(Brevo 키가
   있으면 Brevo가 우선).
 - 발송 실패는 가입/요청을 막지 않는다. 복구 코드는 연동 후에도 그대로 유효하다.
+  일시 오류(네트워크/5xx)는 서버가 1회 재시도하고, 그래도 실패하면 응답에
+  안내 문구(`message`)와 재시도 동선(`retry`/`retryAfterSeconds`), 대안
+  (`alternative: recovery_code`)이 실린다. 재설정 메일 요청은 계정 존재를
+  드러내지 않기 위해 성공/실패/없는 계정 모두 같은 202 안내를 돌려준다.
+  Brevo 무료 한도(하루 300통)는 `usage-check.mjs`가 세지 않는다(별도 키 필요).
 
 ## 5-2. 토큰 보관과 백업 암호화
 

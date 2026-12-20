@@ -27,6 +27,8 @@ const TOKEN_KEY = 'morakmorak:auth-token'; // 구버전 마이그레이션 전�
 const COOKIE_SESSION_KEY = 'morakmorak:cookie-session';
 const USER_KEY = 'morakmorak:auth-user';
 const EVENT_CURSOR_KEY = 'morakmorak:event-cursor';
+/** 로그인/로그아웃/계정 삭제 시 같은 탭에 알리는 이벤트(주기 동기화 대체). */
+export const AUTH_CHANGED_EVENT = 'unm:auth-changed';
 
 export type AuthProvider = 'kakao' | 'google' | 'email';
 export interface AuthUser {

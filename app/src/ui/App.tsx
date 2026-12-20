@@ -49,6 +49,7 @@ import {
 import { Friends } from './Friends';
 import { useEffectivePresence } from './presence';
 import {
+  AUTH_CHANGED_EVENT,
   ApiError,
   api,
   clearAuth,
@@ -97,6 +98,12 @@ import {
   type AppliedCustomCharacter,
 } from '../domain/customCharacter';
 import { loadLocalApplied, saveLocalApplied } from './customCharacterLocal';
+import {
+  AdaptivePoller,
+  CoalescedRunner,
+  POLLING_CONFIG,
+  createEventTransport,
+} from '../application/polling';
 
 type Screen = 'home' | 'friends' | 'characters' | 'settings' | 'profile';
 
@@ -317,37 +324,54 @@ export default function App() {
     setScreen('characters');
   }
 
+  const fetchGroupsOnce = useCallback(async (): Promise<boolean> => {
+    if (!loadToken()) {
+      setGroups([]);
+      setGroupsError(null);
+      return false;
+    }
+    try {
+      const r = await api.groups();
+      setGroups((prev) => mergeServerGroups(r.groups ?? [], prev));
+      setGroupsError(null);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'unauthorized') {
+        clearAuth();
+        setAuthUser(null);
+        setGroups([]);
+      }
+      setGroupsError(errorMessage(e));
+      return false;
+    }
+  }, []);
+  // 그룹 재조회 합치기: 폴링·이벤트·수동 새로고침이 겹쳐도 요청은
+  // 하나로 합친다. 명시적 호출은 진행 중이면 끝나고 1회 더 받아
+  // 호출 시점 이후 상태를 보장하고, 주기 폴링(trailing:false)은 합류만 한다.
+  const groupsRunner = useMemo(
+    () => new CoalescedRunner(fetchGroupsOnce),
+    [fetchGroupsOnce],
+  );
   // silent: 낙관적 업데이트 뒤 백그라운드 재조회·폴링용. 로딩 표시를
   // 켜지 않아 화면이 깜빡이지 않고, 생성 중인 임시 카드는 남긴다.
   const refreshGroups = useCallback(
-    async (opts?: { silent?: boolean }): Promise<boolean> => {
-      if (!loadToken()) {
-        setGroups([]);
-        setGroupsError(null);
-        return false;
-      }
+    (opts?: { silent?: boolean; trailing?: boolean }): Promise<boolean> => {
       if (!opts?.silent) setGroupsLoading(true);
-      try {
-        const r = await api.groups();
-        setGroups((prev) => mergeServerGroups(r.groups ?? [], prev));
-        setGroupsError(null);
-        return true;
-      } catch (e) {
-        if (e instanceof ApiError && e.code === 'unauthorized') {
-          clearAuth();
-          setAuthUser(null);
-          setGroups([]);
-        }
-        setGroupsError(errorMessage(e));
-        return false;
-      } finally {
-        if (!opts?.silent) setGroupsLoading(false);
+      const promise = groupsRunner.run({ trailing: opts?.trailing });
+      if (!opts?.silent) {
+        void promise.then(
+          () => setGroupsLoading(false),
+          () => setGroupsLoading(false),
+        );
       }
+      return promise;
     },
-    [],
+    [groupsRunner],
   );
 
   // 계정 탭에서 로그인/로그아웃하면 화면 전환을 기다리지 않고 다시 읽는다.
+  // 예전 2초 주기 동기화 대신 이벤트로 받는다: 같은 탭은
+  // AUTH_CHANGED_EVENT, 다른 탭은 storage, 복귀는 focus/visibility.
   useEffect(() => {
     const sync = () => {
       const u = loadToken() ? loadUser() : null;
@@ -361,8 +385,19 @@ export default function App() {
       );
     };
     sync();
-    const id = window.setInterval(sync, 2000);
-    return () => window.clearInterval(id);
+    const onVisible = () => {
+      if (!document.hidden) sync();
+    };
+    window.addEventListener(AUTH_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener(AUTH_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [screen]);
 
   // 소셜 로그인 복귀 처리.
@@ -424,20 +459,60 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, authUser?.id]);
 
-  // 로그인하면 그룹을 불러오고, 멤버·presence 변화를 주기적으로 맞춘다.
+  // 수락된 친구 목록을 맞춘다(커지기/파일의 1:1 전송 대상).
+  // 그룹과 마찬가지로 겹치는 요청은 하나로 합친다.
+  const fetchFriendsOnce = useCallback(async (): Promise<boolean> => {
+    if (!loadToken()) {
+      setAcceptedFriends([]);
+      return false;
+    }
+    try {
+      const r = await api.friends();
+      setAcceptedFriends((r.friends ?? []).filter((f) => f.status === 'accepted'));
+      return true;
+    } catch {
+      return false; /* 오프라인이면 다음 주기에 재시도 */
+    }
+  }, []);
+  const friendsRunner = useMemo(
+    () => new CoalescedRunner(fetchFriendsOnce),
+    [fetchFriendsOnce],
+  );
+  const refreshFriends = useCallback(
+    (opts?: { trailing?: boolean }): Promise<boolean> =>
+      friendsRunner.run({ trailing: opts?.trailing }),
+    [friendsRunner],
+  );
+
+  // 로그인하면 그룹·친구를 불러오고, 멤버·presence 변화를 적응형
+  // 간격으로 맞춘다(활성 30초 → 조용하면 최대 120초, 숨김 중단·복귀
+  // 즉시). 두 동기화는 한 폴러 틱으로 합치고, 이 요청들이 presence
+  // heartbeat를 겸한다(간격 상한 << 서버 online 창 15분).
   useEffect(() => {
     if (demo || !authUser) {
       setGroups([]);
+      setAcceptedFriends([]);
       setIncomingEvents([]);
       characterSyncedRef.current = null;
       return;
     }
     void refreshGroups();
-    const id = window.setInterval(() => {
-      if (!document.hidden) void refreshGroups({ silent: true });
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [demo, authUser, refreshGroups]);
+    void refreshFriends();
+    const poller = new AdaptivePoller({
+      config: POLLING_CONFIG.sync,
+      task: async () => {
+        // 시작 직후 틱은 위 초기 조회에 합류해 중복 요청이 없다.
+        const [groupsOk] = await Promise.all([
+          refreshGroups({ silent: true, trailing: false }),
+          refreshFriends({ trailing: false }),
+        ]);
+        if (!groupsOk) throw new Error('sync_failed');
+        return false;
+      },
+    });
+    poller.start();
+    return () => poller.stop();
+  }, [demo, authUser, refreshGroups, refreshFriends]);
 
   // 내 캐릭터 종류/색을 서버에 동기화해 그룹 멤버 화면에 그대로 보이게 한다.
   // 커스텀 캐릭터 적용 중에는 프리셋 PUT을 보내지 않는다(서버 적용이
@@ -459,29 +534,6 @@ export default function App() {
     }, 400);
     return () => window.clearTimeout(timer);
   }, [demo, authUser, prefs.variant, state.profile.cushionColor, screen, appliedCustom]);
-
-  // 수락된 친구 목록을 맞춘다(커지기/파일의 1:1 전송 대상).
-  const refreshFriends = useCallback(async () => {
-    if (!loadToken()) {
-      setAcceptedFriends([]);
-      return;
-    }
-    try {
-      const r = await api.friends();
-      setAcceptedFriends((r.friends ?? []).filter((f) => f.status === 'accepted'));
-    } catch { /* 오프라인이면 다음 주기에 재시도 */ }
-  }, []);
-  useEffect(() => {
-    if (demo || !authUser) {
-      setAcceptedFriends([]);
-      return;
-    }
-    void refreshFriends();
-    const id = window.setInterval(() => {
-      if (!document.hidden) void refreshFriends();
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [demo, authUser, refreshFriends]);
 
   // 내 현재 활동(2단계): 상위는 상태 메시지, 세부는 곡명이다. 세부
   // 문구는 눈을 뜬 경우에만 서버로 보낸다. 기본 꺼짐/숨김이고, 웹에서
@@ -639,91 +691,93 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, authUser, state.profile.name, refreshGroups]);
 
-  // 실제 친구 이벤트 폴링(로그인 시에만). 표시 그룹 멤버의 이벤트는
+  // 실제 친구 이벤트 수신(로그인 시에만). 표시 그룹 멤버의 이벤트는
   // 토스트로 끝내지 않고 무대 말풍선/공/커지기로 재생할 큐에 넣는다.
+  // 수신 방식은 transport 뒤에 숨겨져 있다(지금은 적응형 폴링:
+  // 활성 15초 → 조용하면 최대 60초, 숨김 중단·복귀 즉시. 앱 밖
+  // 알림을 켠 경우에만 숨김 중에도 60초 간격으로 받아 알림이 닿는다).
   useEffect(() => {
     if (demo || !authUser) return;
     let stopped = false;
-    const poll = async () => {
-      try {
-        const events = await api.pollEvents();
-        for (const e of events) {
-          if (stopped) break;
-          // 탭이 뒤에 있으면 앱 밖 알림으로 알린다(켠 경우에만).
-          // 본문·파일명은 알림에 넣지 않는다(notify.ts).
-          if (
-            shouldNotifyOutside({
-              enabled: prefsRef.current.notifyOutside,
-              permission:
-                typeof Notification === 'undefined'
-                  ? 'unsupported'
-                  : Notification.permission,
-              hidden: document.hidden,
-              quiet: prefsRef.current.quietMode,
-            })
-          ) {
-            void showOutsideNotification({
-              type: e.type,
-              fromName: e.from_name,
-              groupName: e.group_name ?? null,
-            });
-          }
-          const visibleMembers = visibleRealMembers(groupsRef.current, authUser.id);
-          const onStage = visibleMembers.some((m) => m.id === e.from_id);
-          if (onStage) {
-            setIncomingEvents((prev) =>
-              prev.some((queued) => queued.id === e.id)
-                ? prev
-                : [
-                    ...prev,
-                    {
-                      id: e.id,
-                      fromId: e.from_id,
-                      fromName: e.from_name,
-                      type: e.type,
-                      body: e.body,
-                      groupId: e.group_id ?? null,
-                      groupName: e.group_name ?? null,
-                      attachment: e.attachment ?? null,
-                    },
-                  ].slice(-30),
-            );
-          } else {
-            const where = e.group_name ? ` (${e.group_name})` : '';
-            if (e.type === 'ball') {
-              // 공 수신은 문구 없이 조용히 지나간다(토스트/기록 없음).
-            } else if (e.type === 'grow') {
-              showToast(`${e.from_name} 님이${where} 커졌다 작아졌어요.`);
-            } else if (e.type === 'file' && e.attachment) {
-              showToast(`${e.from_name} 님이${where} 파일을 보냈어요: ${e.attachment.fileName}`);
-              appendChat({
-                from: e.from_name,
-                mine: false,
-                kind: 'file',
-                text: e.attachment.fileName,
-                attachment: e.attachment,
-              });
-            } else if (e.type === 'chat' && e.body) {
-              showToast(`${e.from_name}${where}: ${e.body}`);
-            }
-            // 모르는 그룹 이벤트면 멤버 구성이 바뀐 것일 수 있어 목록을 맞춘다.
-            if (e.group_id) void refreshGroups();
-          }
+    const transport = createEventTransport({
+      fetchEvents: () => api.pollEvents(),
+      shouldPollHidden: () =>
+        prefsRef.current.notifyOutside &&
+        !prefsRef.current.quietMode &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted',
+    });
+    transport.start((events) => {
+      let needGroupRefresh = false;
+      for (const e of events) {
+        if (stopped) break;
+        // 탭이 뒤에 있으면 앱 밖 알림으로 알린다(켠 경우에만).
+        // 본문·파일명은 알림에 넣지 않는다(notify.ts).
+        if (
+          shouldNotifyOutside({
+            enabled: prefsRef.current.notifyOutside,
+            permission:
+              typeof Notification === 'undefined'
+                ? 'unsupported'
+                : Notification.permission,
+            hidden: document.hidden,
+            quiet: prefsRef.current.quietMode,
+          })
+        ) {
+          void showOutsideNotification({
+            type: e.type,
+            fromName: e.from_name,
+            groupName: e.group_name ?? null,
+          });
         }
-      } catch { /* 오프라인이면 다음 폴링에서 재시도 */ }
-    };
-    poll();
-    // 탭이 뒤에 있어도 폴링은 계속한다(브라우저가 간격을 늦출 수는 있다).
-    // 그래야 앱 밖 알림이 닿고, 돌아왔을 때 밀린 이벤트를 바로 본다.
-    const id = window.setInterval(() => void poll(), 15000);
-    const onVisible = () => {
-      if (!document.hidden) void poll();
-    };
-    document.addEventListener('visibilitychange', onVisible);
+        const visibleMembers = visibleRealMembers(groupsRef.current, authUser.id);
+        const onStage = visibleMembers.some((m) => m.id === e.from_id);
+        if (onStage) {
+          setIncomingEvents((prev) =>
+            prev.some((queued) => queued.id === e.id)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    id: e.id,
+                    fromId: e.from_id,
+                    fromName: e.from_name,
+                    type: e.type,
+                    body: e.body,
+                    groupId: e.group_id ?? null,
+                    groupName: e.group_name ?? null,
+                    attachment: e.attachment ?? null,
+                  },
+                ].slice(-30),
+          );
+        } else {
+          const where = e.group_name ? ` (${e.group_name})` : '';
+          if (e.type === 'ball') {
+            // 공 수신은 문구 없이 조용히 지나간다(토스트/기록 없음).
+          } else if (e.type === 'grow') {
+            showToast(`${e.from_name} 님이${where} 커졌다 작아졌어요.`);
+          } else if (e.type === 'file' && e.attachment) {
+            showToast(`${e.from_name} 님이${where} 파일을 보냈어요: ${e.attachment.fileName}`);
+            appendChat({
+              from: e.from_name,
+              mine: false,
+              kind: 'file',
+              text: e.attachment.fileName,
+              attachment: e.attachment,
+            });
+          } else if (e.type === 'chat' && e.body) {
+            showToast(`${e.from_name}${where}: ${e.body}`);
+          }
+          // 모르는 그룹 이벤트면 멤버 구성이 바뀐 것일 수 있어 목록을 맞춘다.
+          // 배치당 1회로 합친다(아래).
+          if (e.group_id) needGroupRefresh = true;
+        }
+      }
+      if (needGroupRefresh && !stopped) void refreshGroups({ silent: true });
+    });
     return () => {
       stopped = true;
-      window.clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisible);
+      transport.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, authUser, refreshGroups]);

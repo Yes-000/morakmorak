@@ -25,6 +25,7 @@ import {
   detailLinkFor,
 } from './activitySync';
 import {
+  AUTH_CHANGED_EVENT,
   errorMessage,
   type AuthUser,
   type ServerGroup,
@@ -730,7 +731,7 @@ export function Settings(props: SettingsProps) {
                 setLoggingOut(true);
                 try {
                   await props.onLogout?.();
-                  window.dispatchEvent(new Event('unm:auth-changed'));
+                  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
                 } finally {
                   setLoggingOut(false);
                 }

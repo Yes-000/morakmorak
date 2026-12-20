@@ -11,7 +11,11 @@
 // OPS.md 5번의 [사용자] 항목 참고. 이 스크립트는 수동 점검과, 원하면
 // cron/CI에서 종료 코드로 경보를 거는 용도다.
 //
-// 종료 코드: 0=정상(<70%), 1=주의(70~90%), 2=위험(>=90%) 또는 설정 없음/조회 실패.
+// 종료 코드: 0=정상, 1=주의, 2=위험 또는 설정 없음/조회 실패.
+// 주의는 (a) 현재 사용량 70% 이상, 또는 (b) 오늘(UTC) 경과 비율로
+// 하루 끝까지 투영하면 한도를 넘을 것으로 보일 때(하루 25% 경과 뒤부터,
+// 이른 시간대 돌발 사용으로 오경보하지 않게) 낸다. 위험은 현재 90% 이상.
+// 한도값은 worker.js CONFIG.freeTier와 같은 값으로 유지한다.
 import { pathToFileURL } from 'node:url';
 
 export const LIMITS = {
@@ -21,6 +25,8 @@ export const LIMITS = {
 };
 export const WARN_RATIO = 0.7;
 export const CRITICAL_RATIO = 0.9;
+// 투영 경고: 하루가 이 비율 이상 지난 뒤에만 적용한다.
+export const PROJECTION_MIN_DAY_FRACTION = 0.25;
 
 const LABELS = {
   workersRequestsPerDay: 'Workers 요청(오늘, UTC)',
@@ -28,20 +34,45 @@ const LABELS = {
   d1RowsWrittenPerDay: 'D1 행 쓰기(오늘, UTC)',
 };
 
-/** 사용량 {키: 값}을 한도 비율로 평가한다. 순수 함수(테스트 대상). */
-export function evaluateUsage(usage, limits = LIMITS) {
+/** 오늘(UTC) 중 경과 비율 0~1. 순수 함수(테스트 대상). */
+export function utcDayFraction(now = new Date()) {
+  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.min(1, Math.max(0, (now.getTime() - start) / 86400_000));
+}
+
+/**
+ * 사용량 {키: 값}을 한도 비율로 평가한다. 순수 함수(테스트 대상).
+ * now를 주면 하루 끝 투영치(projected)와 남은 양(remaining)도 계산하고,
+ * 현재 비율이 낮아도 투영치가 한도를 넘으면 주의로 올린다.
+ */
+export function evaluateUsage(usage, limits = LIMITS, now = new Date()) {
+  const dayFraction = utcDayFraction(now);
   const rows = Object.keys(limits).map((key) => {
     const value = Number(usage?.[key] ?? 0);
     const limit = limits[key];
     const ratio = limit > 0 ? value / limit : 0;
+    // 투영치는 하루 초반일수록 불안정해, 최소 경과 뒤에만 경고에 쓴다.
+    const projected = dayFraction > 0 ? Math.round(value / dayFraction) : value;
+    const projectedRatio = limit > 0 ? projected / limit : 0;
+    const projectedOver = dayFraction >= PROJECTION_MIN_DAY_FRACTION &&
+      projectedRatio >= 1 && ratio < WARN_RATIO;
     return {
       key, label: LABELS[key] ?? key, value, limit, ratio,
-      level: ratio >= CRITICAL_RATIO ? 'critical' : ratio >= WARN_RATIO ? 'warn' : 'ok',
+      remaining: Math.max(0, limit - value),
+      projected, projectedRatio,
+      level: ratio >= CRITICAL_RATIO ? 'critical'
+        : ratio >= WARN_RATIO || projectedOver ? 'warn' : 'ok',
+      reason: ratio >= CRITICAL_RATIO ? 'critical_ratio'
+        : ratio >= WARN_RATIO ? 'warn_ratio'
+        : projectedOver ? 'projected_over_limit' : null,
     };
   });
   const worst = rows.some((r) => r.level === 'critical') ? 'critical'
     : rows.some((r) => r.level === 'warn') ? 'warn' : 'ok';
-  return { rows, worst, exitCode: worst === 'critical' ? 2 : worst === 'warn' ? 1 : 0 };
+  return {
+    rows, worst, dayFraction,
+    exitCode: worst === 'critical' ? 2 : worst === 'warn' ? 1 : 0,
+  };
 }
 
 async function graphql(token, query, variables) {
@@ -112,10 +143,15 @@ async function main() {
     for (const r of rows) {
       const mark = r.level === 'critical' ? '위험' : r.level === 'warn' ? '주의' : '정상';
       console.log(`[${mark}] ${r.label}: ${r.value.toLocaleString()} / ` +
-        `${r.limit.toLocaleString()} (${(r.ratio * 100).toFixed(1)}%)`);
+        `${r.limit.toLocaleString()} (${(r.ratio * 100).toFixed(1)}%, ` +
+        `남음 ${r.remaining.toLocaleString()}, ` +
+        `하루 끝 예상 ${r.projected.toLocaleString()}` +
+        `${r.reason === 'projected_over_limit' ? ' — 이 속도면 오늘 한도 초과 예상' : ''})`);
     }
-    if (worst !== 'ok') {
-      console.log('대응: OPS.md 5번 — 폴링 간격 확대/공지/유료 전환 판단.');
+    if (worst === 'critical') {
+      console.log('대응: 한도 도달이 임박했어요. OPS.md 5번 — 폴링 간격 확대/공지/유료 전환을 지금 판단하세요.');
+    } else if (worst === 'warn') {
+      console.log('대응: OPS.md 5번 — 사용량 추이를 지켜보고 폴링 간격 확대/공지/유료 전환을 준비하세요.');
     }
   }
   process.exit(exitCode);

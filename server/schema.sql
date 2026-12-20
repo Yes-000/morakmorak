@@ -292,3 +292,23 @@ CREATE TABLE IF NOT EXISTS my_custom_characters (
 );
 CREATE INDEX IF NOT EXISTS idx_my_custom_characters_owner
   ON my_custom_characters(owner_id, created_at DESC);
+
+-- 무료 한도 보완 인덱스 (2026-12-20). deploy.mjs가 배포 때마다 schema.sql을
+-- 다시 적용하므로 CREATE INDEX IF NOT EXISTS가 곧 마이그레이션이다(별도
+-- 절차 없음, 최초 1회만 인덱스 생성 스캔 비용). 인덱스는 INSERT/UPDATE마다
+-- 쓰기 비용이 붙으므로, 매 요청 조회나 만료 정리에 실제로 쓰는 것만 둔다.
+-- events(from_id, created_at): 메시지 전송마다 도는 분당 행 수 카운트.
+--   없으면 전송할 때마다 events 전체 스캔(D1 읽기 낭비)이었다.
+CREATE INDEX IF NOT EXISTS idx_events_from_created ON events(from_id, created_at);
+-- events(type, created_at): 만료 정리(ball/grow 7일, chat/file 30일)와
+--   어드민 이벤트 통계가 전체 스캔 없이 만료 구간만 읽게 한다.
+CREATE INDEX IF NOT EXISTS idx_events_type_created ON events(type, created_at);
+-- 만료 정리 전용: 세션/메일 토큰/로그인 시도 테이블은 작지만, 정리 cron이
+-- 전체 스캔하지 않게 한다. 삽입 빈도가 낮아 인덱스 쓰기 비용은 미미하다.
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_expires ON email_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS idx_login_attempts_window ON login_attempts(window_start);
+-- counts(date)/activity_days(date)는 일부러 인덱스를 두지 않는다:
+-- PK(owner_id, date)라 정리 때 스캔이 일어나지만 테이블 상한이
+-- 사용자수×보관일수로 묶이고, 개수 업로드(+1)마다 인덱스 쓰기를
+-- 추가하는 쪽이 무료 쓰기 한도에 더 비싸다.

@@ -3,6 +3,7 @@
 // 로그인 없이도 앱은 쓸 수 있고, 친구 동기화만 로그인이 필요하다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AUTH_CHANGED_EVENT,
   api, clearAuth, clearPendingResetToken, errorMessage, loadToken, loadUser,
   pendingResetToken, socialStartUrl,
   type AuthUser, type Providers, type ServerFriend,
@@ -60,8 +61,8 @@ export function AccountSection(props: Props) {
     const onAuthChanged = () => {
       if (!loadToken()) { setUser(null); setIsAdmin(false); }
     };
-    window.addEventListener('unm:auth-changed', onAuthChanged);
-    return () => window.removeEventListener('unm:auth-changed', onAuthChanged);
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
   }, []);
 
   useEffect(() => {
@@ -95,6 +96,7 @@ export function AccountSection(props: Props) {
         u = await api.login(email.trim(), password);
       }
       setUser(u);
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
       setPassword('');
       props.showToast(isRegister ? '가입했어요. 그룹을 만들어 그룹코드를 공유해 보세요.' : '로그인했어요.');
       refreshFriends();
@@ -112,6 +114,7 @@ export function AccountSection(props: Props) {
   };
   const logout = async () => {
     await api.logout();
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
     setUser(null);
     setIsAdmin(false);
     props.showToast('로그아웃했어요.');
@@ -131,7 +134,7 @@ export function AccountSection(props: Props) {
       setNewPassword('');
       setRecoveryCode(r.recoveryCode);
       setResetOpen(false);
-      window.dispatchEvent(new Event('unm:auth-changed'));
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
       props.showToast('비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.');
     } catch (e) {
       props.showToast(errorMessage(e));
@@ -486,6 +489,7 @@ function DeleteAccount(props: {
                 props.user.email ? { password } : { confirm: 'DELETE' });
               const { clearAuth } = await import('../application/api');
               clearAuth();
+              window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
               props.showToast('계정을 삭제했어요.');
               props.onDeleted();
             } catch (e) { props.showToast(errorMessage(e)); }

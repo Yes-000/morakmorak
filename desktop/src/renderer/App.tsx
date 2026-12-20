@@ -142,6 +142,7 @@ import {
 } from './serverApi';
 import type { AppliedCustomCharacter } from '../shared/customCharacter';
 import { outsideNotification, shouldNotifyOutside } from '../shared/notify';
+import { CoalescedRunner, createEventTransport } from './polling';
 
 // 상주 주민은 원래 무대에 사는 캐릭터다. 실시간 상태·활동·개수를
 // 흉내 내지 않고 이름·성격·일과로 짧게 반응한다(shared/residents.ts).
@@ -696,7 +697,7 @@ export function App() {
     return window.morak.onActivity(setActivity);
   }, []);
 
-  const refreshServerGroups = useCallback(async () => {
+  const fetchServerGroupsOnce = useCallback(async () => {
     if (ephemeral || !isLoggedIn()) {
       setServerGroups([]);
       setServerGroupsState('logged-out');
@@ -720,6 +721,18 @@ export function App() {
       setServerGroupsState('error');
     }
   }, [ephemeral]);
+  // 그룹 재조회 합치기: 이벤트 배치·인증 변경·수동 새로고침이 겹쳐도
+  // 요청은 하나로 합친다. 명시적 호출은 진행 중이면 끝나고 1회 더
+  // 받아 호출 시점 이후 상태(로그인 등)를 보장한다.
+  const serverGroupsRunner = useMemo(
+    () => new CoalescedRunner(fetchServerGroupsOnce),
+    [fetchServerGroupsOnce],
+  );
+  const refreshServerGroups = useCallback(
+    (opts?: { trailing?: boolean }): Promise<void> =>
+      serverGroupsRunner.run({ trailing: opts?.trailing }),
+    [serverGroupsRunner],
+  );
 
   useEffect(() => {
     // safeStorage 토큰을 메모리로 올리고 구버전 localStorage 평문을 옮긴다.
@@ -744,77 +757,82 @@ export function App() {
   // 서버 이벤트 수신: 채팅·파일은 기록에 남기고, 패널을 보고 있지
   // 않으면 OS 알림으로 알린다(본문·파일명은 알림에 넣지 않는다).
   // 말랑공·커지기는 소리와 알림으로만 알린다(기록 문구 없음).
+  // 수신 방식은 transport 뒤에 숨겨져 있다(지금은 적응형 폴링:
+  // 활성 15초 → 조용하면 최대 60초, 숨김 중단·복귀 즉시. 앱 밖
+  // 알림을 켠 경우에만 숨김 중에도 60초 간격으로 받아 알림이 닿는다.
+  // 이 폴링이 presence heartbeat를 겸한다).
   useEffect(() => {
     if (ephemeral) return;
     let stopped = false;
-    const poll = async () => {
-      if (!isLoggedIn()) return;
-      try {
-        const events = await pollServerEvents();
-        for (const e of events) {
-          if (stopped) break;
-          const where = e.groupName ? ` (${e.groupName})` : '';
-          if (e.type === 'chat' && e.body) {
-            appendHistory({
-              id: `server-${e.id}`,
-              fromId: e.fromId || 'friend',
-              fromName: e.fromName + where,
-              kind: 'text',
-              text: e.body,
-              at: e.createdAt,
-            });
-            sound('receive');
-          } else if (e.type === 'file') {
-            appendHistory({
-              id: `server-${e.id}`,
-              fromId: e.fromId || 'friend',
-              fromName: e.fromName + where,
-              kind: 'system',
-              text: `파일을 보냈어요${e.attachmentName ? `: ${e.attachmentName}` : ''} (본문은 웹/앱에서 확인해 주세요)`,
-              at: e.createdAt,
-            });
-            sound('receive');
-          } else if (e.type === 'ball') {
-            sound('hit');
-          } else if (e.type === 'grow') {
-            sound('grow');
-          }
-          if (
-            shouldNotifyOutside({
-              enabled: uiRef.current.notifyOutside,
-              notLooking: document.hidden || !panelOpenRef.current,
-              quiet: uiRef.current.quiet,
-            })
-          ) {
-            const notice = outsideNotification({
-              type: e.type,
-              fromName: e.fromName,
-              groupName: e.groupName,
-            });
-            if (notice && typeof Notification !== 'undefined') {
-              try {
-                new Notification(notice.title, {
-                  body: notice.body,
-                  tag: notice.tag,
-                });
-              } catch {
-                /* OS 알림 실패는 무시 */
-              }
+    const transport = createEventTransport({
+      fetchEvents: async () => (isLoggedIn() ? pollServerEvents() : []),
+      shouldPollHidden: () =>
+        uiRef.current.notifyOutside && !uiRef.current.quiet,
+    });
+    transport.start((events) => {
+      let needGroupRefresh = false;
+      for (const e of events) {
+        if (stopped) break;
+        const where = e.groupName ? ` (${e.groupName})` : '';
+        if (e.type === 'chat' && e.body) {
+          appendHistory({
+            id: `server-${e.id}`,
+            fromId: e.fromId || 'friend',
+            fromName: e.fromName + where,
+            kind: 'text',
+            text: e.body,
+            at: e.createdAt,
+          });
+          sound('receive');
+        } else if (e.type === 'file') {
+          appendHistory({
+            id: `server-${e.id}`,
+            fromId: e.fromId || 'friend',
+            fromName: e.fromName + where,
+            kind: 'system',
+            text: `파일을 보냈어요${e.attachmentName ? `: ${e.attachmentName}` : ''} (본문은 웹/앱에서 확인해 주세요)`,
+            at: e.createdAt,
+          });
+          sound('receive');
+        } else if (e.type === 'ball') {
+          sound('hit');
+        } else if (e.type === 'grow') {
+          sound('grow');
+        }
+        if (
+          shouldNotifyOutside({
+            enabled: uiRef.current.notifyOutside,
+            notLooking: document.hidden || !panelOpenRef.current,
+            quiet: uiRef.current.quiet,
+          })
+        ) {
+          const notice = outsideNotification({
+            type: e.type,
+            fromName: e.fromName,
+            groupName: e.groupName,
+          });
+          if (notice && typeof Notification !== 'undefined') {
+            try {
+              new Notification(notice.title, {
+                body: notice.body,
+                tag: notice.tag,
+              });
+            } catch {
+              /* OS 알림 실패는 무시 */
             }
           }
-          if (e.groupId) void refreshServerGroups();
         }
-      } catch {
-        /* 오프라인이면 다음 폴링에서 재시도 */
+        // 그룹 이벤트면 멤버 구성이 바뀐 것일 수 있어 목록을 맞춘다.
+        // 배치당 1회로 합친다(아래).
+        if (e.groupId) needGroupRefresh = true;
       }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 15_000);
-    const onAuth = () => void poll();
+      if (needGroupRefresh && !stopped) void refreshServerGroups();
+    });
+    const onAuth = () => transport.wake();
     window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
     return () => {
       stopped = true;
-      window.clearInterval(id);
+      transport.stop();
       window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
     };
   }, [ephemeral, appendHistory, sound, refreshServerGroups]);
