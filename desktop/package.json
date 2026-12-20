@@ -27,6 +27,15 @@
         "nsis",
         "portable"
       ]
+    },
+    "mac": {
+      "target": [
+        "zip"
+      ],
+      "category": "public.app-category.social-networking",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     }
   },
   "dependencies": {
@@ -53,7 +62,8 @@
     "dist:win": "npm run build && electron-builder --win nsis portable",
     "start": "npm run build && electron .",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit"
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "dist:mac": "npm run build && electron-builder --mac zip --arm64 --x64"
   },
-  "version": "0.14.25"
+  "version": "0.14.26"
 }

@@ -59,13 +59,16 @@ function installedAsarPath(): string {
 
 /**
  * asar 교체가 가능한 설치 형태인지.
- * - 패키징된 Windows 앱이어야 하고, portable 실행 파일(임시 폴더에
+ * - 패키징된 Windows/맥 앱이어야 하고, portable 실행 파일(임시 폴더에
  *   풀려 실행됨)은 교체해도 남지 않으므로 제외한다.
  * - app.asar로 실행 중이어야 한다(폴더 실행이면 교체 대상이 없다).
+ * - 맥은 서명·공증 없는 배포라 asar 교체가 서명을 깨뜨릴 걱정은
+ *   없지만, 응용 프로그램 폴더에 쓸 수 없으면 installDirWritable에서
+ *   걸러져 다운로드 페이지 안내로 폴백한다.
  */
 export function canSelfUpdate(): boolean {
   if (!app.isPackaged) return false;
-  if (process.platform !== 'win32') return false;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return false;
   if (process.env.PORTABLE_EXECUTABLE_DIR) return false;
   return app.getAppPath().toLowerCase().endsWith('app.asar');
 }
@@ -252,7 +255,7 @@ async function offerFullDownload(manifest: UpdateManifest): Promise<void> {
     message: `새 버전 ${manifest.version}이 나왔어요.`,
     detail:
       (manifest.notes ? `${manifest.notes}\n\n` : '') +
-      '이번 업데이트는 앱 본체를 새로 받아야 해요. 다운로드 페이지에서 Windows용을 받아 주세요.',
+      `이번 업데이트는 앱 본체를 새로 받아야 해요. 다운로드 페이지에서 ${process.platform === 'darwin' ? '맥용' : 'Windows용'}을 받아 주세요.`,
     buttons: ['다운로드 페이지 열기', '나중에'],
     defaultId: 0,
     cancelId: 1,
@@ -306,12 +309,15 @@ async function offerAsarUpdate(manifest: UpdateManifest): Promise<void> {
  */
 export async function checkForUpdates(manual: boolean): Promise<void> {
   if (busy) return;
-  if (!app.isPackaged || process.platform !== 'win32') {
+  if (
+    !app.isPackaged ||
+    (process.platform !== 'win32' && process.platform !== 'darwin')
+  ) {
     if (manual) {
       await dialog.showMessageBox({
         type: 'info',
         title: 'UnM 업데이트',
-        message: '자동 업데이트는 Windows 앱에서만 동작해요.',
+        message: '자동 업데이트는 Windows·맥 앱에서만 동작해요.',
         buttons: ['확인'],
       });
     }
@@ -361,7 +367,11 @@ export async function checkForUpdates(manual: boolean): Promise<void> {
 
 /** 시작 후 자동 확인 일정을 건다. staging 적용은 호출 쪽이 먼저 한다. */
 export function scheduleUpdateChecks(): void {
-  if (!app.isPackaged || process.platform !== 'win32') return;
+  if (
+    !app.isPackaged ||
+    (process.platform !== 'win32' && process.platform !== 'darwin')
+  )
+    return;
   const first = setTimeout(() => void checkForUpdates(false), FIRST_CHECK_DELAY_MS);
   first.unref?.();
   checkTimer = setInterval(() => void checkForUpdates(false), CHECK_INTERVAL_MS);

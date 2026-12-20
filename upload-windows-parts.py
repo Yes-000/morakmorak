@@ -9,6 +9,9 @@ app/public/_worker.js가 다운로드 때 순서대로 이어 붙인다.
   python3 upload-windows-parts.py
   # 설치 exe: 파일을 20MB 조각으로 나눠 /win-exe/exe-part-00..NN
   python3 upload-windows-parts.py --exe "desktop/dist/UnM Setup 0.14.22.exe"
+  # 맥 ZIP: --mac-arm64 / --mac-x64 -> /mac-arm64/part-00..NN, /mac-x64/part-00..NN
+  python3 upload-windows-parts.py --mac-arm64 "desktop/dist/UnM-0.14.26-arm64-mac.zip"
+  python3 upload-windows-parts.py --mac-x64 "desktop/dist/UnM-0.14.26-mac.zip"
 
 기존 manifest 항목은 지우지 않고 병합한다(ZIP과 exe 공존).
 """
@@ -17,11 +20,14 @@ import base64, hashlib, json, subprocess, urllib.request, pathlib, re, sys
 MANIFEST_PATH = '/home/hatch/workspace/projects/morakmorak/windows-parts.json'
 PART_SIZE = 20 * 1024 * 1024
 
-if len(sys.argv) >= 3 and sys.argv[1] == '--exe':
+PREFIXES = {'--exe': '/win-exe/exe-part-', '--mac-arm64': '/mac-arm64/part-',
+            '--mac-x64': '/mac-x64/part-'}
+if len(sys.argv) >= 3 and sys.argv[1] in PREFIXES:
+    prefix = PREFIXES[sys.argv[1]]
     data = pathlib.Path(sys.argv[2]).read_bytes()
-    parts = [(f'/win-exe/exe-part-{i:02d}', data[i * PART_SIZE:(i + 1) * PART_SIZE])
+    parts = [(f'{prefix}{i:02d}', data[i * PART_SIZE:(i + 1) * PART_SIZE])
              for i in range((len(data) + PART_SIZE - 1) // PART_SIZE)]
-    print(f'exe {len(data)} bytes -> {len(parts)} parts')
+    print(f'{sys.argv[1]} {len(data)} bytes -> {len(parts)} parts')
 else:
     parts = [(f'/win/win-part-0{i}', pathlib.Path(f'/tmp/win-part-0{i}').read_bytes())
              for i in range(7)]

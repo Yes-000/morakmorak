@@ -1122,7 +1122,7 @@ export function SettingsPanel(props: Props) {
               <button type="button" onClick={onReplayOnboarding}>처음 안내 다시 보기</button>
             </CardRow>
             <h3 className="settings-subhead">데스크톱 전용</h3>
-            <CardRow icon="rocket" title="시작 시 자동 실행" description="Windows 로그인 시 함께 켜져요.">
+            <CardRow icon="rocket" title="시작 시 자동 실행" description="로그인 시 함께 켜져요.">
               <ToggleControl
                 label="시작 시 자동 실행"
                 checked={s.launchAtLogin}

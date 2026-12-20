@@ -1,9 +1,9 @@
 {
-  "version": "0.14.25",
+  "version": "0.14.26",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "d8b67ebced66cc689aac9f9f2db0a709d34966e88ce9380acf67a215fafc5acf",
-  "size": 780195,
+  "sha256": "d8d8b0966fdb0be7e939dab7a3eec662cff2bbc4f4a1ae9001814457f2a9e175",
+  "size": 780797,
   "electronVersion": "39.8.10",
-  "notes": "좌·우 배치, 던지기 소리 설정, 메일 안내를 다듬었어요.",
-  "signature": "A02uPL7BP6/J9ZgMqdoWVr7CGs6Tor37yeKtsfv1wbeN5gAqeZvkEi9UpUJIxg9g0YVJy5ylXuTR3b6irGdLCw=="
+  "notes": "맥용 앱이 나왔어요. 다운로드 페이지에서 받을 수 있어요.",
+  "signature": "SKc31Lo+KAZYQUkv0YyM1Evf2vf86ncT4+61Rvn5dZdd29g/SKo7/UCwxsKjF/cQk+p2B8TJzJkm3GNuodKqCA=="
 }

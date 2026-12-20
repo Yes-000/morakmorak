@@ -1,4 +1,4 @@
-// Windows 앱(ZIP·설치 exe)은 Pages 파일 한도(25MB)를 넘어 조각으로
+// Windows·맥 앱(ZIP·설치 exe)은 Pages 파일 한도(25MB)를 넘어 조각으로
 // 올려 두고, 다운로드 요청 때 순서대로 이어 붙여 하나의 파일로 흘려보낸다.
 // 조각 목록은 windows-parts.json, 업로드는 upload-windows-parts.py 참고.
 const DOWNLOADS = {
@@ -15,6 +15,20 @@ const DOWNLOADS = {
     total: 91557237,
     type: 'application/octet-stream',
     filename: 'UnM-Setup-0.14.25.exe',
+  },
+  '/UnM-mac-arm64.zip': {
+    prefix: '/mac-arm64/part-',
+    parts: 5,
+    total: 97237330,
+    type: 'application/zip',
+    filename: 'UnM-0.14.26-arm64-mac.zip',
+  },
+  '/UnM-mac-x64.zip': {
+    prefix: '/mac-x64/part-',
+    parts: 5,
+    total: 102711006,
+    type: 'application/zip',
+    filename: 'UnM-0.14.26-mac.zip',
   },
 };
 const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';

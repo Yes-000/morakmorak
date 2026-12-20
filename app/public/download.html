@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#f7f3ee" />
-<meta name="description" content="UnM 다운로드 — Windows, 안드로이드, 아이폰 웹. 혼자가 아니라 옆자리에서 함께, 친구·회사 동료·연인·가족 캐릭터가 화면 가장자리에서 채팅하고 응원하는 캐릭터 메신저예요." />
+<meta name="description" content="UnM 다운로드 — Windows, 안드로이드, 맥. 혼자가 아니라 옆자리에서 함께, 친구·회사 동료·연인·가족 캐릭터가 화면 가장자리에서 채팅하고 응원하는 캐릭터 메신저예요." />
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 <title>UnM 다운로드</title>
 <style>
@@ -44,7 +44,7 @@
   <div class="tabs" role="tablist" aria-label="플랫폼 선택">
     <button class="tab" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false">Windows</button>
     <button class="tab" role="tab" id="tab-android" aria-controls="panel-android" aria-selected="true">안드로이드</button>
-    <button class="tab" role="tab" id="tab-iphone" aria-controls="panel-iphone" aria-selected="false">아이폰</button>
+    <button class="tab" role="tab" id="tab-mac" aria-controls="panel-mac" aria-selected="false">맥</button>
   </div>
 
   <section class="panel" id="panel-windows" role="tabpanel" aria-labelledby="tab-windows" hidden>
@@ -87,11 +87,23 @@
     </div>
   </section>
 
-  <section class="panel" id="panel-iphone" role="tabpanel" aria-labelledby="tab-iphone" hidden>
+  <section class="panel" id="panel-mac" role="tabpanel" aria-labelledby="tab-mac" hidden>
     <div class="card">
-      <h2>아이폰은 웹으로</h2>
-      <p>아이폰은 다른 앱 위에 캐릭터를 띄우는 것 자체가 막혀 있어 앱으로는 만들 수 없어요. 대신 웹 버전으로 써보실 수 있어요. 홈 화면에 추가하면 앱처럼 열려요.</p>
-      <a class="web" href="/">웹 버전 바로 열기</a>
+      <h2>맥 앱 받기</h2>
+      <p>캐릭터가 작업 화면 가장자리에 떠서 친구들과 채팅해요. 받은 ZIP 압축을 풀고 UnM 앱을 응용 프로그램 폴더로 옮기면 돼요. 새 버전은 앱 안에서 자동으로 업데이트돼요.</p>
+      <a class="btn" href="/UnM-mac-arm64.zip" download>Apple Silicon(M1 이상)용 다운로드</a>
+      <a class="web" href="/UnM-mac-x64.zip" download>Intel 맥용 다운로드</a>
+      <p class="sub">현재 버전 <span class="dver">확인 중</span> · 무료 · macOS 11 이상</p>
+      <p class="sub">내 맥 종류는 화면 왼쪽 위 애플 메뉴 → 이 Mac에 관하여에서 확인할 수 있어요. 칩에 Apple M으로 시작하는 이름이 있으면 Apple Silicon용이에요.</p>
+    </div>
+    <div class="card warn">
+      <h2>처음 열 때 경고가 떠요</h2>
+      <p>애플 개발자 서명·공증이 없는 개인 개발 앱이라 macOS가 기본으로 띄우는 경고예요. 앱이 위험해서가 아니에요.</p>
+      <ol>
+        <li>UnM 앱을 <b class="k">우클릭(또는 Control+클릭)</b>하고 <b class="k">열기</b>를 누르세요.</li>
+        <li>경고 창에서 다시 <b class="k">열기</b>를 누르면 실행돼요. 이건 처음 한 번만 하면 돼요.</li>
+        <li>우클릭 열기가 안 되면 시스템 설정 → 개인정보 보호 및 보안에서 <b class="k">확인 없이 열기</b>를 누르세요.</li>
+      </ol>
     </div>
   </section>
 
