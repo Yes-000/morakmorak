@@ -40,7 +40,7 @@ const proxySecret = process.env.PROXY_SECRET ||
 const secrets = { PEPPER: pepper, ...(proxySecret ? { PROXY_SECRET: proxySecret } : {}) };
 for (const key of ['KAKAO_REST_API_KEY', 'KAKAO_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ADMIN_USER_IDS', 'MIN_VERSION_CODE', 'LATEST_VERSION_CODE',
   // 메일 연동(선택): 둘 다 있어야 발송. MAIL_APP_URL은 링크 기준 주소.
-  'RESEND_API_KEY', 'MAIL_FROM', 'MAIL_APP_URL',
+  'BREVO_API_KEY', 'RESEND_API_KEY', 'MAIL_FROM', 'MAIL_APP_URL',
   // 백업 암호화 전용 키(선택, 없으면 PEPPER 유도). 바꾸면 기존 백업 복호화 불가.
   'BACKUP_ENCRYPTION_KEY']) {
   if (process.env[key]) secrets[key] = process.env[key];

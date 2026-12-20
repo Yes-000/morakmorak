@@ -2443,6 +2443,31 @@ test('메일 연동 시 인증/재설정 링크 동작, 토큰 1회용, 존재 �
   }
 });
 
+test('Brevo 연동 시 재설정 메일이 Brevo API 형식으로 발송된다', async () => {
+  const env = makeEnv({ BREVO_API_KEY: 'test-key', MAIL_FROM: 'UnM <sender@example.com>' });
+  const mails = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    mails.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ messageId: 'x' }), { status: 201 });
+  };
+  try {
+    await register(env, 'brevo@example.com');
+    const res = await handle(req('/auth/password-reset/request', {
+      method: 'POST', body: { email: 'brevo@example.com' },
+    }), env);
+    assert.equal(res.status, 202);
+    const reset = mails.find((m) => m.body.textContent.includes('reset_token='));
+    assert.ok(reset);
+    assert.equal(reset.url, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(reset.headers['api-key'], 'test-key');
+    assert.deepEqual(reset.body.sender, { name: 'UnM', email: 'sender@example.com' });
+    assert.deepEqual(reset.body.to, [{ email: 'brevo@example.com' }]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test('메일 미연동이면 인증 재발송 503, 재설정 요청은 그래도 202', async () => {
   const env = makeEnv();
   const a = (await register(env, 'nomail@example.com')).json;

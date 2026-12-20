@@ -10,9 +10,11 @@
 //   되고, 토큰 원문은 JS가 읽을 수 없다(localStorage 보관 폐지).
 //   쿠키 인증은 X-UnM-Client 헤더나 허용 Origin이 있을 때만 인정해
 //   교차 사이트 폼 CSRF를 막는다(폼은 커스텀 헤더를 못 붙인다).
-// - 이메일 인증/비밀번호 재설정 메일은 선택 연동이다. RESEND_API_KEY와
-//   MAIL_FROM이 있을 때만 발송하고(무료 티어, 도메인 인증은 사용자 설정),
-//   없으면 가입 시 발급하는 복구 코드가 재설정의 본선이다. 메일 토큰은
+// - 이메일 인증/비밀번호 재설정 메일은 선택 연동이다. BREVO_API_KEY(또는
+//   RESEND_API_KEY)와 MAIL_FROM이 있을 때만 발송한다. Brevo 무료 티어는
+//   소유 도메인 없이 발신 이메일 주소 인증만으로 하루 300통까지 보낼 수
+//   있어 현재 본선이고, Resend는 인증된 도메인이 필요하다. 둘 다 없으면
+//   가입 시 발급하는 복구 코드가 재설정의 본선이다. 메일 토큰은
 //   해시만 저장하는 1회용(인증 24시간/재설정 1시간)이다.
 // - 기록 백업(/me/backup)은 AES-256-GCM 암호문으로만 저장한다. 키는
 //   BACKUP_ENCRYPTION_KEY(선택) 또는 PEPPER에서 유도하고, 구버전 평문 행은
@@ -67,8 +69,10 @@
 //                        순서가 반대면 KOE010으로 로그인이 막힌다(SETUP.md 참고).
 //   GOOGLE_CLIENT_ID     선택. 없으면 구글 로그인 비활성.
 //   GOOGLE_CLIENT_SECRET 선택.
-//   RESEND_API_KEY       선택. MAIL_FROM과 함께 있을 때만 인증/재설정 메일 발송.
-//   MAIL_FROM            선택. 발신 주소(인증된 도메인). 예: UnM <no-reply@도메인>
+//   BREVO_API_KEY        선택. MAIL_FROM과 함께 있을 때만 인증/재설정 메일
+//                        발송(본선). 무료 티어 하루 300통, 발신 주소 인증 필요.
+//   RESEND_API_KEY       선택. Brevo 키가 없을 때만 쓰는 대안(인증 도메인 필요).
+//   MAIL_FROM            선택. 발신 주소. 예: UnM <인증한-이메일>
 //   MAIL_APP_URL         선택. 메일 링크 기준 주소(기본 https://morakmorak.pages.dev)
 //   BACKUP_ENCRYPTION_KEY 선택. 백업 암호화 전용 키. 없으면 PEPPER에서 유도.
 //                        바꾸면 기존 백업을 복호화할 수 없으니 교체 시 주의.
@@ -214,12 +218,36 @@ async function recoveryHash(code, pepper) {
 
 // ---------- 메일 (선택 연동, 없으면 복구 코드가 본선) ----------
 function mailConfigured(env) {
-  return Boolean(env.RESEND_API_KEY && env.MAIL_FROM);
+  return Boolean((env.BREVO_API_KEY || env.RESEND_API_KEY) && env.MAIL_FROM);
+}
+// "UnM <a@b.c>" 또는 "a@b.c"를 {name, email}로 나눈다(Brevo 발신 형식).
+function parseMailFrom(raw) {
+  const m = String(raw ?? '').match(/^\s*(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$/);
+  if (m) return { name: m[1] || 'UnM', email: m[2] };
+  const email = String(raw ?? '').trim();
+  return /^[^@\s]+@[^@\s]+$/.test(email) ? { name: 'UnM', email } : null;
 }
 // 발송 실패는 조용히 false. 주소/토큰을 로그에 남기지 않는다.
 async function sendMail(env, to, subject, text) {
   if (!mailConfigured(env)) return false;
   try {
+    if (env.BREVO_API_KEY) {
+      const sender = parseMailFrom(env.MAIL_FROM);
+      if (!sender) return false;
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          'api-key': env.BREVO_API_KEY,
+          'Content-Type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender, to: [{ email: to }], subject, textContent: text,
+        }),
+      });
+      return res.ok;
+    }
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       signal: AbortSignal.timeout(5000),
