@@ -64,6 +64,7 @@ class CharacterEditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiTheme.applyTheme(this)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_NEW
         characterId = intent.getStringExtra(EXTRA_CHARACTER_ID)
         val initialArt = intent.getStringExtra(EXTRA_ART_JSON)?.let { raw ->

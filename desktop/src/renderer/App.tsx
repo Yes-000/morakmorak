@@ -65,14 +65,6 @@ import {
   shouldReturnBall,
   sitBesideChance,
 } from '../shared/residents';
-import {
-  GuestCard,
-  decodeGuestCard,
-  encodeGuestCard,
-  guestArrivalLabel,
-  guestStayFromCard,
-  isGuestStayActive,
-} from '../shared/guest';
 import { snapshotPlan } from '../shared/snapshot';
 import { downloadSnapshot, drawSnapshotCard } from './snapshot';
 import {
@@ -134,6 +126,7 @@ import {
   validDetailUrl,
   downloadAttachment,
   fetchMyAppliedCharacter,
+  initAuthToken,
   fetchServerGroups,
   isLoggedIn,
   putActivity,
@@ -141,16 +134,18 @@ import {
   putProfile,
   shouldSyncActivity,
   type ActivitySyncState,
+  pollServerEvents,
   sendGroupFileEvent,
   sendGroupGrow,
   uploadAttachment,
   type ServerGroup,
 } from './serverApi';
 import type { AppliedCustomCharacter } from '../shared/customCharacter';
+import { outsideNotification, shouldNotifyOutside } from '../shared/notify';
 
 // 상주 주민은 원래 무대에 사는 캐릭터다. 실시간 상태·활동·개수를
 // 흉내 내지 않고 이름·성격·일과로 짧게 반응한다(shared/residents.ts).
-// 등록 친구·손님은 주민과 함께 무대에 선다.
+// 등록 친구는 주민과 함께 무대에 선다.
 
 const FRIEND_COLORS = [
   '#C9D8B6', '#BFD3DD', '#EBC7A8', '#DCCBE8',
@@ -169,7 +164,7 @@ const CHAT_KEY = 'morakmorak-desktop:chat:v1';
 /** 패널 탭. 웹/Android와 같은 홈/그룹/캐릭터/기록/프로필(shared/panelTabs.ts) */
 type Tab = PanelTab;
 
-type StageRole = 'resident' | 'guest' | 'friend';
+type StageRole = 'resident' | 'friend';
 
 interface StageFriend {
   id: string;
@@ -182,7 +177,7 @@ interface StageFriend {
   music: string | null;
   chatter: readonly string[];
   role: StageRole;
-  /** 성격·일과(주민) / 도착 라벨(손님) */
+  /** 성격·일과(주민) */
   sub: string | null;
   signature?: ResidentPose;
 }
@@ -356,7 +351,7 @@ export function App() {
   // 캐릭터 위치 버튼을 누를 때마다 증가: 고정 해제 + 가장자리로 모이기 신호
   const [gatherNonce, setGatherNonce] = useState(0);
   const hoverTimer = useRef<number | null>(null);
-  const [phase, setPhase] = useState(0); // 분 단위 갱신(주민 일과·손님 만료)
+  const [phase, setPhase] = useState(0); // 분 단위 갱신(주민 일과)
   // 자정 리셋·간격 표시·페이스 재계산을 위한 현재 시각
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [nod, setNod] = useState(false);
@@ -369,11 +364,6 @@ export function App() {
   const [pacePosture, setPacePosture] = useState<PacePosture>('beside');
   const [poses, setPoses] = useState<Record<string, ResidentPose>>({});
   const lastResidentActionRef = useRef<Record<string, number>>({});
-  const [guestMessage, setGuestMessage] = useState('옆자리에 잠깐 앉아 갈게요');
-  const [guestCardCode, setGuestCardCode] = useState('');
-  const [guestInput, setGuestInput] = useState('');
-  const [pendingGuest, setPendingGuest] = useState<GuestCard | null>(null);
-  const [guestFeedback, setGuestFeedback] = useState<string | null>(null);
   const [snapshotIncludeCount, setSnapshotIncludeCount] = useState(false);
   const [snapshotIncludePacemaker, setSnapshotIncludePacemaker] = useState(false);
   const [replaySource, setReplaySource] = useState<'sample' | 'mine'>('sample');
@@ -439,6 +429,8 @@ export function App() {
   const stageFriendsRef = useRef<StageFriend[]>([]);
   const intimacyRef = useRef<Record<string, number>>({});
   const quietRef = useRef(false);
+  const uiRef = useRef(ui);
+  const panelOpenRef = useRef(false);
   const modeRef = useRef<QuitMode>('messenger');
   // +1 직후 주민 자율 말풍선 정적 종료 시각 (G)
   const residentQuietUntilRef = useRef(0);
@@ -485,7 +477,6 @@ export function App() {
   }, [pace, count]);
   const group = activeGroup(ui);
   const hasRegistered = !ephemeral && data.friends.length > 0;
-  const guestStay = isGuestStayActive(ui.guest, now) ? ui.guest : null;
 
   const allFriends: StageFriend[] = useMemo(() => {
     const residents: StageFriend[] = RESIDENTS.map((r) => {
@@ -520,48 +511,28 @@ export function App() {
           sub: null,
         }))
       : [];
-    const guest: StageFriend[] = guestStay
-      ? [
-          {
-            id: 'guest',
-            name: guestStay.name,
-            color: guestStay.color,
-            kind: guestStay.kind,
-            statusEmoji: '🧺',
-            status: guestStay.message || null,
-            activity: null, // 손님 카드는 실시간이 아니다
-            music: null,
-            chatter: [],
-            role: 'guest' as const,
-            sub: guestArrivalLabel(guestStay),
-          },
-        ]
-      : [];
-    return [...residents, ...registered, ...guest];
+    return [...residents, ...registered];
     // now는 분 단위로 바뀌어 일과·계절 색이 따라간다
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.friends, hasRegistered, guestStay?.arrivedAt, phase]);
+  }, [data.friends, hasRegistered, phase]);
 
   const stageFriends: StageFriend[] = useMemo(() => {
     const ids = stageMemberIds(ui, allFriends.map((f) => f.id), hasRegistered);
     const members = ids
       .map((id) => allFriends.find((f) => f.id === id))
       .filter((f): f is StageFriend => Boolean(f));
-    // 손님은 그룹과 무관하게 머무는 동안 무대에 선다
-    const guest = allFriends.find((f) => f.role === 'guest');
     // 실제 멤버가 무대에 보이면 테스트용 상주 주민은 숨긴다.
     const visible = members.some((f) => f.role !== 'resident')
       ? members.filter((f) => f.role !== 'resident')
       : members;
-    const withGuest =
-      guest && !visible.some((f) => f.id === guest.id) ? [...visible, guest] : visible;
+    const visibleMembers = visible;
     // 날짜 seed 배치: 주민 순서만 그날 순서로 섞는다(수집 요소 아님)
     const residents = seededResidentOrder(
-      withGuest.filter((f) => f.role === 'resident'),
+      visibleMembers.filter((f) => f.role === 'resident'),
       now,
     );
     let ri = 0;
-    return withGuest.map((f) => (f.role === 'resident' ? residents[ri++] : f));
+    return visibleMembers.map((f) => (f.role === 'resident' ? residents[ri++] : f));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui, allFriends, hasRegistered, phase]);
 
@@ -571,7 +542,6 @@ export function App() {
         const resident = RESIDENTS.find((r) => r.id === friend.id);
         return resident ? residentRoutine(resident, new Date()).presence : 'online';
       }
-      if (friend.role === 'guest') return 'online';
       return 'offline'; // 등록 친구 실시간 상태 수신은 데스크톱에 없어 보이지 않는다
     },
     // phase가 바뀌면 일과가 다시 판정된다
@@ -614,6 +584,8 @@ export function App() {
   stageFriendsRef.current = stageFriends;
   intimacyRef.current = ui.intimacy;
   quietRef.current = ui.quiet;
+  uiRef.current = ui;
+  panelOpenRef.current = panelOpen;
   modeRef.current = effectiveMode;
 
   // ---------- 저장 ----------
@@ -727,11 +699,102 @@ export function App() {
   }, [ephemeral]);
 
   useEffect(() => {
+    // safeStorage 토큰을 메모리로 올리고 구버전 localStorage 평문을 옮긴다.
+    void initAuthToken().then(() => {
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+    });
+  }, []);
+
+  useEffect(() => {
     void refreshServerGroups();
     const onAuth = () => void refreshServerGroups();
     window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
     return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
   }, [refreshServerGroups]);
+
+  // 움직임 줄이기 설정을 문서에 반영한다(무대·캐릭터가 함께 본다).
+  useEffect(() => {
+    if (ui.reduceMotion) document.documentElement.dataset.motion = 'reduce';
+    else delete document.documentElement.dataset.motion;
+  }, [ui.reduceMotion]);
+
+  // 서버 이벤트 수신: 채팅·파일은 기록에 남기고, 패널을 보고 있지
+  // 않으면 OS 알림으로 알린다(본문·파일명은 알림에 넣지 않는다).
+  // 말랑공·커지기는 소리와 알림으로만 알린다(기록 문구 없음).
+  useEffect(() => {
+    if (ephemeral) return;
+    let stopped = false;
+    const poll = async () => {
+      if (!isLoggedIn()) return;
+      try {
+        const events = await pollServerEvents();
+        for (const e of events) {
+          if (stopped) break;
+          const where = e.groupName ? ` (${e.groupName})` : '';
+          if (e.type === 'chat' && e.body) {
+            appendHistory({
+              id: `server-${e.id}`,
+              fromId: e.fromId || 'friend',
+              fromName: e.fromName + where,
+              kind: 'text',
+              text: e.body,
+              at: e.createdAt,
+            });
+            sound('receive');
+          } else if (e.type === 'file') {
+            appendHistory({
+              id: `server-${e.id}`,
+              fromId: e.fromId || 'friend',
+              fromName: e.fromName + where,
+              kind: 'system',
+              text: `파일을 보냈어요${e.attachmentName ? `: ${e.attachmentName}` : ''} (본문은 웹/앱에서 확인해 주세요)`,
+              at: e.createdAt,
+            });
+            sound('receive');
+          } else if (e.type === 'ball') {
+            sound('hit');
+          } else if (e.type === 'grow') {
+            sound('grow');
+          }
+          if (
+            shouldNotifyOutside({
+              enabled: uiRef.current.notifyOutside,
+              notLooking: document.hidden || !panelOpenRef.current,
+              quiet: uiRef.current.quiet,
+            })
+          ) {
+            const notice = outsideNotification({
+              type: e.type,
+              fromName: e.fromName,
+              groupName: e.groupName,
+            });
+            if (notice && typeof Notification !== 'undefined') {
+              try {
+                new Notification(notice.title, {
+                  body: notice.body,
+                  tag: notice.tag,
+                });
+              } catch {
+                /* OS 알림 실패는 무시 */
+              }
+            }
+          }
+          if (e.groupId) void refreshServerGroups();
+        }
+      } catch {
+        /* 오프라인이면 다음 폴링에서 재시도 */
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 15_000);
+    const onAuth = () => void poll();
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuth);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+      window.removeEventListener(AUTH_CHANGED_EVENT, onAuth);
+    };
+  }, [ephemeral, appendHistory, sound, refreshServerGroups]);
 
   // 그룹 만들기/가입/삭제 등 낙관적 업데이트 결과를 목록과 선택에 반영한다.
   const handleServerGroupsChange = useCallback((groups: ServerGroup[]) => {
@@ -862,7 +925,7 @@ export function App() {
     };
   }, []);
 
-  // 주민·손님이 가끔 내 옆에 와서 잠깐 앉는다. 친밀할수록 자주.
+  // 주민이 가끔 내 옆에 와서 잠깐 앉는다. 친밀할수록 자주.
   // 조용히·가림 모드에서는 정지하고, 알림·숫자는 없다.
   useEffect(() => {
     if (ui.conceal || ui.quiet) return;
@@ -896,12 +959,6 @@ export function App() {
     };
   }, [ephemeral, ui.conceal, ui.quiet, presenceOf]);
 
-  // 손님 24시간 만료 정리
-  useEffect(() => {
-    if (ui.guest && !isGuestStayActive(ui.guest, now)) {
-      setUi((prev) => ({ ...prev, guest: null }));
-    }
-  }, [ui.guest, now]);
 
   // 주민 고유행동·빼꼼: 빈도 상한(90초/주민, F 하향), 조용히 모드 완전 정지
   useEffect(() => {
@@ -1373,7 +1430,7 @@ export function App() {
   );
 
   // ---------- 상호작용: 말랑공 던지기 / 커졌다 작아지기 ----------
-  // 버튼 없이 제스처로만 한다. 주민·손님·로컬 친구 대상 공 이벤트는
+  // 버튼 없이 제스처로만 한다. 주민·로컬 친구 대상 공 이벤트는
   // 로컬 outbox에만 적재되고, 내 커졌다 작아지기는 서버 그룹이
   // 선택돼 있으면 그룹 이벤트로도 전송한다.
   const recordInteraction = useCallback((type: 'ball' | 'grow', to: string) => {
@@ -1418,7 +1475,7 @@ export function App() {
       later(() => setHitId((h) => (h === toId ? null : h)), 750);
       if (toId === 'me') return;
       const friend = allFriends.find((f) => f.id === toId);
-      // 주민·손님이 공을 받아 되던진다(가끔 놓침, 조용히 모드 정지)
+      // 주민이 공을 받아 되던진다(가끔 놓침, 조용히 모드 정지)
       if (friend && friend.role !== 'friend') {
         const score = intimacyRef.current[toId] ?? 0;
         if (shouldReturnBall(Math.random(), score, ui.quiet)) {
@@ -1517,7 +1574,6 @@ export function App() {
     if (friend.activity) parts.push(friend.activity);
     if (friend.music) parts.push(friend.music);
     if (friend.role === 'resident') parts.push('상주 주민');
-    if (friend.role === 'guest' && friend.sub) parts.push(`${friend.sub} · 실시간 아님`);
     if (friend.role === 'friend') parts.push('실시간 상태 수신은 데스크톱에 없어요');
     return parts.join(' · ');
   };
@@ -1580,46 +1636,6 @@ export function App() {
         ? `${friend.name} 님이 옆자리에 앉았어요. 개수는 기본 비공개예요.`
         : `이미 등록된 친구예요: ${friend.name}`,
     );
-  };
-
-  // ---------- 손님 카드 ----------
-  const makeGuestCard = async (message: string) => {
-    const code = encodeGuestCard({
-      kind: ui.characterKind,
-      color: data.cushionColor,
-      name: data.myName || '나',
-      message,
-    });
-    setGuestCardCode(code);
-    setGuestFeedback(
-      (await copyText(code))
-        ? '손님 카드를 복사했어요. 종류·색·이름·한마디만 담겨요.'
-        : '아래 카드를 선택해 복사해주세요.',
-    );
-  };
-
-  const previewGuestCard = () => {
-    const card = decodeGuestCard(guestInput);
-    if (!card) {
-      setPendingGuest(null);
-      setGuestFeedback('손님 카드를 읽지 못했어요. MORAK-GUEST. 로 시작하는 코드 전체를 붙여넣어 주세요.');
-      return;
-    }
-    // 표시 전 확인: 미리보기에서 승인해야 무대에 선다
-    setPendingGuest(card);
-    setGuestFeedback(null);
-  };
-
-  const acceptGuestCard = () => {
-    if (!pendingGuest) return;
-    const stay = guestStayFromCard(pendingGuest, new Date());
-    setUi((prev) => ({ ...prev, guest: stay }));
-    setPendingGuest(null);
-    setGuestInput('');
-    setGuestFeedback(`${stay.name} 님이 손님으로 왔어요. 24시간 머물러요.`);
-    if (stay.message) {
-      later(() => showFriendBubble('guest', { kind: 'text', text: stay.message }, stay.message), 400);
-    }
   };
 
   // ---------- 스냅샷 카드 ----------
@@ -2086,7 +2102,7 @@ export function App() {
   );
   const chatBar = (
       <ChatBar
-        residentsOnly={!hasRegistered && !guestStay}
+        residentsOnly={!hasRegistered}
         history={chatHistory}
         historyOpen={historyOpen}
         onToggleHistory={setHistoryOpen}
@@ -2111,6 +2127,7 @@ export function App() {
         {
           '--bubble-scale': ui.bubbleSize,
           '--bubble-opacity': ui.bubbleOpacity,
+          '--ui-text-scale': ui.textScale,
         } as React.CSSProperties
       }
       onPointerMove={(e) => {
@@ -2358,7 +2375,7 @@ export function App() {
                                 </strong>
                                 {f.role !== 'friend' && (
                                   <span className="role-tag">
-                                    {f.role === 'resident' ? '주민' : '손님'}
+                                    주민
                                   </span>
                                 )}
                                 <span className="friend-sub">
@@ -2460,18 +2477,18 @@ export function App() {
                               }
                             />
                             {f.name}
-                            {f.role === 'resident' ? ' (주민)' : f.role === 'guest' ? ' (손님)' : ''}
+                            {f.role === 'resident' ? ' (주민)' : ''}
                           </label>
                         );
                       })}
                     </div>
                   </div>
 
-                  <h2>주민·친구·손님</h2>
+                  <h2>주민·친구</h2>
                   <p className="note">
                     서연·지호·민준은 원래 무대에 사는 상주 주민이에요. 실시간 사람이
                     아니라 이름·성격·일과를 가진 주민으로 짧게 반응해요. 초대 코드를
-                    받으면 등록 친구가, 손님 카드를 받으면 손님이 함께 앉아요.
+                    받으면 등록 친구가 함께 앉아요.
                   </p>
                   <p className="note">
                     개수는 기본 비공개예요. 시각과 간격은 어떤 경우에도 공개되지 않아요.
@@ -2499,15 +2516,14 @@ export function App() {
                                 {f.statusEmoji} {f.name}
                               </strong>
                               {f.role !== 'friend' && (
-                                <span className="role-tag">{f.role === 'resident' ? '주민' : '손님'}</span>
+                                <span className="role-tag">주민</span>
                               )}
                               <span className="friend-sub">
                                 {PRESENCE_LABEL[presence]}
                                 {f.sub ? ` · ${f.sub}` : ''}
                                 {f.status ? ` · ${f.status}` : ''}
                                 {f.role === 'friend' ? ' · 실시간 상태 수신은 데스크톱에 없어요' : ''}
-                                {f.role === 'guest' ? ' · 실시간 아님' : ''}
-                              </span>
+                                                              </span>
                             </div>
                           </div>
                         </li>
@@ -2554,80 +2570,6 @@ export function App() {
                   </div>
                   {inviteFeedback && <p className="note">{inviteFeedback}</p>}
 
-                  <h2>손님 캐릭터 카드</h2>
-                  <p className="note">
-                    내 캐릭터 종류·색·이름·한마디만 담은 카드예요. 개수·시각·활동은
-                    들어가지 않아요. 받은 사람 무대에 손님으로 24시간 머물러요.
-                  </p>
-                  <label className="field">
-                    <span>카드 한마디</span>
-                    <input
-                      value={guestMessage}
-                      maxLength={40}
-                      onChange={(e) => setGuestMessage(e.target.value)}
-                    />
-                  </label>
-                  <div className="row">
-                    <button type="button" onClick={() => void makeGuestCard(guestMessage)}>
-                      내 손님 카드 만들기
-                    </button>
-                    {guestStay && (
-                      <button
-                        type="button"
-                        onClick={() => void makeGuestCard('와줘서 고마워요. 옆자리 비워둘게요')}
-                      >
-                        답장 카드 만들기
-                      </button>
-                    )}
-                  </div>
-                  {guestCardCode && (
-                    <textarea className="code-box" readOnly value={guestCardCode} rows={2} />
-                  )}
-                  <label className="field">
-                    <span>받은 손님 카드</span>
-                    <textarea
-                      className="code-box"
-                      value={guestInput}
-                      rows={2}
-                      placeholder="MORAK-GUEST.… 코드를 붙여넣으세요"
-                      onChange={(e) => setGuestInput(e.target.value)}
-                    />
-                  </label>
-                  <div className="row">
-                    <button type="button" onClick={previewGuestCard}>
-                      카드 확인하기
-                    </button>
-                  </div>
-                  {pendingGuest && (
-                    <div className="guest-preview">
-                      <Character
-                        name={pendingGuest.name}
-                        bodyColor={pendingGuest.color}
-                        kind={pendingGuest.kind}
-                        presence="online"
-                        bubble={null}
-                        mini
-                        onHoverChange={() => undefined}
-                        onClick={() => undefined}
-                      />
-                      <div>
-                        <strong>{pendingGuest.name} 님의 손님 카드</strong>
-                        <p className="note">
-                          {pendingGuest.message || '한마디 없음'} · 무대에 24시간 머물고
-                          찌르기·던지기 대상이 돼요. 실시간 연결은 아니에요.
-                        </p>
-                        <div className="row">
-                          <button type="button" className="primary-inline" onClick={acceptGuestCard}>
-                            무대에 초대하기
-                          </button>
-                          <button type="button" onClick={() => setPendingGuest(null)}>
-                            취소
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  {guestFeedback && <p className="note">{guestFeedback}</p>}
                   <h2>장면 스냅샷 카드</h2>
                   <p className="note">
                     지금 무대 장면을 이미지로 저장해요.
@@ -2712,7 +2654,7 @@ export function App() {
                     color: f.color,
                     kind: f.kind,
                     presence: presenceOf(f),
-                    tag: f.role === 'resident' ? '주민' : f.role === 'guest' ? '손님' : undefined,
+                    tag: f.role === 'resident' ? '주민' : undefined,
                     sub: f.sub ?? undefined,
                   }))}
                   quitCampaignOn={data.quitCampaignOn}
@@ -2774,11 +2716,10 @@ export function App() {
             presence: presenceOf(f),
             bubble: bubbleFor(f.id),
             activityPill: activityPillFor(f.id),
-            tag: f.role === 'guest' ? '손님' : undefined,
             pose: poses[f.id] ?? null,
             growing: growingId === f.id,
             hit: hitId === f.id,
-            // 주민·손님·등록 친구 개수 칩은 없다(가짜 개수·실시간 흉내 금지)
+            // 주민·등록 친구 개수 칩은 없다(가짜 개수·실시간 흉내 금지)
             countChip: null,
           })),
           {

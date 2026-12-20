@@ -1,0 +1,9 @@
+{
+  "version": "0.14.21",
+  "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
+  "sha256": "0ee5062eec3400e130cd03370367994047a2622d47b571b7083aa165a8d62f3e",
+  "size": 739073,
+  "electronVersion": "39.8.10",
+  "notes": "보안 강화와 첫 사용자 안내, 알림·접근성 개선, 데스크톱 자동 업데이트",
+  "signature": "+Vle3iFkmrb+l9jjKhN6ECcde9AlBqbDZmK2F8PdArMJiUE2cJ6Xr3AMXnHIWl0P4VyxkSYN9LzMiME3/tndBA=="
+}

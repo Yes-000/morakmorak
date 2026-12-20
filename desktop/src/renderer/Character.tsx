@@ -6,6 +6,7 @@
 // 페이스메이커(요즘의 나)는 채도 낮춘 색 + 점선 이름표로 구분하고
 // 김·상태 점이 없으며, 몸통은 클릭을 통과시키고 이름표만 받는다.
 import { useEffect, useMemo, useState } from 'react';
+import { prefersReducedMotion } from './motion';
 import type { CharacterKind } from '../shared/desktopSettings';
 import { PRESENCE_LABEL, type PresenceState } from '../shared/presence';
 import type { WalkerMode } from './walkers';
@@ -58,7 +59,7 @@ interface Props {
   presence: Presence;
   /** 호버/채팅 중일 때만 부모가 넘긴다. 비호버 시 활동 문자열은 DOM에 없다(§5.1) */
   bubble: BubbleContent | null;
-  /** 이름표 옆 작은 태그(주민/손님 등). 제품 UI에 가짜 친구 표시는 없다 */
+  /** 이름표 옆 작은 태그(주민 등). 제품 UI에 가짜 친구 표시는 없다 */
   tag?: string;
   /** 내 캐릭터면 이름표에 '· 나'를 붙인다 */
   isMe?: boolean;
@@ -143,7 +144,7 @@ export function Character({
   const [walkFrame, setWalkFrame] = useState<0 | 1>(0);
   useEffect(() => {
     if (mode !== 'walk' || mini) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (prefersReducedMotion()) return;
     const t = window.setInterval(() => setWalkFrame((f) => (f === 0 ? 1 : 0)), 190);
     return () => window.clearInterval(t);
   }, [mode, mini]);
@@ -152,7 +153,7 @@ export function Character({
   const [blinking, setBlinking] = useState(false);
   useEffect(() => {
     if (mini || presence !== 'online' || growing) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (prefersReducedMotion()) return;
     let alive = true;
     let timer = 0;
     const schedule = () => {

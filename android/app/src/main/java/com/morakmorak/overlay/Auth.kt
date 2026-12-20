@@ -543,6 +543,12 @@ object Auth {
     }
 
     /** [sinceId] 이후 이벤트 폴링. 그룹 이벤트는 group_id/group_name을 포함한다. */
+    /** 첫 폴링용: 과거 이벤트를 받지 않고 최신 커서만 가져온다. */
+    fun latestEventCursor(context: Context): Long {
+        val json = call(context, "/events?since=latest")
+        return json.optLong("cursor", 0L).coerceAtLeast(0L)
+    }
+
     fun eventsSince(context: Context, sinceId: Long): List<GroupEvent> {
         val json = call(context, "/events?since=${sinceId.coerceAtLeast(0L)}")
         val arr = json.optJSONArray("events") ?: JSONArray()

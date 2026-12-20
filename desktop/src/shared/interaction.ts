@@ -1,7 +1,7 @@
 // 친구 상호작용 이벤트 구조화 + 로컬 outbox.
 //
 // 공 던지기·커졌다 작아지기는 제스처로만 한다. 설정·메뉴·호버에
-// 버튼을 두지 않는다(전 플랫폼 공통 규칙). 주민·손님·로컬 친구 대상
+// 버튼을 두지 않는다(전 플랫폼 공통 규칙). 주민·로컬 친구 대상
 // 이벤트는 서버로 가지 않고 localStorage outbox에 캡을 두고 적재만
 // 한다. 내 캐릭터 커졌다 작아지기는 서버 그룹이 선택돼 있으면
 // 그룹 이벤트로도 전송한다(renderer/serverApi.ts).
@@ -13,7 +13,7 @@ export interface InteractionEvent {
   id: string;
   type: InteractionType;
   from: 'me';
-  /** 대상 친구 id (주민·손님·등록 친구 공통) */
+  /** 대상 친구 id (주민·등록 친구 공통) */
   to: string;
   /** 발생 시각 (epoch ms) */
   at: number;

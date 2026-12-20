@@ -8,6 +8,7 @@ import {
   nativeImage,
   globalShortcut,
   powerMonitor,
+  safeStorage,
   shell,
 } from 'electron';
 import { execFile } from 'node:child_process';
@@ -30,6 +31,12 @@ import {
 } from './windowLogic';
 import { ActivitySettings, DEFAULT_SETTINGS, DisplayInfo, MyActivity } from '../shared/types';
 import { POLL_INTERVAL_MS, PollGate } from './pollGuard';
+import {
+  applyStagedUpdateOnLaunch,
+  checkForUpdates,
+  scheduleUpdateChecks,
+  stopUpdateChecks,
+} from './updater';
 
 // 무대는 화면 전체 너비 하단 띠다. 높이는 windowLogic의 STAGE_STRIP_HEIGHT/PANEL_WINDOW_HEIGHT.
 /** 가림 전역 단축키 (OS 공식 API만 사용, 키보드 후킹 없음 §6.5) */
@@ -72,6 +79,38 @@ if (process.env.MORAK_USER_DATA) {
     }
   });
   app.setPath('userData', existing ?? legacy);
+}
+
+// 세션 토큰: safeStorage로 암호화해 userData에 둔다. 렌더러
+// localStorage(평문)에는 남기지 않는다. 암호화 불가 환경(일부 Linux
+// 키링 없음)에서는 저장하지 않고 false를 돌려 렌더러가 메모리 보관으로
+// 폴백하게 한다(재시작 시 재로그인).
+function authTokenPath(): string {
+  return path.join(app.getPath('userData'), 'auth-token.bin');
+}
+function readAuthToken(): string | null {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    const raw = fs.readFileSync(authTokenPath());
+    const token = safeStorage.decryptString(raw);
+    return token.length >= 20 && token.length <= 200 ? token : null;
+  } catch {
+    return null;
+  }
+}
+function writeAuthToken(token: unknown): boolean {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 200) return false;
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return false;
+    fs.mkdirSync(path.dirname(authTokenPath()), { recursive: true });
+    fs.writeFileSync(authTokenPath(), safeStorage.encryptString(token), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function clearAuthTokenFile(): void {
+  try { fs.rmSync(authTokenPath(), { force: true }); } catch { /* 무시 */ }
 }
 
 function settingsPath(): string {
@@ -554,6 +593,10 @@ function refreshTrayMenu(): void {
           ]
         : []),
       { type: 'separator' },
+      {
+        label: '업데이트 확인',
+        click: () => void checkForUpdates(true),
+      },
       { label: 'UnM 종료', click: () => app.quit() },
     ]),
   );
@@ -575,6 +618,9 @@ function createTray(): void {
 }
 
 app.whenReady().then(() => {
+  // 지난번에 받아 둔 업데이트가 있으면 창을 만들기 전에 적용하고
+  // 재시작한다(도우미가 교체 후 다시 켠다).
+  if (applyStagedUpdateOnLaunch()) return;
   loadSettings();
   ipcMain.handle('morak:get-activity', () => currentActivity());
   ipcMain.handle('morak:set-settings', (_e, patch: Partial<ActivitySettings>) =>
@@ -615,6 +661,15 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.on('morak:quit', () => app.quit());
+  // 토큰 IPC는 자기 창에서 온 것만 받는다.
+  const fromOwnWindow = (e: Electron.IpcMainInvokeEvent) =>
+    win !== null && e.sender === win.webContents;
+  ipcMain.handle('morak:get-auth-token', (e) => (fromOwnWindow(e) ? readAuthToken() : null));
+  ipcMain.handle('morak:set-auth-token', (e, token: unknown) =>
+    fromOwnWindow(e) ? writeAuthToken(token) : false);
+  ipcMain.handle('morak:clear-auth-token', (e) => {
+    if (fromOwnWindow(e)) clearAuthTokenFile();
+  });
   ipcMain.handle('morak:get-displays', () => displayInfos());
   ipcMain.handle('morak:select-display', (_e, id: unknown) =>
     typeof id === 'number' ? selectDisplay(id) : displayInfos(),
@@ -628,6 +683,7 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
+  scheduleUpdateChecks();
   startPolling();
   startIdlePush();
   // 잠금 해제·절전 복귀 직후에는 다음 주기를 기다리지 않고 바로 활동중으로 돌아오게 한다
@@ -693,6 +749,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  stopUpdateChecks();
   stopPolling();
   stopIdlePush();
 });

@@ -1,6 +1,11 @@
 // UnM 계정 API 클라이언트.
 // - 로그인 없이도 앱은 그대로 쓸 수 있다. 친구 동기화만 로그인이 필요하다.
-// - 토큰은 localStorage에 보관한다(CSP로 스크립트 출처를 제한해 위험 완화).
+// - 세션 토큰은 httpOnly 쿠키에만 있다(JS가 읽을 수 없음). API는 같은
+//   출처 /api 프록시(Pages _worker.js, 개발 시 Vite proxy)를 거쳐 쿠키가
+//   1자 쿠키가 된다. localStorage에는 비밀 아닌 표시(쿠키 세션 여부와
+//   사용자 캐시)만 남는다. 구버전 localStorage 토큰은 첫 로드 때 쿠키로
+//   교환하고 지운다(migrateLegacyToken). 교환이 실패한 구버전 서버에서는
+//   토큰을 메모리에만 들고 쓰는 폴백으로 동작한다(새로고침 시 재로그인).
 // - 캐릭터 위치/드래그는 서버로 보내지 않는다.
 import type {
   AppliedCustomCharacter,
@@ -16,14 +21,18 @@ export type {
   SharedCharacter,
 };
 
-const BASE = 'https://morakmorak-api.minminy1346.workers.dev';
-const TOKEN_KEY = 'morakmorak:auth-token';
+const BASE = '/api';
+const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';
+const TOKEN_KEY = 'morakmorak:auth-token'; // 구버전 마이그레이션 전용
+const COOKIE_SESSION_KEY = 'morakmorak:cookie-session';
 const USER_KEY = 'morakmorak:auth-user';
 const EVENT_CURSOR_KEY = 'morakmorak:event-cursor';
 
 export interface AuthUser {
   id: string;
   email: string | null;
+  /** 이메일 소유 확인 여부(미확인도 로그인 가능). */
+  emailVerified?: boolean;
   name: string;
   friendCode: string;
   /** 활동 공유 여부(서버 원본, 기본 꺼짐). 다른 기기 자동 감지가 켰을 수 있다. */
@@ -42,7 +51,7 @@ export interface AuthUser {
   /** 적용 중인 자체 도트 캐릭터. 없거나 숨김/삭제됐으면 null(프리셋 사용). */
   customCharacter?: AppliedCustomCharacter | null;
 }
-export interface Providers { email: boolean; kakao: boolean; google: boolean }
+export interface Providers { email: boolean; kakao: boolean; google: boolean; emailMail?: boolean }
 export interface ServerFriend {
   id: string;
   display_name: string;
@@ -164,8 +173,35 @@ export interface ServerGroup {
   members: ServerGroupMember[];
 }
 
-export function loadToken(): string | null {
+// 폴백(구버전 서버) 토큰은 메모리에만 둔다. 쿠키 세션이면 원문이 없으므로
+// loadToken은 로그인 여부 표시용 센티넬을 돌려준다(호출 쪽은 truthiness만
+// 쓰고, 실제 인증 헤더는 bearerToken()이 정한다).
+let memoryToken: string | null = null;
+const COOKIE_SESSION = 'cookie-session';
+function hasCookieSession(): boolean {
+  try { return localStorage.getItem(COOKIE_SESSION_KEY) === '1'; } catch { return false; }
+}
+function legacyToken(): string | null {
   try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+export function loadToken(): string | null {
+  if (memoryToken) return memoryToken;
+  if (hasCookieSession()) return COOKIE_SESSION;
+  return legacyToken();
+}
+export function hasSession(): boolean { return loadToken() !== null; }
+function bearerToken(): string | null {
+  if (memoryToken) return memoryToken;
+  return hasCookieSession() ? null : legacyToken();
+}
+function authHeaders(): Record<string, string> {
+  const token = bearerToken();
+  return {
+    'X-Platform': 'web',
+    'X-UnM-Client': 'web',
+    'X-Session-Cookie': '1',
+    ...(token ? { Authorization: 'Bearer ' + token } : {}),
+  };
 }
 export function loadUser(): AuthUser | null {
   try {
@@ -173,9 +209,17 @@ export function loadUser(): AuthUser | null {
     return raw ? (JSON.parse(raw) as AuthUser) : null;
   } catch { return null; }
 }
-function saveAuth(token: string, user: AuthUser) {
+function saveAuth(token: string | null | undefined, user: AuthUser) {
   try {
-    localStorage.setItem(TOKEN_KEY, token);
+    if (token) {
+      // 구버전 서버 폴백: 쿠키를 안 줬으므로 메모리에만 보관한다.
+      memoryToken = token;
+      localStorage.removeItem(COOKIE_SESSION_KEY);
+    } else {
+      memoryToken = null;
+      localStorage.setItem(COOKIE_SESSION_KEY, '1');
+    }
+    localStorage.removeItem(TOKEN_KEY);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
   } catch { /* 저장 실패 무시 */ }
 }
@@ -202,11 +246,44 @@ export function updateStoredUserCharacter(
   return next;
 }
 export function clearAuth() {
+  memoryToken = null;
   try {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(COOKIE_SESSION_KEY);
     localStorage.removeItem(USER_KEY);
     localStorage.removeItem(EVENT_CURSOR_KEY);
   } catch { /* 무시 */ }
+}
+
+/**
+ * 구버전 localStorage 토큰을 httpOnly 쿠키로 1회 교환한다.
+ * 성공하면 localStorage 원문을 지우고 옛 세션은 서버가 폐기한다.
+ * 실패(구버전 서버/오프라인)하면 토큰을 메모리로 옮기고 localStorage에서는
+ * 지운다 — 새로고침하면 재로그인이 필요하지만 원문이 디스크에 남지 않는다.
+ */
+export async function migrateLegacyToken(): Promise<void> {
+  const legacy = legacyToken();
+  if (!legacy || hasCookieSession()) return;
+  try {
+    const res = await fetch(BASE + '/auth/session-cookie', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: timeoutSignal(15_000),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Platform': 'web',
+        'X-UnM-Client': 'web',
+        Authorization: 'Bearer ' + legacy,
+      },
+      body: '{}',
+    });
+    if (!res.ok) throw new Error('exchange_failed');
+    const data = (await res.json().catch(() => ({}))) as { user?: AuthUser };
+    saveAuth(null, data.user ?? loadUser() ?? ({} as AuthUser));
+  } catch {
+    memoryToken = legacy;
+    try { localStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
+  }
 }
 
 export class ApiError extends Error {
@@ -219,14 +296,13 @@ export function timeoutSignal(ms: number): AbortSignal | undefined {
 }
 
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const token = loadToken();
   const res = await fetch(BASE + path, {
     signal: timeoutSignal(15_000),
+    credentials: 'same-origin',
     method: init.method ?? 'GET',
     headers: {
       'Content-Type': 'application/json',
-      'X-Platform': 'web',
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...authHeaders(),
     },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
@@ -238,15 +314,37 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 export const api = {
   providers: () => call<Providers>('/auth/providers'),
   async register(email: string, password: string, name: string) {
-    const r = await call<{ token: string; user: AuthUser; recoveryCode: string }>('/auth/register', {
+    const r = await call<{ token?: string; user: AuthUser; recoveryCode: string; verificationEmailSent?: boolean }>('/auth/register', {
       method: 'POST', body: { email, password, name },
     });
     saveAuth(r.token, r.user);
-    return { user: r.user, recoveryCode: r.recoveryCode };
+    return { user: r.user, recoveryCode: r.recoveryCode, verificationEmailSent: r.verificationEmailSent };
   },
   resetPassword: (email: string, recoveryCode: string, newPassword: string) =>
     call<{ ok: boolean; recoveryCode: string }>('/auth/reset-password', {
       method: 'POST', body: { email, recoveryCode, newPassword },
+    }),
+  /** 재설정 메일 요청. 계정 존재 여부와 무관하게 항상 성공으로 온다. */
+  requestPasswordResetMail: (email: string) =>
+    call<{ ok: boolean }>('/auth/password-reset/request', {
+      method: 'POST', body: { email },
+    }),
+  confirmPasswordResetMail: (token: string, newPassword: string) =>
+    call<{ ok: boolean; recoveryCode: string }>('/auth/password-reset/confirm', {
+      method: 'POST', body: { token, newPassword },
+    }),
+  requestEmailVerification: () =>
+    call<{ ok: boolean; alreadyVerified?: boolean }>('/auth/email-verification/request', {
+      method: 'POST', body: {},
+    }),
+  confirmEmailVerification: (token: string) =>
+    call<{ ok: boolean }>('/auth/email-verification/confirm', {
+      method: 'POST', body: { token },
+    }),
+  /** 복구 코드 재발급(로그인+비밀번호 확인). 옛 코드는 즉시 무효. */
+  reissueRecoveryCode: (password: string) =>
+    call<{ ok: boolean; recoveryCode: string }>('/auth/recovery-code', {
+      method: 'POST', body: { password },
     }),
   appConfig: () => call<{
     minVersionCode: number; latestVersionCode: number;
@@ -262,7 +360,7 @@ export const api = {
   adminCreateNotice: (title: string, body: string) =>
     call('/admin/notices', { method: 'POST', body: { title, body } }),
   async login(email: string, password: string) {
-    const r = await call<{ token: string; user: AuthUser }>('/auth/login', {
+    const r = await call<{ token?: string; user: AuthUser }>('/auth/login', {
       method: 'POST', body: { email, password },
     });
     saveAuth(r.token, r.user);
@@ -485,21 +583,20 @@ export const api = {
     mimeType: string,
     target: { groupId: string } | { recipientId: string },
   ): Promise<AttachmentMeta> {
-    const token = loadToken();
     // 헤더 값은 latin1만 안전하다. 한글 파일명은 인코딩해서 보낸다.
     const headerName = /^[\x00-\x7f]*$/.test(file.name)
       ? file.name
       : encodeURIComponent(file.name);
     const res = await fetch(BASE + '/attachments', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
-        'X-Platform': 'web',
+        ...authHeaders(),
         'x-file-name': headerName,
         'x-mime-type': mimeType,
         ...('groupId' in target
           ? { 'x-group-id': target.groupId }
           : { 'x-recipient-id': target.recipientId }),
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
       },
       body: file,
       signal: timeoutSignal(60_000),
@@ -512,13 +609,10 @@ export const api = {
   },
   /** 첨부 다운로드(인증 필요). blob으로 받아 미리보기/저장에 쓴다. */
   async downloadAttachment(id: string): Promise<Blob> {
-    const token = loadToken();
     const res = await fetch(`${BASE}/attachments/${encodeURIComponent(id)}`, {
       signal: timeoutSignal(60_000),
-      headers: {
-        'X-Platform': 'web',
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
-      },
+      credentials: 'same-origin',
+      headers: authHeaders(),
     });
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -527,8 +621,17 @@ export const api = {
     return res.blob();
   },
   async pollEvents(): Promise<ServerEvent[]> {
-    let since = 0;
-    try { since = Number(localStorage.getItem(EVENT_CURSOR_KEY) ?? 0) || 0; } catch { /* 무시 */ }
+    let stored: string | null = null;
+    try { stored = localStorage.getItem(EVENT_CURSOR_KEY); } catch { /* 무시 */ }
+    if (stored === null) {
+      // 첫 폴링: 과거 이벤트를 재생·알림하지 않도록 커서만 최신으로 맞춘다.
+      const init = await call<{ cursor?: number }>('/events?since=latest');
+      try {
+        localStorage.setItem(EVENT_CURSOR_KEY, String(init.cursor ?? 0));
+      } catch { /* 무시 */ }
+      return [];
+    }
+    const since = Number(stored) || 0;
     const r = await call<{ events: ServerEvent[] }>(`/events?since=${since}`);
     r.events = (r.events ?? []).map(normalizeServerEvent);
     if (r.events.length > 0) {
@@ -556,14 +659,38 @@ export const api = {
 
 /** 소셜 로그인 시작 주소. 키가 없으면 서버가 503을 주므로 버튼을 비활성화한다. */
 export function socialStartUrl(provider: 'kakao' | 'google'): string {
-  return `${BASE}/auth/oauth/${provider}/start?redirect=${encodeURIComponent(
+  return `${API_ORIGIN}/auth/oauth/${provider}/start?redirect=${encodeURIComponent(
     'https://morakmorak.pages.dev/auth-callback')}`;
 }
 
 /** 소셜 로그인 복귀 시 URL의 1회용 코드를 세션으로 교환한다. */
+const RESET_TOKEN_KEY = 'morakmorak:reset-token';
+/** 메일 재설정 링크로 들어온 토큰(설정 > 계정에서 새 비밀번호 입력에 쓴다). */
+export function pendingResetToken(): string | null {
+  try { return sessionStorage.getItem(RESET_TOKEN_KEY); } catch { return null; }
+}
+export function clearPendingResetToken() {
+  try { sessionStorage.removeItem(RESET_TOKEN_KEY); } catch { /* 무시 */ }
+}
+
 export async function handleAuthCallback(): Promise<AuthUser | null> {
   try {
+    await migrateLegacyToken();
     const params = new URLSearchParams(window.location.search);
+    // 이메일 인증 링크: 확정하고 주소창에서 토큰을 지운다.
+    const verifyToken = params.get('verify_token');
+    if (verifyToken) {
+      window.history.replaceState(null, '', window.location.pathname);
+      await api.confirmEmailVerification(verifyToken).catch(() => null);
+      return loadUser();
+    }
+    // 재설정 링크: 토큰은 sessionStorage에만 잠시 두고 계정 화면이 쓴다.
+    const resetToken = params.get('reset_token');
+    if (resetToken) {
+      try { sessionStorage.setItem(RESET_TOKEN_KEY, resetToken); } catch { /* 무시 */ }
+      window.history.replaceState(null, '', window.location.pathname);
+      return loadUser();
+    }
     const loginError = params.get('login_error');
     if (loginError) {
       window.history.replaceState(null, '', window.location.pathname);
@@ -573,7 +700,7 @@ export async function handleAuthCallback(): Promise<AuthUser | null> {
     }
     const code = params.get('code');
     if (!code) return null;
-    const r = await call<{ token: string; user: AuthUser }>('/auth/exchange', {
+    const r = await call<{ token?: string; user: AuthUser }>('/auth/exchange', {
       method: 'POST', body: { code },
     });
     saveAuth(r.token, r.user);
@@ -590,6 +717,10 @@ export const ERROR_MESSAGES: Record<string, string> = {
   email_taken: '이미 가입된 이메일이에요. 로그인해 주세요.',
   invalid_credentials: '이메일이나 비밀번호가 맞지 않아요.',
   invalid_recovery_code: '복구 코드가 맞지 않아요.',
+  invalid_token: '링크가 만료됐거나 이미 썼어요. 다시 요청해 주세요.',
+  mail_not_configured: '메일 발송이 아직 준비 중이에요. 복구 코드를 보관해 주세요.',
+  no_email: '이메일 계정이 아니에요.',
+  backup_unreadable: '백업을 읽을 수 없어요. 잠시 뒤에 다시 해 주세요.',
   blocked: '차단 관계라 할 수 없어요.',
   login_locked: '로그인 시도가 많아 잠시 잠겼어요. 15분 뒤에 다시 해주세요.',
   join_locked: '그룹코드 입력이 여러 번 틀려 잠시 잠겼어요. 15분 뒤에 다시 해주세요.',

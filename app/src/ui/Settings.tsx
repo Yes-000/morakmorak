@@ -1152,6 +1152,25 @@ export function Settings(props: SettingsProps) {
                 checked={prefs.quietMode}
                 onChange={() => onPrefs({ quietMode: !prefs.quietMode })}
               />
+              <Block icon="expand" label="글자 크기" desc="설정과 카드 화면 글자를 키워요.">
+                <Segmented<string>
+                  label="글자 크기"
+                  value={String(prefs.textScale)}
+                  options={[
+                    { value: '1', label: '보통' },
+                    { value: '1.125', label: '크게' },
+                    { value: '1.25', label: '아주 크게' },
+                  ]}
+                  onChange={(textScale) => onPrefs({ textScale: Number(textScale) })}
+                />
+              </Block>
+              <Toggle
+                icon="activity"
+                label="움직임 줄이기"
+                desc="기기 설정과 별개로 애니메이션과 캐릭터 움직임을 줄여요."
+                checked={prefs.reduceMotion}
+                onChange={() => onPrefs({ reduceMotion: !prefs.reduceMotion })}
+              />
               <Block icon="sparkles" label="처음 안내" desc="처음 화면의 안내를 다시 봐요.">
                 <button type="button" className="sub-btn wide" onClick={props.onReviewOnboarding}>
                   처음 안내 다시 보기
@@ -1236,6 +1255,31 @@ export function Settings(props: SettingsProps) {
             <>
               <Toggle
                 icon="bell"
+                label="앱 밖 알림"
+                desc="탭이 뒤에 있을 때 채팅·파일·말랑공을 알려요. 내용은 알림에 넣지 않아요. 탭을 완전히 닫으면 오지 않아요."
+                checked={prefs.notifyOutside}
+                onChange={() => {
+                  if (prefs.notifyOutside) {
+                    onPrefs({ notifyOutside: false });
+                    return;
+                  }
+                  if (typeof Notification === 'undefined') {
+                    props.quit.showToast('이 브라우저는 알림을 지원하지 않아요.');
+                    return;
+                  }
+                  void Notification.requestPermission().then((permission) => {
+                    if (permission === 'granted') {
+                      onPrefs({ notifyOutside: true });
+                    } else {
+                      props.quit.showToast(
+                        '알림 권한이 꺼져 있어요. 브라우저 설정에서 허용해 주세요.',
+                      );
+                    }
+                  });
+                }}
+              />
+              <Toggle
+                icon="volume"
                 label="말풍선 소리"
                 desc="말풍선이 뜰 때 짧은 소리를 내요."
                 checked={prefs.bubbleSound}

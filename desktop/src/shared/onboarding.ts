@@ -21,7 +21,7 @@ export function shouldShowOnboarding(onboarded: boolean, force: boolean): boolea
 export const ONBOARDING_COPY = {
   characterTitle: '내 캐릭터를 골라요',
   characterBody:
-    'UnM은 화면 가장자리에 상주하는 캐릭터 메신저예요. 작은 픽셀 캐릭터가 옆자리에 앉아 친구·주민과 짧은 한마디를 주고받고, 그룹으로 함께 모일 수 있어요. 종류와 색을 고르면 바로 시작하고, 설정에서 언제든 바꿀 수 있어요.',
+    'UnM은 화면 가장자리에 상주하는 캐릭터 메신저예요. 작은 픽셀 캐릭터가 옆자리에 앉아 친구·주민과 짧은 한마디를 주고받고, 그룹으로 함께 모일 수 있어요. 종류와 색을 고르면 바로 시작하고, 설정에서 언제든 바꿀 수 있어요. 시작한 뒤 그룹을 만들어 그룹코드를 보내면 친구가 옆자리에 앉아요.',
   campaignHint:
     '감연 캠페인은 기본으로 꺼져 있어요. 필요하면 설정의 기록에서 켤 수 있고, 켰을 때만 +1/-1 기록과 요즘의 나가 나타나요.',
   notice:

@@ -54,7 +54,7 @@ export interface SettingsFriend {
   color: string;
   kind: CharacterKind;
   presence: Presence;
-  /** 주민/손님 태그 */
+  /** 주민 태그 */
   tag?: string;
   /** 성격·일과 한 줄(주민) */
   sub?: string;
@@ -935,6 +935,30 @@ export function SettingsPanel(props: Props) {
             <CardRow icon="bell-off" title="조용히 모드" description="말풍선·효과음을 끄고 캐릭터를 옅게 해요.">
               <ToggleControl label="조용히 모드" checked={s.quiet} onChange={(v) => onChange({ quiet: v })} />
             </CardRow>
+            <CardRow icon="expand" title="글자 크기" description="패널과 도크 글자를 키워요." stacked>
+              <div className="segmented" role="group" aria-label="글자 크기">
+                {(
+                  [
+                    [1, '보통'],
+                    [1.125, '크게'],
+                    [1.25, '아주 크게'],
+                  ] as [number, string][]
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={s.textScale === value ? 'active' : ''}
+                    aria-pressed={s.textScale === value}
+                    onClick={() => onChange({ textScale: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </CardRow>
+            <CardRow icon="wind" title="움직임 줄이기" description="기기 설정과 별개로 애니메이션과 캐릭터 움직임을 줄여요.">
+              <ToggleControl label="움직임 줄이기" checked={s.reduceMotion} onChange={(v) => onChange({ reduceMotion: v })} />
+            </CardRow>
             <CardRow icon="eye-off" title="가림 모드" description="옆 사람이 봐도 민감한 내용이 보이지 않게 숨겨요.">
               <ToggleControl label="가림 모드" checked={s.conceal} onChange={(v) => onChange({ conceal: v })} />
             </CardRow>
@@ -1091,6 +1115,9 @@ export function SettingsPanel(props: Props) {
 
         {category === 'sound' && (
           <>
+            <CardRow icon="bell" title="앱 밖 알림" description="패널을 보고 있지 않을 때 채팅·파일·말랑공을 OS 알림으로 알려요. 내용은 알림에 넣지 않아요.">
+              <ToggleControl label="앱 밖 알림" checked={s.notifyOutside} onChange={(v) => onChange({ notifyOutside: v })} />
+            </CardRow>
             <CardRow icon="volume" title="효과음" description="메시지·말랑공·커졌다 작아지기 소리예요.">
               <ToggleControl label="효과음" checked={s.soundOn} onChange={(v) => onChange({ soundOn: v })} />
             </CardRow>

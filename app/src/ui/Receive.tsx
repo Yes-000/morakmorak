@@ -1,4 +1,3 @@
-import { GUEST_MESSAGE_MAX, GUEST_NAME_MAX, type GuestCard } from '../domain/guest';
 import { isInviteExpired, type InvitePayload } from '../domain/model';
 import { Character } from './Character';
 
@@ -60,17 +59,18 @@ export function InviteReceive(props: {
   );
 }
 
-// 구 봉인 카드 링크(#seal=/#card=)를 연 경우의 안내. 봉인 카드는
-// QUIT_PLAN에서 폐기되어 더 이상 열거나 보관하지 않는다.
+// 더 이상 쓰지 않는 카드 링크(#seal=/#card=/#guest=)를 연 경우의 안내.
+// 내용은 열거나 보관하지 않고, 그룹코드로 만나는 길만 알려준다.
 export function LegacyCardNotice(props: { onDismiss: () => void }) {
   return (
     <section className="screen">
       <p className="core-line">옆자리</p>
-      <h1>봉인 카드는 더 이상 쓰지 않아요</h1>
+      <h1>이 카드는 더 이상 쓰지 않아요</h1>
       <div className="card">
         <p>
-          개수 공유는 설정의 오늘 기록 탭 토글 하나로 바뀌었어요. 이 링크의 카드는 열거나
-          보관하지 않았어요.
+          친구와는 그룹코드로 만나요. 로그인해 그룹을 만들고 그룹코드를
+          친구에게 보내거나, 친구에게 받은 그룹코드를 입력하면 무대에서
+          함께 앉을 수 있어요. 이 링크의 내용은 열거나 보관하지 않았어요.
         </p>
       </div>
       <button className="primary" onClick={props.onDismiss}>
@@ -80,46 +80,3 @@ export function LegacyCardNotice(props: { onDismiss: () => void }) {
   );
 }
 
-// 손님 카드 확인 화면. 표시 전 확인이 원칙이라, 이름·한마디를 먼저
-// 보여주고 사용자가 받아들일 때만 무대에 올린다. 텍스트는 React가
-// 이스케이프해 렌더링한다(HTML 주입 불가).
-
-export function GuestReceive(props: {
-  card: GuestCard;
-  swirl: boolean;
-  onAccept: () => void;
-  onDismiss: () => void;
-}) {
-  const { card } = props;
-  return (
-    <section className="screen">
-      <p className="core-line">손님 카드가 도착했어요</p>
-      <h1>{card.name}님이 옆자리에 앉고 싶어해요</h1>
-      <div className="stage">
-        <Character
-          label={card.name}
-          bodyColor={card.color}
-          variant={card.variant}
-          swirl={props.swirl}
-        />
-      </div>
-      <div className="card">
-        <p>“{card.message || '옆자리에 잠깐 앉아 있어요'}”</p>
-        <p className="hint block">
-          이름은 최대 {GUEST_NAME_MAX}자, 한마디는 최대 {GUEST_MESSAGE_MAX}자까지만
-          실려요. 개수·기록 시각·활동 정보는 카드에 들어 있지 않아요.
-        </p>
-      </div>
-      <p className="entrusted">
-        받아들이면 무대에 손님으로 하루(24시간) 머물고, 탭하면 말랑공을 던지고
-        길게 누르면 내 화면에 고정할 수 있어요. 실시간 연결은 아니에요.
-      </p>
-      <button className="primary" onClick={props.onAccept}>
-        무대에 앉히기
-      </button>
-      <button className="sub-btn wide" onClick={props.onDismiss}>
-        받지 않기
-      </button>
-    </section>
-  );
-}

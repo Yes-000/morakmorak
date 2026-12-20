@@ -37,8 +37,8 @@ enum class InteractionOrigin(val wire: String) {
 
 /**
  * 구조화된 상호작용 이벤트.
- * [to]는 대상 캐릭터 내부 키(주민 이름 또는 손님 키), [at]은 발생 시각(ms).
- * 주민·손님 상호작용은 [Prefs]의 로컬 outbox에만 적재된다.
+ * [to]는 대상 캐릭터 내부 키(주민 이름), [at]은 발생 시각(ms).
+ * 주민 상호작용은 [Prefs]의 로컬 outbox에만 적재된다.
  */
 data class InteractionEvent(
     val type: InteractionType,

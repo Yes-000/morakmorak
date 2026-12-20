@@ -43,3 +43,36 @@ describe('첨부 메타 유연 파싱', () => {
     expect(normalized.attachment_id).toBe('att-1');
   });
 });
+
+describe('쿠키 세션 토큰 보관', () => {
+  it('localStorage 토큰을 쿠키로 교환하고 원문을 지운다', async () => {
+    const store = new Map<string, string>([['morakmorak:auth-token', 'legacy-token-1234567890']]);
+    const g = globalThis as Record<string, unknown>;
+    const origLocal = g.localStorage;
+    const origFetch = g.fetch;
+    g.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+    let sentAuth = '';
+    g.fetch = async (_url: string, init: { headers: Record<string, string> }) => {
+      sentAuth = init.headers.Authorization;
+      return {
+        ok: true,
+        json: async () => ({ ok: true, user: { id: 'u1', email: null, name: '테스터', friendCode: 'MORAK-X' } }),
+      };
+    };
+    try {
+      const { loadToken, migrateLegacyToken } = await import('./api');
+      await migrateLegacyToken();
+      expect(sentAuth).toBe('Bearer legacy-token-1234567890');
+      expect(store.has('morakmorak:auth-token')).toBe(false); // 원문 삭제
+      expect(store.get('morakmorak:cookie-session')).toBe('1');
+      expect(loadToken()).toBe('cookie-session'); // 센티넬(원문 아님)
+    } finally {
+      g.localStorage = origLocal;
+      g.fetch = origFetch;
+    }
+  });
+});

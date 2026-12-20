@@ -31,6 +31,7 @@ class AttachmentMenuActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiTheme.applyTheme(this)
         val parsed = AttachmentIntentExtras.parse(intent)
         if (parsed == null ||
             AttachmentActionLogic.fileMenuActions(parsed.mimeType).isEmpty()
@@ -59,7 +60,7 @@ class AttachmentMenuActivity : Activity() {
                 setSingleLine(false)
                 ellipsize = null
                 breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-                setTextColor(0xFF33302B.toInt())
+                setTextColor(UiTheme.TEXT)
                 setPadding(dp(16), 0, dp(16), dp(2))
             })
             addView(TextView(this@AttachmentMenuActivity).apply {
@@ -72,7 +73,7 @@ class AttachmentMenuActivity : Activity() {
                     },
                 ).filterNotNull().joinToString(" · ")
                 textSize = 13f
-                setTextColor(0xFF6F675E.toInt())
+                setTextColor(UiTheme.MUTED)
                 setPadding(dp(16), 0, dp(16), dp(10))
             })
             AttachmentActionLogic.fileMenuActions(meta.mimeType)
@@ -118,7 +119,7 @@ class AttachmentMenuActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(dp(8), dp(4), dp(8), dp(4)) }
             addView(
-                LineIconView(this@AttachmentMenuActivity, icon, 0xFF33302B.toInt()),
+                LineIconView(this@AttachmentMenuActivity, icon, UiTheme.TEXT),
                 LinearLayout.LayoutParams(dp(24), dp(24)),
             )
             addView(
@@ -128,7 +129,7 @@ class AttachmentMenuActivity : Activity() {
                     setSingleLine(false)
                     ellipsize = null
                     breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
-                    setTextColor(0xFF33302B.toInt())
+                    setTextColor(UiTheme.TEXT)
                     setPadding(dp(14), 0, 0, 0)
                 },
                 LinearLayout.LayoutParams(

@@ -64,6 +64,45 @@ export type GroupsChange = (
   updater: (prev: ServerGroup[]) => ServerGroup[],
 ) => void;
 
+/**
+ * 첫 사용자 안내: 그룹이 없을 때 그룹코드를 보내기까지의 흐름.
+ * loggedIn이면 1단계(로그인)는 끝난 것으로 표시한다.
+ */
+export function GroupStartGuide(props: { loggedIn: boolean }) {
+  const steps = [
+    {
+      title: '로그인하기',
+      body: '카카오·구글·이메일 중 하나로 로그인해요.',
+      done: props.loggedIn,
+    },
+    {
+      title: '그룹 만들기 또는 코드 입력하기',
+      body: '새 그룹을 만들거나, 친구에게 받은 그룹코드를 입력해요.',
+      done: false,
+    },
+    {
+      title: '그룹코드 보내기',
+      body: '그룹을 만들면 그룹코드가 나와요. 복사·공유로 친구에게 보내면, 친구가 코드를 입력해 가입하고 무대에서 함께 앉아요.',
+      done: false,
+    },
+  ];
+  return (
+    <ol className="group-start-guide" aria-label="그룹 시작 안내">
+      {steps.map((step, i) => (
+        <li key={step.title} className={step.done ? 'done' : undefined}>
+          <span className="guide-step-num" aria-hidden="true">
+            {step.done ? '✓' : i + 1}
+          </span>
+          <span className="guide-step-text">
+            <strong>{step.title}</strong>
+            <span>{step.body}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function Groups(props: {
   /** 설정 카테고리 안에 인라인으로 들어갈 때 제목을 숨긴다(설정 헤더가 대신한다). */
   embedded?: boolean;
@@ -253,7 +292,10 @@ export function Groups(props: {
   }
 
   async function shareGroupCode(invite: LatestInvite) {
-    const text = `UnM '${invite.groupName}' 그룹코드: ${invite.code}\n친구 화면의 실제 친구 그룹에서 코드를 입력해 주세요.`;
+    const text =
+    `UnM '${invite.groupName}' 그룹코드: ${invite.code}\n` +
+    'UnM에서 로그인한 뒤 그룹 화면의 "그룹코드로 가입하기"에 이 코드를 입력해 주세요. ' +
+    '가입하면 옆자리 무대에서 함께 앉을 수 있어요.';
     if (navigator.share) {
       try {
         await navigator.share({ title: 'UnM 그룹코드', text });
@@ -368,6 +410,7 @@ export function Groups(props: {
             최대 4명까지 초대할 수 있고, 무대에 표시하는 그룹은 최대{' '}
             {MAX_VISIBLE_GROUPS}개예요.
           </p>
+          <GroupStartGuide loggedIn={false} />
           <p className="hint block">
             로그인 없이도 주민 모임과 기록은 그대로 쓸 수 있어요.
           </p>
@@ -426,7 +469,7 @@ export function Groups(props: {
       {latestInvite && (
         <div className="card group-form-card">
           <span className="cell-label">
-            ‘{latestInvite.groupName}’ 그룹코드 — 지금만 볼 수 있어요
+            3단계 · ‘{latestInvite.groupName}’ 그룹코드를 친구에게 보내요
           </span>
           <input
             className="text-input link-input"
@@ -436,8 +479,10 @@ export function Groups(props: {
             onFocus={(e) => e.target.select()}
           />
           <p className="hint block">
-            옆 사람이 볼 수 있어 기본은 가려 둬요. 복사·공유하면 친구가
-            그룹 카테고리에서 이 코드를 입력해 가입해요.
+            코드는 지금만 볼 수 있고 옆 사람이 볼 수 있어 기본은 가려 둬요.
+            아래 버튼으로 복사·공유해 친구에게 보내면, 친구가 로그인한 뒤
+            그룹 화면에서 코드를 입력해 가입해요. 가입한 친구는 표시를 켠
+            그룹에서 무대에 함께 앉아요.
           </p>
           <div className="sub-row">
             <button
@@ -450,10 +495,10 @@ export function Groups(props: {
             </button>
             <button
               type="button"
-              className="sub-btn"
+              className="primary"
               onClick={() => void shareGroupCode(latestInvite)}
             >
-              코드 복사·공유
+              그룹코드 복사·공유해서 보내기
             </button>
             <button
               type="button"
@@ -535,9 +580,12 @@ export function Groups(props: {
       {props.loading && groups.length === 0 ? (
         <p className="hint block">그룹을 불러오는 중이에요…</p>
       ) : groups.length === 0 ? (
-        <p className="hint block">
-          아직 실제 친구 그룹이 없어요. 그룹을 만들거나 그룹코드로 가입해 보세요.
-        </p>
+        <>
+          <p className="hint block">
+            아직 실제 친구 그룹이 없어요. 아래 순서로 시작해 보세요.
+          </p>
+          <GroupStartGuide loggedIn />
+        </>
       ) : (
         <div className="group-list">
           {groups.map((group) => {

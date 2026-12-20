@@ -4,7 +4,6 @@
 // 별도로 불러와 표시하고 파일·grow 전송 대상으로만 고른다.
 
 import type { PresenceMode, PresenceState } from './presence';
-import { normalizeGuestStay, type GuestStay } from './guest';
 import {
   normalizeAppliedCustomCharacter,
   type AppliedCustomCharacter,
@@ -90,6 +89,12 @@ export interface DesktopSettings {
   /** 세부(곡) 링크. 비어 있으면 이름 검색 링크로 폴백한다. */
   musicUrl: string;
   soundOn: boolean;
+  /** 앱 밖 알림: 패널을 보고 있지 않을 때 채팅·파일·말랑공을 OS 알림으로 알린다. */
+  notifyOutside: boolean;
+  /** 글자 크기 배율(패널·도크). 1 / 1.125 / 1.25 중 하나. */
+  textScale: number;
+  /** 움직임 줄이기 강제 켜기. 기기 설정과 별개로 켤 수 있다. */
+  reduceMotion: boolean;
   /** 0~1 */
   soundVolume: number;
   /** 캐릭터 크기. 픽셀 정수 배율로 양자화한다(1=56px, 1.5=84px, 2=112px) */
@@ -125,8 +130,6 @@ export interface DesktopSettings {
   manualPresence: ManualPresence;
   groups: FriendGroup[];
   activeGroupId: string;
-  /** 손님 카드로 머무는 손님(24시간). 없으면 null */
-  guest: GuestStay | null;
   /** 숨은 친밀감 내부 점수(주민 id별). 화면에 수치 표시 없음, 부재로 줄지 않음 */
   intimacy: Record<string, number>;
 }
@@ -147,6 +150,9 @@ export function defaultDesktopSettings(): DesktopSettings {
     musicTitle: '',
     musicUrl: '',
     soundOn: true,
+    notifyOutside: true,
+    textScale: 1,
+    reduceMotion: false,
     soundVolume: 0.5,
     charSize: 1,
     showNameplate: true,
@@ -168,7 +174,6 @@ export function defaultDesktopSettings(): DesktopSettings {
     manualPresence: 'online',
     groups: DEFAULT_GROUPS.map((g) => ({ ...g, memberIds: [...g.memberIds] })),
     activeGroupId: 'group-1',
-    guest: null,
     intimacy: {},
   };
 }
@@ -250,6 +255,11 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     musicTitle: str(r.musicTitle, d.musicTitle, 60),
     musicUrl: str(r.musicUrl, d.musicUrl, 500),
     soundOn: bool(r.soundOn, d.soundOn),
+    notifyOutside: bool(r.notifyOutside, d.notifyOutside),
+    textScale: [1, 1.125, 1.25].includes(r.textScale as number)
+      ? (r.textScale as number)
+      : 1,
+    reduceMotion: bool(r.reduceMotion, d.reduceMotion),
     soundVolume: clampNum(r.soundVolume, 0, 1, d.soundVolume),
     charSize: clampNum(r.charSize, 1, 2, d.charSize),
     showNameplate: bool(r.showNameplate, d.showNameplate),
@@ -274,7 +284,7 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     groups,
     activeGroupId,
     // 구버전 저장값의 discoveryCardSeen(설정 발견 카드)은 읽지 않고 버린다.
-    guest: normalizeGuestStay(r.guest, new Date()),
+    // 구버전이 저장한 제거된 기능의 필드는 읽지 않고 버린다(다음 저장에서 사라진다).
     intimacy: normalizeIntimacy(r.intimacy),
   };
 }

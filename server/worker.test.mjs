@@ -216,6 +216,13 @@ test('이벤트 동기화: 공 던지기/채팅이 상대에게 도착', async (
   // XSS 문자열은 데이터로만 전달되고, 클라이언트는 textContent/React 이스케이프로 렌더링
   assert.ok(events[1].body.includes('<script>'));
   assert.equal(res.headers.get('Content-Security-Policy'), "default-src 'none'; frame-ancestors 'none'");
+  // 첫 폴링 커서 초기화: 과거 이벤트 없이 최대 id만 받는다
+  res = await handle(req('/events?since=latest', { token: b.token }), env);
+  const latest = await res.json();
+  assert.deepEqual(latest.events, []);
+  assert.equal(latest.cursor, events[events.length - 1].id);
+  res = await handle(req(`/events?since=${latest.cursor}`, { token: b.token }), env);
+  assert.deepEqual((await res.json()).events, []);
 });
 
 test('무차별 대입 로그인 제한+잠금', async () => {
@@ -283,7 +290,7 @@ test('로그아웃하면 토큰 폐기, 계정 삭제하면 데이터 삭제', a
 test('소셜 로그인: 키 없으면 비활성 표시, 이메일은 동작', async () => {
   const env = makeEnv();
   const res = await handle(req('/auth/providers'), env);
-  assert.deepEqual(await res.json(), { email: true, kakao: false, google: false });
+  assert.deepEqual(await res.json(), { email: true, kakao: false, google: false, emailMail: false });
   const start = await handle(req('/auth/oauth/kakao/start'), env);
   assert.equal(start.status, 503);
 });
@@ -291,7 +298,7 @@ test('소셜 로그인: 키 없으면 비활성 표시, 이메일은 동작', as
 test('소셜 로그인: 키 있으면 시작 URL 생성, 오픈 리다이렉트 차단', async () => {
   const env = makeEnv({ KAKAO_REST_API_KEY: 'test-key', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret' });
   const res = await handle(req('/auth/providers'), env);
-  assert.deepEqual(await res.json(), { email: true, kakao: true, google: true });
+  assert.deepEqual(await res.json(), { email: true, kakao: true, google: true, emailMail: false });
   const start = await handle(req('/auth/oauth/kakao/start'), env);
   assert.equal(start.status, 302);
   const loc = start.headers.get('Location');
@@ -2187,4 +2194,217 @@ test('신고 24시간 중복 합치기 + 통계 같은 이름 반복 거부 (202
     body: { events: [{ name: 'grow', count: 3 }, { name: 'chat_send', count: 2 }] },
   }), env);
   assert.equal(res.status, 200);
+});
+
+
+// ---------- 2026-12-20 서버/보안 보완 ----------
+
+test('웹 세션 쿠키: 본문에 토큰 없음, 쿠키만으로 인증, 헤더 없는 쿠키는 거부', async () => {
+  const env = makeEnv();
+  const res = await handle(req('/auth/register', {
+    method: 'POST',
+    headers: { 'X-UnM-Client': 'web', 'X-Session-Cookie': '1' },
+    body: { email: 'cookie@example.com', password: 'password-1234', name: '쿠키' },
+  }), env);
+  assert.equal(res.status, 201);
+  const json = await res.json();
+  assert.equal(json.token, undefined); // JS가 읽을 수 있는 곳에 토큰을 싣지 않음
+  const setCookie = res.headers.get('Set-Cookie');
+  assert.match(setCookie, /unm_session=[^;]+; HttpOnly; Secure; SameSite=Lax/);
+  const cookie = setCookie.split(';')[0];
+  let me = await handle(req('/me', { headers: { Cookie: cookie, 'X-UnM-Client': 'web' } }), env);
+  assert.equal(me.status, 200);
+  // 커스텀 헤더/허용 Origin 없는 쿠키 요청(교차 사이트 폼 흉내)은 거부
+  me = await handle(req('/me', { headers: { Cookie: cookie } }), env);
+  assert.equal(me.status, 401);
+  // 로그아웃하면 세션 폐기 + 쿠키 삭제 지시
+  const out = await handle(req('/auth/logout', {
+    method: 'POST', headers: { Cookie: cookie, 'X-UnM-Client': 'web' }, body: {},
+  }), env);
+  assert.equal(out.status, 200);
+  assert.match(out.headers.get('Set-Cookie'), /Max-Age=0/);
+  me = await handle(req('/me', { headers: { Cookie: cookie, 'X-UnM-Client': 'web' } }), env);
+  assert.equal(me.status, 401);
+});
+
+test('기존 Bearer 토큰을 쿠키로 교환하면 옛 토큰은 무효', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'migrate@example.com')).json;
+  const res = await handle(req('/auth/session-cookie', {
+    method: 'POST', token: a.token, headers: { 'X-UnM-Client': 'web' }, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('Set-Cookie'), /unm_session=/);
+  const me = await handle(req('/me', { token: a.token }), env);
+  assert.equal(me.status, 401); // localStorage에 남은 원문이 무효화됨
+});
+
+test('백업은 암호문으로 저장, 평문 행은 조회 시 마이그레이션, 변조는 거부', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'backup@example.com')).json;
+  await handle(req('/me/backup', {
+    method: 'PUT', token: a.token, body: { data: 'SECRET-RECORD-CODE' },
+  }), env);
+  let row = env._sqlite.prepare('SELECT data FROM backups').get();
+  assert.ok(row.data.startsWith('enc:v1:'));
+  assert.ok(!row.data.includes('SECRET-RECORD-CODE'));
+  let res = await handle(req('/me/backup', { token: a.token }), env);
+  assert.equal((await res.json()).data, 'SECRET-RECORD-CODE');
+  // 구버전 평문 행 직접 삽입 → 조회하면 값은 같고 저장본은 암호문이 된다
+  env._sqlite.prepare('UPDATE backups SET data = ?').run('LEGACY-PLAIN');
+  res = await handle(req('/me/backup', { token: a.token }), env);
+  assert.equal((await res.json()).data, 'LEGACY-PLAIN');
+  row = env._sqlite.prepare('SELECT data FROM backups').get();
+  assert.ok(row.data.startsWith('enc:v1:'));
+  // 암호문 변조 시 평문인 척 돌려주지 않는다
+  env._sqlite.prepare('UPDATE backups SET data = ?').run('enc:v1:AAAA:BBBB');
+  res = await handle(req('/me/backup', { token: a.token }), env);
+  assert.equal(res.status, 500);
+});
+
+test('차단하면 기존 채팅/파일이 양방향으로 숨고, 풀면 다시 보인다', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'block-a@example.com')).json;
+  const b = (await register(env, 'block-b@example.com')).json;
+  await befriend(env, a, b);
+  await handle(req('/events', {
+    method: 'POST', token: b.token, body: { to: a.user.id, type: 'chat', body: '차단 전 채팅' },
+  }), env);
+  const up = await upload(env, b, {
+    name: '사진.png', mime: 'image/png', bytes: PNG_BYTES, recipientId: a.user.id,
+  });
+  const attId = up.json.attachment.id;
+  await handle(req('/events', {
+    method: 'POST', token: b.token,
+    body: { to: a.user.id, type: 'file', attachmentId: attId },
+  }), env);
+  let res = await handle(req('/events?since=0', { token: a.token }), env);
+  assert.equal((await res.json()).events.length, 2);
+  await handle(req('/blocks', { method: 'POST', token: a.token, body: { targetId: b.user.id } }), env);
+  res = await handle(req('/events?since=0', { token: a.token }), env);
+  assert.equal((await res.json()).events.length, 0); // 기존 채팅/파일 숨김
+  res = await handle(req(`/attachments/${attId}`, { token: a.token }), env);
+  assert.equal(res.status, 404); // 파일 다운로드도 차단
+  // 차단당한 쪽에서도 차단한 사람의 기존 이벤트는 숨는다(양방향)
+  await handle(req('/events', {
+    method: 'POST', token: a.token, body: { to: b.user.id, type: 'chat', body: 'x' },
+  }), env); // 차단 관계라 전송 자체가 403
+  res = await handle(req(`/blocks/${b.user.id}`, { method: 'DELETE', token: a.token }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req('/events?since=0', { token: a.token }), env);
+  assert.equal((await res.json()).events.length, 2); // 삭제가 아니라 숨김이었음
+});
+
+test('메일 연동 시 인증/재설정 링크 동작, 토큰 1회용, 존재 여부 비노출', async () => {
+  const env = makeEnv({ RESEND_API_KEY: 'test-key', MAIL_FROM: 'UnM <no-reply@example.com>' });
+  const mails = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    mails.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ id: 'x' }), { status: 200 });
+  };
+  try {
+    const a = (await register(env, 'mail@example.com')).json;
+    assert.equal(a.verificationEmailSent, true);
+    assert.equal(mails.length, 1);
+    const verifyToken = mails[0].body.text.match(/verify_token=([A-Za-z0-9_-]+)/)[1];
+    // 토큰 원문은 DB에 없다
+    const stored = env._sqlite.prepare('SELECT token_hash FROM email_tokens').get();
+    assert.notEqual(stored.token_hash, verifyToken);
+    let res = await handle(req('/auth/email-verification/confirm', {
+      method: 'POST', body: { token: verifyToken },
+    }), env);
+    assert.equal(res.status, 200);
+    res = await handle(req('/me', { token: a.token }), env);
+    assert.equal((await res.json()).user.emailVerified, true);
+    res = await handle(req('/auth/email-verification/confirm', {
+      method: 'POST', body: { token: verifyToken },
+    }), env);
+    assert.equal(res.status, 401); // 1회용
+    // 없는 이메일도 같은 202, 메일은 안 감
+    res = await handle(req('/auth/password-reset/request', {
+      method: 'POST', body: { email: 'nobody@example.com' },
+    }), env);
+    assert.equal(res.status, 202);
+    assert.equal(mails.length, 1);
+    res = await handle(req('/auth/password-reset/request', {
+      method: 'POST', body: { email: 'mail@example.com' },
+    }), env);
+    assert.equal(res.status, 202);
+    assert.equal(mails.length, 2);
+    const resetToken = mails[1].body.text.match(/reset_token=([A-Za-z0-9_-]+)/)[1];
+    res = await handle(req('/auth/password-reset/confirm', {
+      method: 'POST', body: { token: resetToken, newPassword: 'new-password-9' },
+    }), env);
+    assert.equal(res.status, 200);
+    assert.ok((await res.json()).recoveryCode);
+    res = await handle(req('/me', { token: a.token }), env);
+    assert.equal(res.status, 401); // 전 세션 폐기
+    res = await handle(req('/auth/login', {
+      method: 'POST', body: { email: 'mail@example.com', password: 'new-password-9' },
+    }), env);
+    assert.equal(res.status, 200);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('메일 미연동이면 인증 재발송 503, 재설정 요청은 그래도 202', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'nomail@example.com')).json;
+  assert.equal(a.verificationEmailSent, false);
+  let res = await handle(req('/auth/email-verification/request', {
+    method: 'POST', token: a.token, body: {},
+  }), env);
+  assert.equal(res.status, 503);
+  res = await handle(req('/auth/password-reset/request', {
+    method: 'POST', body: { email: 'nomail@example.com' },
+  }), env);
+  assert.equal(res.status, 202);
+});
+
+test('복구 코드 재발급: 비밀번호 확인 필요, 옛 코드 무효, 하이픈 없이 입력 가능', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'reissue@example.com')).json;
+  let res = await handle(req('/auth/recovery-code', {
+    method: 'POST', token: a.token, body: { password: 'wrong-password' },
+  }), env);
+  assert.equal(res.status, 401);
+  res = await handle(req('/auth/recovery-code', {
+    method: 'POST', token: a.token, body: { password: 'password-1234' },
+  }), env);
+  assert.equal(res.status, 200);
+  const { recoveryCode } = await res.json();
+  assert.match(recoveryCode, /^[A-Z2-9]{4}(-[A-Z2-9]{4}){4}$/);
+  res = await handle(req('/auth/reset-password', {
+    method: 'POST',
+    body: { email: 'reissue@example.com', recoveryCode: a.recoveryCode, newPassword: 'new-password-1' },
+  }), env);
+  assert.equal(res.status, 401); // 옛 코드 무효
+  res = await handle(req('/auth/reset-password', {
+    method: 'POST',
+    body: {
+      email: 'reissue@example.com',
+      recoveryCode: recoveryCode.replace(/-/g, '').toLowerCase(),
+      newPassword: 'new-password-1',
+    },
+  }), env);
+  assert.equal(res.status, 200);
+});
+
+test('어드민 사용량 프록시 지표와 usage-check 임계 평가', async () => {
+  const env = makeEnv();
+  const admin = (await register(env, 'usage-admin@example.com')).json;
+  let res = await handle(req('/admin/usage', { token: admin.token }), env);
+  assert.equal(res.status, 403);
+  env.ADMIN_USER_IDS = admin.user.id;
+  res = await handle(req('/admin/usage', { token: admin.token }), env);
+  assert.equal(res.status, 200);
+  const usage = await res.json();
+  assert.equal(usage.limits.workersRequestsPerDay, 100_000);
+  assert.equal(usage.users, 1);
+  const { evaluateUsage } = await import('./usage-check.mjs');
+  assert.equal(evaluateUsage({ workersRequestsPerDay: 10 }).exitCode, 0);
+  assert.equal(evaluateUsage({ workersRequestsPerDay: 75_000 }).exitCode, 1);
+  assert.equal(evaluateUsage({ d1RowsWrittenPerDay: 95_000 }).exitCode, 2);
 });

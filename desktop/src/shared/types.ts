@@ -72,6 +72,14 @@ export interface MorakBridge {
   getDisplays(): Promise<DisplayInfo[]>;
   /** 무대를 고른 모니터로 옮기고 갱신된 목록을 돌려준다 */
   selectDisplay(id: number): Promise<DisplayInfo[]>;
+  /**
+   * 세션 토큰 보관(safeStorage: Windows DPAPI/macOS 키체인/Linux 시크릿 서비스).
+   * 암호화를 못 쓰는 환경이면 get은 null, set은 false를 돌려준다.
+   * 렌더러 localStorage에는 토큰 원문을 남기지 않는다.
+   */
+  getAuthToken(): Promise<string | null>;
+  setAuthToken(token: string): Promise<boolean>;
+  clearAuthToken(): Promise<void>;
 }
 
 declare global {

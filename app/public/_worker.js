@@ -1,10 +1,35 @@
 // Windows ZIP은 Pages 파일 한도(25MB)를 넘어 조각(/win/win-part-00..06)으로
 // 올려 두고, 다운로드 요청 때 순서대로 이어 붙여 하나의 ZIP으로 흘려보낸다.
 const PARTS = 7;
-const TOTAL = 138359626;
+const TOTAL = 125389008;
+const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // 같은 출처 /api 프록시: 세션 쿠키가 1자 쿠키(httpOnly)가 되고
+    // 토큰 원문이 JS/localStorage에 남지 않는다. 원본 IP는 공유 비밀
+    // (Pages 환경변수 UNM_PROXY_SECRET = 서버 PROXY_SECRET)이 있을 때만
+    // 서명해 넘긴다. 없으면 서버가 프록시 IP 기준으로 속도 제한을 건다.
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      const target = new URL(url.pathname.slice(4) || '/', API_ORIGIN);
+      target.search = url.search;
+      const headers = new Headers(request.headers);
+      headers.delete('host');
+      const clientIp = request.headers.get('CF-Connecting-IP');
+      if (env.UNM_PROXY_SECRET && clientIp) {
+        headers.set('X-UnM-Proxy-Secret', env.UNM_PROXY_SECRET);
+        headers.set('X-UnM-Client-IP', clientIp);
+      } else {
+        headers.delete('X-UnM-Proxy-Secret');
+        headers.delete('X-UnM-Client-IP');
+      }
+      return fetch(target, {
+        method: request.method,
+        headers,
+        body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
+        redirect: 'manual',
+      });
+    }
     if (url.pathname === '/morakmorak-windows.zip') {
       if (request.method === 'HEAD') {
         return new Response(null, { headers: zipHeaders() });

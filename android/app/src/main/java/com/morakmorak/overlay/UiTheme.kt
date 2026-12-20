@@ -18,40 +18,78 @@ import android.widget.TextView
  * - 버튼 위계: 핵심(진한 채움+그림자) > 보조(흰 채움+테두리) > 위험(붉은 테두리)
  */
 internal object UiTheme {
+    /**
+     * 현재 다크 여부. MainActivity/OverlayService가 시작·구성 변경 때
+     * [applyTheme]으로 맞춘다. 색상 상수는 이 값을 보고 라이트/다크를
+     * 고르므로 호출 쪽은 그대로 둔다.
+     */
+    @Volatile
+    var dark: Boolean = false
+        private set
+
+    /** 설정(시스템/라이트/다크)과 기기 구성으로 다크 여부를 정한다. */
+    fun applyTheme(ctx: Context) {
+        val systemDark =
+            (ctx.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        dark = AccessibilityLogic.resolveDark(Prefs.themeMode(ctx), systemDark)
+    }
+
+    private fun pick(light: Int, darkColor: Int): Int = if (dark) darkColor else light
+
     // 배경·카드
-    const val BG: Int = 0xFFF3EDE3.toInt() // 페이지 크림(카드보다 한 단계 어둡게)
-    const val PANEL: Int = 0xFFFFFCF7.toInt()
-    const val CARD: Int = 0xFFFFFCF7.toInt()
-    const val CARD_LAVENDER: Int = 0xFFE3D9F0.toInt() // 강조 카드(기존보다 진하게)
-    const val CARD_CREAM: Int = 0xFFF1E7D8.toInt()
-    const val CARD_BORDER: Int = 0xFFD9C9B4.toInt()
-    const val CARD_LAVENDER_BORDER: Int = 0xFFB7A6D4.toInt()
+    val BG: Int get() = pick(0xFFF3EDE3.toInt(), 0xFF201D27.toInt())
+    val PANEL: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF332E40.toInt())
+    val CARD: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF332E40.toInt())
+    val CARD_LAVENDER: Int get() = pick(0xFFE3D9F0.toInt(), 0xFF4C3F6B.toInt())
+    val CARD_CREAM: Int get() = pick(0xFFF1E7D8.toInt(), 0xFF423A55.toInt())
+    val CARD_BORDER: Int get() = pick(0xFFD9C9B4.toInt(), 0xFF574D6E.toInt())
+    val CARD_LAVENDER_BORDER: Int get() = pick(0xFFB7A6D4.toInt(), 0xFF776A96.toInt())
 
     // 칩·탭
-    const val SELECTED: Int = 0xFF5B4A6E.toInt() // 선택: 진한 라벤더
-    const val SELECTED_BORDER: Int = 0xFF42334F.toInt()
-    const val SELECTED_TINT: Int = 0xFFD8CBEA.toInt() // 셀 선택 배경(진한 옅은 라벤더)
-    const val UNSELECTED: Int = 0xFFF1EAE0.toInt()
-    const val UNSELECTED_BORDER: Int = 0xFFCDBFA9.toInt()
+    val SELECTED: Int get() = pick(0xFF5B4A6E.toInt(), 0xFFCDB6F0.toInt())
+    val SELECTED_BORDER: Int get() = pick(0xFF42334F.toInt(), 0xFFDBC8F5.toInt())
+    val SELECTED_TINT: Int get() = pick(0xFFD8CBEA.toInt(), 0xFF50426A.toInt())
+    val UNSELECTED: Int get() = pick(0xFFF1EAE0.toInt(), 0xFF2C2836.toInt())
+    val UNSELECTED_BORDER: Int get() = pick(0xFFCDBFA9.toInt(), 0xFF6D5F88.toInt())
 
     // 버튼
-    const val PRIMARY: Int = 0xFF5B4A6E.toInt()
-    const val PRIMARY_BORDER: Int = 0xFF42334F.toInt()
-    const val SOFT: Int = 0xFFE9E0F4.toInt()
-    const val SOFT_BORDER: Int = 0xFFB7A6D4.toInt()
-    const val SECONDARY: Int = 0xFFFFFCF7.toInt()
-    const val SECONDARY_BORDER: Int = 0xFFC4B49C.toInt()
-    const val DANGER_BG: Int = 0xFFF8E7E3.toInt()
-    const val DANGER_BORDER: Int = 0xFFD29A90.toInt()
-    const val DANGER_TEXT: Int = 0xFFB3261E.toInt()
+    val PRIMARY: Int get() = pick(0xFF5B4A6E.toInt(), 0xFFCDB6F0.toInt())
+    val PRIMARY_BORDER: Int get() = pick(0xFF42334F.toInt(), 0xFFDBC8F5.toInt())
+    val SOFT: Int get() = pick(0xFFE9E0F4.toInt(), 0xFF423A55.toInt())
+    val SOFT_BORDER: Int get() = pick(0xFFB7A6D4.toInt(), 0xFF776A96.toInt())
+    val SECONDARY: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF332E40.toInt())
+    val SECONDARY_BORDER: Int get() = pick(0xFFC4B49C.toInt(), 0xFF6D5F88.toInt())
+    val DANGER_BG: Int get() = pick(0xFFF8E7E3.toInt(), 0xFF45302B.toInt())
+    val DANGER_BORDER: Int get() = pick(0xFFD29A90.toInt(), 0xFF8A5A4E.toInt())
+    val DANGER_TEXT: Int get() = pick(0xFFB3261E.toInt(), 0xFFF0B8AC.toInt())
 
     // 글자·입력
-    const val TEXT: Int = 0xFF2E2A24.toInt()
-    const val MUTED: Int = 0xFF665C4F.toInt()
-    const val ACCENT: Int = 0xFF5B4A6E.toInt()
-    const val ON_SELECTED: Int = 0xFFFFFCF7.toInt()
-    const val INPUT_BG: Int = 0xFFFFFCF7.toInt()
-    const val INPUT_BORDER: Int = 0xFFC4B49C.toInt()
+    val TEXT: Int get() = pick(0xFF2E2A24.toInt(), 0xFFF4EFE7.toInt())
+    val MUTED: Int get() = pick(0xFF665C4F.toInt(), 0xFFC2B7A9.toInt())
+    val ACCENT: Int get() = pick(0xFF5B4A6E.toInt(), 0xFFCDB6F0.toInt())
+    val ON_SELECTED: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF2B2139.toInt())
+    val INPUT_BG: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF2C2836.toInt())
+    val INPUT_BORDER: Int get() = pick(0xFFC4B49C.toInt(), 0xFF6D5F88.toInt())
+
+    /**
+     * 글자 크기 배율을 뷰 트리 전체에 곱한다. TextView 기본 단위가
+     * sp라 기기 글자 크기는 이미 반영되고, 이 배율은 그 위에 얹힌다.
+     * 새로 만든 트리에 한 번만 부른다(재호출하면 겹쳐 커진다).
+     */
+    fun applyTextScale(root: View, scale: Float) {
+        if (scale == 1f) return
+        if (root is TextView) {
+            root.setTextSize(
+                android.util.TypedValue.COMPLEX_UNIT_PX,
+                root.textSize * scale,
+            )
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) applyTextScale(root.getChildAt(i), scale)
+        }
+    }
 
     /**
      * 클리핑 규칙(근본 수정): 모든 컨테이너가 clip을 유지한다.
@@ -116,7 +154,7 @@ internal object UiTheme {
     ): LayerDrawable {
         val shadow = GradientDrawable().apply {
             cornerRadius = dp(radiusDp).toFloat()
-            setColor(0x2E4A3B2A)
+            setColor(if (dark) 0x66000000 else 0x2E4A3B2A)
         }
         val main = roundBg(fill, stroke, radiusDp, strokeDp)
         return LayerDrawable(arrayOf(shadow, main)).apply {

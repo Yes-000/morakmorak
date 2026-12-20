@@ -9,11 +9,22 @@ android {
         applicationId "com.morakmorak.overlay"
         minSdk 26
         targetSdk 34
-        versionCode 49
-        versionName "0.14.20"
+        versionCode 50
+        versionName "0.14.21"
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {}
+
+// 단위 테스트는 JUnit이 아니라 각 테스트 파일의 main() 실행 방식이다.
+// assemble 전에 run-unit-tests.sh로 전부 실행하고, 실패하면 빌드를 멈춘다.
+tasks.register("runUnitTests", Exec) {
+    dependsOn "compileDebugKotlin"
+    workingDir = rootProject.projectDir
+    commandLine "./run-unit-tests.sh",
+        "app/build/tmp/kotlin-classes/debug"
+}
+tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" }
+    .configureEach { dependsOn "runUnitTests" }

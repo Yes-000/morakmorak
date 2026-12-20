@@ -3,9 +3,12 @@
 // 데스크톱 지원 범위: 이메일 로그인(Account.tsx), 서버 그룹
 // 만들기·가입·나가기·삭제·표시·그룹코드(ServerGroups.tsx),
 // 닉네임·활동 공유 동기화, 선택한 서버 그룹으로의 커졌다 작아지기·
-// 파일 첨부 전송. 서버 채팅 수신(폴링)과 실시간 친구 무대는 아직
-// 데스크톱에 없다 — 받은 파일·메시지는 웹/앱에서 확인한다.
-// 토큰은 렌더러 localStorage에 보관한다. 캐릭터 위치는 보내지 않는다.
+// 파일 첨부 전송, 서버 이벤트 수신 폴링(채팅 기록·앱 밖 알림).
+// 실시간 친구 무대 재생은 아직 데스크톱에 없어, 받은 채팅은 기록과
+// 알림으로 알리고 파일 본문은 웹/앱에서 확인한다.
+// 토큰은 메인 프로세스 safeStorage(OS 키체인/DPAPI)에 암호화 보관하고
+// 렌더러는 메모리 캐시만 든다. localStorage 평문 보관은 폐지했다.
+// 캐릭터 위치는 보내지 않는다.
 
 import {
   normalizeAppliedCustomCharacter,
@@ -54,12 +57,57 @@ export interface ServerGroup {
   members: ServerGroupMember[];
 }
 
+// 토큰 원본은 safeStorage, 렌더러는 메모리 캐시만. initAuthToken 전에는
+// 구버전 localStorage 값을 임시로 읽어 로그인 상태가 깜빡이지 않게 하고,
+// init이 끝나면 마이그레이션 후 localStorage 원문을 지운다.
+let tokenCache: string | null = null;
+let tokenInitDone = false;
+
 export function loadToken(): string | null {
+  if (tokenCache) return tokenCache;
+  if (tokenInitDone) return null;
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
   }
+}
+
+/** 앱 시작 시 1회: safeStorage에서 토큰을 읽고 구버전 평문을 옮긴다. */
+export async function initAuthToken(): Promise<boolean> {
+  const bridge = typeof window !== 'undefined' ? window.morak : undefined;
+  let legacy: string | null = null;
+  try { legacy = localStorage.getItem(TOKEN_KEY); } catch { /* 무시 */ }
+  try {
+    tokenCache = bridge ? await bridge.getAuthToken() : null;
+    if (!tokenCache && legacy) {
+      // 구버전 평문 마이그레이션. safeStorage에 못 넣으면 메모리만 쓴다.
+      tokenCache = legacy;
+      if (bridge) await bridge.setAuthToken(legacy).catch(() => false);
+    }
+  } catch {
+    tokenCache = legacy;
+  }
+  tokenInitDone = true;
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
+  return Boolean(tokenCache);
+}
+
+/** 로그인 성공 시 토큰 저장. safeStorage 불가 환경이면 메모리만(재시작 시 재로그인). */
+export async function saveAuthToken(token: string): Promise<void> {
+  tokenCache = token;
+  tokenInitDone = true;
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
+  const bridge = typeof window !== 'undefined' ? window.morak : undefined;
+  if (bridge) await bridge.setAuthToken(token).catch(() => false);
+}
+
+export async function clearAuthToken(): Promise<void> {
+  tokenCache = null;
+  tokenInitDone = true;
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
+  const bridge = typeof window !== 'undefined' ? window.morak : undefined;
+  if (bridge) await bridge.clearAuthToken().catch(() => undefined);
 }
 
 export function isLoggedIn(): boolean {
@@ -711,4 +759,80 @@ export async function fetchMyAppliedCharacter(): Promise<AppliedCustomCharacter 
   const user =
     r.user && typeof r.user === 'object' ? (r.user as Record<string, unknown>) : {};
   return normalizeAppliedCustomCharacter(user.customCharacter);
+}
+
+// ---------- 서버 이벤트 수신 폴링 ----------
+
+const EVENT_CURSOR_KEY = 'morakmorak:event-cursor';
+
+export interface ServerEvent {
+  id: number;
+  fromId: string;
+  fromName: string;
+  type: string;
+  body: string | null;
+  groupId: string | null;
+  groupName: string | null;
+  attachmentName: string | null;
+  createdAt: number;
+}
+
+/**
+ * 내게 온 이벤트를 커서 이후로 가져온다. 첫 폴링은 과거 이벤트를
+ * 재생·알림하지 않도록 커서만 최신으로 맞추고 빈 배열을 돌려준다.
+ */
+export async function pollServerEvents(): Promise<ServerEvent[]> {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(EVENT_CURSOR_KEY);
+  } catch {
+    /* 무시 */
+  }
+  if (stored === null) {
+    const init = (await call('/events?since=latest')) as { cursor?: unknown };
+    try {
+      localStorage.setItem(
+        EVENT_CURSOR_KEY,
+        String(typeof init.cursor === 'number' ? init.cursor : 0),
+      );
+    } catch {
+      /* 무시 */
+    }
+    return [];
+  }
+  const since = Number(stored) || 0;
+  const r = (await call(`/events?since=${since}`)) as {
+    events?: Record<string, unknown>[];
+  };
+  const events: ServerEvent[] = (r.events ?? [])
+    .filter((e) => typeof e.id === 'number')
+    .map((e) => {
+      const att =
+        e.attachment && typeof e.attachment === 'object'
+          ? (e.attachment as Record<string, unknown>)
+          : null;
+      return {
+        id: e.id as number,
+        fromId: typeof e.from_id === 'string' ? e.from_id : '',
+        fromName: typeof e.from_name === 'string' ? e.from_name : '친구',
+        type: typeof e.type === 'string' ? e.type : '',
+        body: typeof e.body === 'string' ? e.body : null,
+        groupId: typeof e.group_id === 'string' ? e.group_id : null,
+        groupName: typeof e.group_name === 'string' ? e.group_name : null,
+        attachmentName:
+          att && typeof att.fileName === 'string' ? att.fileName : null,
+        createdAt: typeof e.created_at === 'number' ? e.created_at : Date.now(),
+      };
+    });
+  if (events.length > 0) {
+    try {
+      localStorage.setItem(
+        EVENT_CURSOR_KEY,
+        String(events[events.length - 1].id),
+      );
+    } catch {
+      /* 무시 */
+    }
+  }
+  return events;
 }

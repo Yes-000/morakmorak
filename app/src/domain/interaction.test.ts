@@ -27,15 +27,15 @@ describe('상호작용 이벤트 생성', () => {
       origin: 'gesture',
     });
 
-    const grow = createInteractionEvent({ type: 'grow', to: 'guest', origin: 'menu' });
+    const grow = createInteractionEvent({ type: 'grow', to: 'resident-서연', origin: 'menu' });
     expect(grow.from).toBe('me');
     expect(grow.id).toBeTruthy();
     expect(Number.isNaN(Date.parse(grow.at))).toBe(false);
   });
 
   it('id를 주지 않으면 매번 다른 id가 생긴다', () => {
-    const a = createInteractionEvent({ type: 'ball', to: 'guest', origin: 'gesture' });
-    const b = createInteractionEvent({ type: 'ball', to: 'guest', origin: 'gesture' });
+    const a = createInteractionEvent({ type: 'ball', to: 'resident-서연', origin: 'gesture' });
+    const b = createInteractionEvent({ type: 'ball', to: 'resident-서연', origin: 'gesture' });
     expect(a.id).not.toBe(b.id);
   });
 });
@@ -68,7 +68,7 @@ describe('로컬 outbox (morakmorak:interaction-outbox:v1)', () => {
       enqueueInteraction(
         createInteractionEvent({
           type: 'ball',
-          to: 'guest',
+          to: 'resident-서연',
           origin: 'gesture',
           id: `evt-${i}`,
         }),
@@ -87,8 +87,8 @@ describe('로컬 outbox (morakmorak:interaction-outbox:v1)', () => {
     store.set(
       INTERACTION_OUTBOX_KEY,
       JSON.stringify([
-        { id: 'x', type: 'poke', from: 'me', to: 'guest', at: '2026-12-19T00:00:00.000Z', origin: 'gesture' },
-        createInteractionEvent({ type: 'grow', to: 'guest', origin: 'menu', id: 'ok' }),
+        { id: 'x', type: 'poke', from: 'me', to: 'resident-서연', at: '2026-12-19T00:00:00.000Z', origin: 'gesture' },
+        createInteractionEvent({ type: 'grow', to: 'resident-서연', origin: 'menu', id: 'ok' }),
       ]),
     );
     expect(loadInteractionOutbox().map((e) => e.id)).toEqual(['ok']);

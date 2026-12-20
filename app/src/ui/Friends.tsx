@@ -19,14 +19,6 @@ import {
 } from './prefs';
 import type { AuthUser, ServerGroup } from '../application/api';
 import { Groups, type GroupsChange } from './Groups';
-import {
-  GUEST_MESSAGE_MAX,
-  guestArrivalLabel,
-  makeGuestCardCode,
-  parseGuestCard,
-  type GuestCard,
-  type GuestStay,
-} from '../domain/guest';
 
 export function Friends(props: {
   state: AppState;
@@ -36,8 +28,6 @@ export function Friends(props: {
   onPrefs: (patch: Partial<Prefs>) => void;
   onSetProfile: (name: string, cushionColor: string) => void;
   showToast: (msg: string) => void;
-  guest: GuestStay | null;
-  onAcceptGuest: (card: GuestCard) => void;
   /** 실제 친구 그룹(서버). 로그인·목록 상태는 App이 들고 무대와 공유한다. */
   authUser: AuthUser | null;
   groups: ServerGroup[];
@@ -56,10 +46,6 @@ export function Friends(props: {
   const [name, setName] = useState(state.profile.name);
   const [message, setMessage] = useState<string>(INVITE_MESSAGE_PRESETS[0]);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
-  const [guestMessage, setGuestMessage] = useState('옆자리에 잠깐 앉아 있어요');
-  const [guestLink, setGuestLink] = useState<string | null>(null);
-  const [guestCodeInput, setGuestCodeInput] = useState('');
-  const [pendingGuest, setPendingGuest] = useState<GuestCard | null>(null);
   const groupsSectionRef = useRef<HTMLDivElement>(null);
   const [groupsHighlight, setGroupsHighlight] = useState(false);
 
@@ -99,7 +85,7 @@ export function Friends(props: {
             {props.authUser
               ? props.groups.length > 0
                 ? `내 그룹 ${props.groups.length}개 · 표시를 켜면 무대에서 만나요`
-                : '그룹을 만들거나 그룹코드로 가입해 무대에서 만나요'
+                : '그룹을 만들어 그룹코드를 보내거나, 받은 코드로 가입해요'
               : '로그인하면 실제 친구와 그룹을 만들어 무대에서 만나요'}
           </span>
         </span>
@@ -292,113 +278,6 @@ export function Friends(props: {
         </div>
         </>
       )}
-      <h2>손님 캐릭터 카드</h2>
-      <div className="card">
-        <p>
-          내 캐릭터 종류·색·이름·한마디만 담긴 카드를 보내면, 받은 사람
-          무대에 손님으로 하루 머물러요. 기록·활동 정보는 절대
-          들어가지 않아요.
-        </p>
-        {props.guest && (
-          <p className="hint block">
-            지금 무대에는 {props.guest.name}님이 {guestArrivalLabel(props.guest)}으로
-            머무는 중이에요.
-          </p>
-        )}
-        <span className="cell-label">한마디 (최대 {GUEST_MESSAGE_MAX}자)</span>
-        <input
-          className="text-input"
-          value={guestMessage}
-          maxLength={GUEST_MESSAGE_MAX}
-          onChange={(e) => setGuestMessage(e.target.value)}
-        />
-        <button
-          className="primary"
-          onClick={() => {
-            const code = makeGuestCardCode({
-              variant: props.prefs.variant,
-              color: state.profile.cushionColor,
-              name: name.trim() || state.profile.name.trim() || '옆자리 친구',
-              message: guestMessage,
-            });
-            if (!code) {
-              props.showToast('카드를 만들지 못했어요. 이름과 색을 확인해주세요.');
-              return;
-            }
-            setGuestLink(buildLink(`guest=${encodeURIComponent(code)}`));
-          }}
-        >
-          손님 카드 링크 만들기
-        </button>
-        {guestLink && (
-          <>
-            <input
-              className="text-input link-input"
-              readOnly
-              value={guestLink}
-              onFocus={(e) => e.target.select()}
-            />
-            <button className="sub-btn wide" onClick={() => copy(guestLink, '손님 카드 링크')}>
-              손님 카드 링크 복사
-            </button>
-          </>
-        )}
-        <span className="cell-label">받은 손님 카드 코드 붙여넣기</span>
-        <textarea
-          className="text-input code-input"
-          value={guestCodeInput}
-          rows={2}
-          placeholder="MORAK-GUEST.…"
-          onChange={(e) => setGuestCodeInput(e.target.value)}
-        />
-        <button
-          className="sub-btn wide"
-          onClick={() => {
-            const card = parseGuestCard(guestCodeInput);
-            if (!card) {
-              props.showToast('손님 카드를 읽지 못했어요. 코드 전체를 붙여넣었는지 확인해주세요.');
-              return;
-            }
-            setPendingGuest(card);
-          }}
-        >
-          카드 확인하기
-        </button>
-        {pendingGuest && (
-          <div className="guest-confirm">
-            <Character
-              bare
-              label={pendingGuest.name}
-              size={56}
-              bodyColor={pendingGuest.color}
-              variant={pendingGuest.variant}
-              swirl={false}
-            />
-            <p>
-              {pendingGuest.name}님 · “{pendingGuest.message || '옆자리에 잠깐 앉아 있어요'}”
-            </p>
-            <p className="hint block">
-              무대에 앉히기 전에 확인하는 화면이에요. 받아들이면 하루 동안 머물러요.
-            </p>
-            <div className="sub-row">
-              <button
-                className="sub-btn"
-                onClick={() => {
-                  props.onAcceptGuest(pendingGuest);
-                  setPendingGuest(null);
-                  setGuestCodeInput('');
-                }}
-              >
-                무대에 앉히기
-              </button>
-              <button className="sub-btn" onClick={() => setPendingGuest(null)}>
-                받지 않기
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
       <div
         ref={groupsSectionRef}
         id="real-groups"

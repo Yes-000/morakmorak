@@ -162,6 +162,8 @@ export function Onboarding(props: {
                 </span>
                 <span className="hint block">
                   친구·동료·연인·가족과 옆자리에서 채팅하고 응원해요.
+                  시작한 뒤 그룹을 만들어 그룹코드를 보내면 친구가
+                  옆자리에 앉아요.
                 </span>
               </span>
               <span className="mode-chevron" aria-hidden="true"><LineIcon name="chevronRight" size={20} /></span>

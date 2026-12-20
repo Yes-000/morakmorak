@@ -5,7 +5,24 @@
 //   + 서버 시크릿 PEPPER. 평문/원문 토큰은 DB에 저장하지 않는다(해시만).
 // - 세션: 32바이트 무작위 토큰, DB에는 SHA-256 해시, 30일 만료, 로그아웃 시 폐기.
 // - 모든 SQL은 파라미터 바인딩(?). 문자열 결합 쿼리 없음 → SQL 인젝션 차단.
-// - 인증은 Authorization: Bearer 헤더만 사용(쿠키 없음) → CSRF 표면 없음.
+// - 인증은 Authorization: Bearer(앱/데스크톱) 또는 httpOnly 세션 쿠키(웹).
+//   웹은 같은 출처 /api 프록시(Pages _worker.js)를 거쳐 쿠키가 1자 쿠키가
+//   되고, 토큰 원문은 JS가 읽을 수 없다(localStorage 보관 폐지).
+//   쿠키 인증은 X-UnM-Client 헤더나 허용 Origin이 있을 때만 인정해
+//   교차 사이트 폼 CSRF를 막는다(폼은 커스텀 헤더를 못 붙인다).
+// - 이메일 인증/비밀번호 재설정 메일은 선택 연동이다. RESEND_API_KEY와
+//   MAIL_FROM이 있을 때만 발송하고(무료 티어, 도메인 인증은 사용자 설정),
+//   없으면 가입 시 발급하는 복구 코드가 재설정의 본선이다. 메일 토큰은
+//   해시만 저장하는 1회용(인증 24시간/재설정 1시간)이다.
+// - 기록 백업(/me/backup)은 AES-256-GCM 암호문으로만 저장한다. 키는
+//   BACKUP_ENCRYPTION_KEY(선택) 또는 PEPPER에서 유도하고, 구버전 평문 행은
+//   조회 시점에 암호문으로 지연 마이그레이션한다. DB 덤프 유출 시 평문이
+//   드러나지 않는 것이 목적이며, 서버 자체가 뚫리면 복호화되므로
+//   종단간 암호화는 아니다(그건 복구 패스프레이즈 설계가 따로 필요).
+// - 차단 정책: 차단 관계(양방향)의 기존 채팅/파일/공 이벤트는 조회에서
+//   숨긴다(삭제 아님). 첨부 다운로드도 404. 차단을 풀면 보관 기간 안의
+//   이벤트는 다시 보인다. 이미 기기에 저장된 로컬 채팅 기록은 클라이언트
+//   정책 영역이라 서버가 지우지 않는다.
 // - 개수 기록은 기본 비공개. 친구별 share_grants 동의가 있을 때만 조회 가능.
 //   공유를 끄면 즉시 차단된다(조회 시점에 검사).
 // - 캐릭터 위치/드래그는 서버로 보내지 않는다(로컬 전용).
@@ -50,9 +67,24 @@
 //                        순서가 반대면 KOE010으로 로그인이 막힌다(SETUP.md 참고).
 //   GOOGLE_CLIENT_ID     선택. 없으면 구글 로그인 비활성.
 //   GOOGLE_CLIENT_SECRET 선택.
+//   RESEND_API_KEY       선택. MAIL_FROM과 함께 있을 때만 인증/재설정 메일 발송.
+//   MAIL_FROM            선택. 발신 주소(인증된 도메인). 예: UnM <no-reply@도메인>
+//   MAIL_APP_URL         선택. 메일 링크 기준 주소(기본 https://morakmorak.pages.dev)
+//   BACKUP_ENCRYPTION_KEY 선택. 백업 암호화 전용 키. 없으면 PEPPER에서 유도.
+//                        바꾸면 기존 백업을 복호화할 수 없으니 교체 시 주의.
+//   PROXY_SECRET         선택. Pages /api 프록시가 원본 IP를 서명해 넘길 때
+//                        쓰는 공유 비밀. 없으면 프록시 경유 요청의 IP 속도
+//                        제한이 프록시 IP 기준으로 뭉칠 수 있다(OPS.md).
 // 바인딩: DB (D1)
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+const SESSION_COOKIE = 'unm_session';
+const EMAIL_VERIFY_TTL_MS = 24 * 3600 * 1000;
+const EMAIL_RESET_TTL_MS = 3600 * 1000;
+// 메일 발송 남용 방지: 같은 이메일+IP에서 1시간에 3회까지만 실제 발송.
+// 초과해도 응답은 같은 202라 계정 존재/제한 여부를 드러내지 않는다.
+const MAIL_SEND_MAX_PER_HOUR = 3;
+const BACKUP_CIPHER_PREFIX = 'enc:v1:';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const EXCHANGE_TTL_MS = 2 * 60 * 1000;
 const PBKDF2_ITERATIONS = 100_000; // Workers WebCrypto 상한
@@ -160,6 +192,160 @@ async function verifyPassword(password, pepper, stored) {
   return timingSafeEqual(candidate, stored);
 }
 
+// 복구 코드: 헷갈리는 문자(0/O, 1/I/L)를 뺀 20자(약 99비트)를 4자씩 끊어
+// 보여준다. 저장은 정규화(하이픈/공백 제거, 대문자)한 값의 해시만.
+// 구버전 16자 코드도 정규화가 같아 그대로 동작한다.
+const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newRecoveryCode() {
+  let raw = '';
+  while (raw.length < 20) {
+    // 248=31*8 이상 바이트는 버려 모듈로 편향을 없앤다.
+    for (const b of crypto.getRandomValues(new Uint8Array(32))) {
+      if (b < 248 && raw.length < 20) raw += RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length];
+    }
+  }
+  return raw.replace(/(.{4})(?=.)/g, '$1-');
+}
+function normalizeRecoveryCode(v) {
+  return String(v).replace(/[\s-]/g, '').toUpperCase();
+}
+async function recoveryHash(code, pepper) {
+  return sha256Hex(normalizeRecoveryCode(code) + '\0' + pepper);
+}
+
+// ---------- 메일 (선택 연동, 없으면 복구 코드가 본선) ----------
+function mailConfigured(env) {
+  return Boolean(env.RESEND_API_KEY && env.MAIL_FROM);
+}
+// 발송 실패는 조용히 false. 주소/토큰을 로그에 남기지 않는다.
+async function sendMail(env, to, subject, text) {
+  if (!mailConfigured(env)) return false;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        Authorization: 'Bearer ' + env.RESEND_API_KEY,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text }),
+    });
+    return res.ok;
+  } catch { return false; }
+}
+function mailAppUrl(env) {
+  const raw = String(env.MAIL_APP_URL ?? 'https://morakmorak.pages.dev').replace(/\/$/, '');
+  return /^https:\/\/[^\s]+$/.test(raw) ? raw : 'https://morakmorak.pages.dev';
+}
+// purpose별 최신 토큰 1개만 유효하게 발급하고 원문 토큰을 돌려준다(해시만 저장).
+async function issueEmailToken(db, userId, purpose, ttlMs) {
+  const token = randomToken(32);
+  const now = Date.now();
+  await db.prepare('DELETE FROM email_tokens WHERE user_id = ? AND purpose = ?')
+    .bind(userId, purpose).run();
+  await db.prepare(
+    'INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(await sha256Hex(token), userId, purpose, now + ttlMs, now).run();
+  return token;
+}
+// 1회용 소비: 유효하면 user_id, 아니면 null. 쓴 토큰/만료 토큰은 지운다.
+async function consumeEmailToken(db, token, purpose) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 200) return null;
+  const hash = await sha256Hex(token);
+  const row = await db.prepare(
+    'SELECT user_id, expires_at FROM email_tokens WHERE token_hash = ? AND purpose = ?')
+    .bind(hash, purpose).first();
+  await db.prepare('DELETE FROM email_tokens WHERE token_hash = ?').bind(hash).run();
+  if (!row || row.expires_at < Date.now()) return null;
+  return row.user_id;
+}
+async function sendVerificationMail(env, db, user) {
+  if (!mailConfigured(env) || !user.email) return false;
+  const token = await issueEmailToken(db, user.id, 'verify', EMAIL_VERIFY_TTL_MS);
+  const link = `${mailAppUrl(env)}/?verify_token=${encodeURIComponent(token)}`;
+  return sendMail(env, user.email, '[UnM] 이메일 인증을 완료해 주세요',
+    `UnM 이메일 인증 링크예요. 24시간 안에 눌러 주세요.\n\n${link}\n\n본인이 가입한 게 아니면 무시해 주세요.`);
+}
+async function sendResetMail(env, db, user) {
+  if (!mailConfigured(env) || !user.email) return false;
+  const token = await issueEmailToken(db, user.id, 'reset', EMAIL_RESET_TTL_MS);
+  const link = `${mailAppUrl(env)}/?reset_token=${encodeURIComponent(token)}`;
+  return sendMail(env, user.email, '[UnM] 비밀번호 재설정 링크예요',
+    `UnM 비밀번호 재설정 링크예요. 1시간 안에 눌러 새 비밀번호를 정해 주세요.\n\n${link}\n\n본인이 요청한 게 아니면 무시해 주세요. 비밀번호는 바뀌지 않아요.`);
+}
+
+// ---------- 기록 백업 암호화 (AES-256-GCM, 사용자 id를 AAD로 묶음) ----------
+async function backupKey(env) {
+  const material = env.BACKUP_ENCRYPTION_KEY || env.PEPPER;
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode('unm-backup-v1\0' + material));
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function encryptBackup(env, userId, plain) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode(userId) },
+    await backupKey(env), enc.encode(plain));
+  return BACKUP_CIPHER_PREFIX + b64url(iv) + ':' + b64url(ct);
+}
+// 암호문이 아니면 null(구버전 평문으로 취급). 복호화 실패도 null이라
+// 호출 쪽이 평문 마이그레이션과 키 교체 사고를 구분해야 한다.
+async function decryptBackup(env, userId, stored) {
+  if (!stored.startsWith(BACKUP_CIPHER_PREFIX)) return null;
+  const parts = stored.slice(BACKUP_CIPHER_PREFIX.length).split(':');
+  if (parts.length !== 2) return null;
+  try {
+    const pt = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: fromB64url(parts[0]), additionalData: enc.encode(userId) },
+      await backupKey(env), fromB64url(parts[1]));
+    return dec.decode(pt);
+  } catch { return null; }
+}
+
+// ---------- 웹 세션 쿠키 ----------
+function sessionCookieHeader(token) {
+  return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; ` +
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+}
+function clearSessionCookieHeader() {
+  return `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+}
+function cookieToken(request) {
+  const raw = request.headers.get('Cookie') ?? '';
+  for (const part of raw.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === SESSION_COOKIE) {
+      const value = rest.join('=').trim();
+      return value.length >= 20 && value.length <= 200 ? value : null;
+    }
+  }
+  return null;
+}
+// 쿠키 인증은 커스텀 헤더나 허용 Origin이 있을 때만 인정한다(CSRF 방지).
+// Bearer는 헤더 자체가 교차 사이트 폼으로 붙일 수 없어 그대로 인정한다.
+function requestToken(request, origin) {
+  const header = request.headers.get('Authorization') ?? '';
+  if (header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    return token.length >= 20 && token.length <= 200 ? token : null;
+  }
+  if (request.headers.get('X-UnM-Client') || (origin && ALLOWED_ORIGINS.has(origin))) {
+    return cookieToken(request);
+  }
+  return null;
+}
+function wantsSessionCookie(request) {
+  return request.headers.get('X-Session-Cookie') === '1';
+}
+// 로그인 응답: 쿠키를 원하는 웹 클라이언트에게는 토큰 원문을 본문에 싣지
+// 않는다(JS가 읽을 수 있는 곳에 토큰이 남지 않게). 앱/데스크톱은 기존대로.
+function sessionResponse(status, token, user, origin, request, extra = {}) {
+  if (wantsSessionCookie(request)) {
+    return json(status, { user, ...extra }, origin,
+      { 'Set-Cookie': sessionCookieHeader(token) });
+  }
+  return json(status, { token, user, ...extra }, origin);
+}
+
 function securityHeaders(origin) {
   const h = {
     'Content-Type': 'application/json; charset=utf-8',
@@ -176,8 +362,10 @@ function securityHeaders(origin) {
   }
   return h;
 }
-function json(status, body, origin) {
-  return new Response(JSON.stringify(body), { status, headers: securityHeaders(origin) });
+function json(status, body, origin, extraHeaders) {
+  const headers = securityHeaders(origin);
+  if (extraHeaders) Object.assign(headers, extraHeaders);
+  return new Response(JSON.stringify(body), { status, headers });
 }
 function fail(status, code, origin) {
   // 내부 정보 없는 고정 오류 코드만 반환
@@ -278,13 +466,11 @@ async function createSession(db, userId) {
     .bind(await sha256Hex(token), userId, now, now + SESSION_TTL_MS).run();
   return token;
 }
-async function authUser(db, request) {
-  const header = request.headers.get('Authorization') ?? '';
-  if (!header.startsWith('Bearer ')) return null;
-  const token = header.slice(7).trim();
-  if (token.length < 20 || token.length > 200) return null;
+async function authUser(db, request, origin) {
+  const token = requestToken(request, origin);
+  if (!token) return null;
   const row = await db.prepare(
-    `SELECT u.id, u.email, u.display_name, u.friend_code, u.status, u.last_active_at,
+    `SELECT u.id, u.email, u.email_verified_at, u.display_name, u.friend_code, u.status, u.last_active_at,
        u.character_variant, u.character_color, u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url,
        u.custom_character_source, u.custom_character_id,
        ${CUSTOM_CHARACTER_JOIN_COLUMNS}, s.expires_at
@@ -315,6 +501,9 @@ function publicUser(row) {
   const detailShare = row.activity_detail_share === 1;
   return {
     id: row.id, email: row.email ?? null, name: row.display_name, displayName: row.display_name,
+    // 이메일 소유 확인 여부. 미확인도 로그인은 막지 않는다(기존 사용자 보호).
+    // 재설정 메일 링크를 밟으면 그 시점에 확인된 것으로 친다.
+    emailVerified: Boolean(row.email_verified_at),
     friendCode: row.friend_code,
     characterVariant: row.character_variant ?? 'cushion',
     characterColor: row.character_color ?? '#F3E5C8',
@@ -1385,7 +1574,12 @@ async function oauthCallback(request, env, provider, origin) {
 export async function handle(request, env) {
   const url = new URL(request.url);
   const origin = request.headers.get('Origin');
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  // Pages /api 프록시 경유 시 원본 IP는 공유 비밀(PROXY_SECRET)이 맞을 때만
+  // 믿는다. 직접 호출자가 X-UnM-Client-IP를 위조해 속도 제한을 피하지 못하게.
+  const proxyIp = env.PROXY_SECRET &&
+    timingSafeEqual(request.headers.get('X-UnM-Proxy-Secret') ?? '', env.PROXY_SECRET)
+    ? request.headers.get('X-UnM-Client-IP') : null;
+  const ip = proxyIp || request.headers.get('CF-Connecting-IP') || 'unknown';
   const db = env.DB;
   if (!env.PEPPER || env.PEPPER.length < 16) return fail(503, 'server_not_configured', origin);
   if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
@@ -1395,10 +1589,11 @@ export async function handle(request, env) {
     const h = securityHeaders(origin);
     h['Access-Control-Allow-Methods'] = 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS';
     h['Access-Control-Allow-Headers'] =
-      'Authorization, Content-Type, Range, If-Range, X-File-Name, X-Mime-Type, X-Group-Id, X-Recipient-Id';
+      'Authorization, Content-Type, Range, If-Range, X-File-Name, X-Mime-Type, X-Group-Id, X-Recipient-Id, X-Platform, X-App-Version, X-UnM-Client, X-Session-Cookie';
     h['Access-Control-Expose-Headers'] =
       'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, ETag';
     h['Access-Control-Max-Age'] = '600';
+    if (origin && ALLOWED_ORIGINS.has(origin)) h['Access-Control-Allow-Credentials'] = 'true';
     return new Response(null, { status: 204, headers: h });
   }
   const path = url.pathname;
@@ -1414,6 +1609,8 @@ export async function handle(request, env) {
         email: true,
         kakao: !!providerConfig(env, 'kakao'),
         google: !!providerConfig(env, 'google'),
+        // 메일 연동 여부. false면 인증/재설정 메일 대신 복구 코드가 본선이다.
+        emailMail: mailConfigured(env),
       }, origin);
     }
 
@@ -1447,7 +1644,7 @@ export async function handle(request, env) {
         return fail(429, 'login_locked', origin);
       }
       const user = await db.prepare('SELECT id, recovery_hash FROM users WHERE email = ?').bind(email).first();
-      const codeHash = await sha256Hex(body.recoveryCode.trim().toUpperCase() + '\0' + env.PEPPER);
+      const codeHash = await recoveryHash(body.recoveryCode, env.PEPPER);
       if (!user || !user.recovery_hash || !timingSafeEqual(codeHash, user.recovery_hash)) {
         if (!attempt || now - attempt.window_start >= LOGIN_WINDOW_MS) {
           await db.prepare(
@@ -1459,13 +1656,68 @@ export async function handle(request, env) {
         return fail(401, 'invalid_recovery_code', origin);
       }
       // 재설정 시 복구 코드도 새로 발급하고 기존 세션 전부 폐기
-      const newRecovery = randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase();
+      const newRecovery = newRecoveryCode();
       await db.prepare('UPDATE users SET pw_hash = ?, recovery_hash = ? WHERE id = ?')
         .bind(await hashPassword(body.newPassword, env.PEPPER),
-          await sha256Hex(newRecovery + '\0' + env.PEPPER), user.id).run();
+          await recoveryHash(newRecovery, env.PEPPER), user.id).run();
       await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+      await db.prepare('DELETE FROM email_tokens WHERE user_id = ?').bind(user.id).run();
       await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(attemptKey).run();
       return json(200, { ok: true, recoveryCode: newRecovery }, origin);
+    }
+
+    // 이메일 인증 링크 확정(1회용 토큰). 메일 미연동이면 토큰 자체가 없다.
+    if (method === 'POST' && path === '/auth/email-verification/confirm') {
+      const body = await readJsonBody(request);
+      const userId = body ? await consumeEmailToken(db, body.token, 'verify') : null;
+      if (!userId) return fail(401, 'invalid_token', origin);
+      await db.prepare('UPDATE users SET email_verified_at = ? WHERE id = ?')
+        .bind(Date.now(), userId).run();
+      return json(200, { ok: true }, origin);
+    }
+
+    // 비밀번호 재설정 메일 요청: 계정 존재 여부와 무관하게 항상 같은 202.
+    // 실제 발송은 메일 연동 + 계정 존재 + 시간당 상한 안에서만 한다.
+    if (method === 'POST' && path === '/auth/password-reset/request') {
+      const body = await readJsonBody(request);
+      if (body && validEmail(body.email) && mailConfigured(env)) {
+        const email = body.email.trim().toLowerCase();
+        const key = await sha256Hex('mail-reset|' + email + '|' + ip);
+        const now = Date.now();
+        const attempt = await db.prepare('SELECT count, window_start FROM login_attempts WHERE key = ?')
+          .bind(key).first();
+        const inWindow = attempt && now - attempt.window_start < 3600_000;
+        if (!inWindow || attempt.count < MAIL_SEND_MAX_PER_HOUR) {
+          if (!inWindow) {
+            await db.prepare(
+              'INSERT INTO login_attempts (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start')
+              .bind(key, now).run();
+          } else {
+            await db.prepare('UPDATE login_attempts SET count = count + 1 WHERE key = ?').bind(key).run();
+          }
+          const user = await db.prepare(
+            'SELECT id, email FROM users WHERE email = ? AND pw_hash IS NOT NULL').bind(email).first();
+          if (user) await sendResetMail(env, db, user);
+        }
+      }
+      return json(202, { ok: true }, origin);
+    }
+
+    // 재설정 링크 확정: 비밀번호 교체 + 복구 코드 재발급 + 전 세션 폐기.
+    // 링크를 밟았다는 것 자체가 이메일 소유 확인이라 인증 완료로도 친다.
+    if (method === 'POST' && path === '/auth/password-reset/confirm') {
+      const body = await readJsonBody(request);
+      if (!body || !validPassword(body.newPassword)) return fail(400, 'invalid_input', origin);
+      const userId = await consumeEmailToken(db, body.token, 'reset');
+      if (!userId) return fail(401, 'invalid_token', origin);
+      const recoveryCode = newRecoveryCode();
+      await db.prepare(
+        'UPDATE users SET pw_hash = ?, recovery_hash = ?, email_verified_at = ? WHERE id = ?')
+        .bind(await hashPassword(body.newPassword, env.PEPPER),
+          await recoveryHash(recoveryCode, env.PEPPER), Date.now(), userId).run();
+      await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId).run();
+      await db.prepare('DELETE FROM email_tokens WHERE user_id = ?').bind(userId).run();
+      return json(200, { ok: true, recoveryCode }, origin);
     }
 
     const oauthMatch = path.match(/^\/auth\/oauth\/(kakao|google)\/(start|callback)$/);
@@ -1483,11 +1735,11 @@ export async function handle(request, env) {
         .bind(codeHash).first();
       await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?').bind(codeHash).run();
       if (!row || row.expires_at < Date.now()) return fail(401, 'invalid_code', origin);
-      const user = await db.prepare('SELECT id, email, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE id = ?')
+      const user = await db.prepare('SELECT id, email, email_verified_at, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE id = ?')
         .bind(row.user_id).first();
       if (!user) return fail(401, 'invalid_code', origin);
       user.custom_character = await appliedCustomCharacter(db, user);
-      return json(200, { token: await createSession(db, user.id), user: publicUser(user) }, origin);
+      return sessionResponse(200, await createSession(db, user.id), publicUser(user), origin, request);
     }
 
     if (method === 'POST' && path === '/auth/register') {
@@ -1501,16 +1753,20 @@ export async function handle(request, env) {
       const id = crypto.randomUUID();
       // 복구 코드: 메일 발송 없이 비밀번호를 재설정하는 수단. 해시만 저장하고
       // 원문은 가입 응답으로 한 번만 보여준다.
-      const recoveryCode = randomToken(12).replace(/[^A-Za-z0-9]/g, '').slice(0, 16).toUpperCase();
+      const recoveryCode = newRecoveryCode();
       await db.prepare(
         'INSERT INTO users (id, email, pw_hash, display_name, friend_code, recovery_hash, activity_detail_default_v2, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
         .bind(id, email, await hashPassword(body.password, env.PEPPER),
           cleanName(body.name), await newFriendCode(db),
-          await sha256Hex(recoveryCode + '\0' + env.PEPPER), Date.now()).run();
+          await recoveryHash(recoveryCode, env.PEPPER), Date.now()).run();
       const user = { id, email, display_name: cleanName(body.name), friend_code: null };
       const saved = await db.prepare('SELECT friend_code FROM users WHERE id = ?').bind(id).first();
       user.friend_code = saved.friend_code;
-      return json(201, { token: await createSession(db, id), user: publicUser(user), recoveryCode }, origin);
+      // 메일 연동이 있으면 인증 메일을 보낸다. 실패해도 가입은 막지 않는다
+      // (설정에서 다시 보내기 가능, 복구 코드는 그대로 유효).
+      const verificationEmailSent = await sendVerificationMail(env, db, user);
+      return sessionResponse(201, await createSession(db, id), publicUser(user), origin, request,
+        { recoveryCode, verificationEmailSent });
     }
 
     if (method === 'POST' && path === '/auth/login') {
@@ -1527,7 +1783,7 @@ export async function handle(request, env) {
         return fail(429, 'login_locked', origin);
       }
       const user = await db.prepare(
-        'SELECT id, email, pw_hash, display_name, friend_code, status, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE email = ?')
+        'SELECT id, email, email_verified_at, pw_hash, display_name, friend_code, status, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE email = ?')
         .bind(email).first();
       // 계정 존재 여부를 드러내지 않기 위해 없는 계정도 해시 검증을 수행
       const ok = user
@@ -1548,19 +1804,59 @@ export async function handle(request, env) {
       if (user.status === 'suspended') return fail(403, 'account_suspended', origin);
       user.custom_character = await appliedCustomCharacter(db, user);
       await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(attemptKey).run();
-      return json(200, { token: await createSession(db, user.id), user: publicUser(user) }, origin);
+      return sessionResponse(200, await createSession(db, user.id), publicUser(user), origin, request);
     }
 
     // 이하 전부 인증 필요
-    const me = await authUser(db, request);
+    const me = await authUser(db, request, origin);
     if (!me) return fail(401, 'unauthorized', origin);
 
     if (method === 'POST' && path === '/auth/logout') {
-      const token = (request.headers.get('Authorization') ?? '').slice(7).trim();
-      await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256Hex(token)).run();
-      return json(200, { ok: true }, origin);
+      const token = requestToken(request, origin);
+      if (token) {
+        await db.prepare('DELETE FROM sessions WHERE token_hash = ?')
+          .bind(await sha256Hex(token)).run();
+      }
+      return json(200, { ok: true }, origin, { 'Set-Cookie': clearSessionCookieHeader() });
     }
     if (method === 'GET' && path === '/me') return json(200, { user: publicUser(me) }, origin);
+
+    // 기존 localStorage 토큰을 httpOnly 쿠키로 옮기는 1회 교환(웹 마이그레이션).
+    // 새 세션을 쿠키로 발급하고 옛 세션은 폐기해 localStorage에 남은 원문을 무효화한다.
+    if (method === 'POST' && path === '/auth/session-cookie') {
+      const old = requestToken(request, origin);
+      const token = await createSession(db, me.id);
+      if (old && old !== token) {
+        await db.prepare('DELETE FROM sessions WHERE token_hash = ?')
+          .bind(await sha256Hex(old)).run();
+      }
+      return json(200, { ok: true, user: publicUser(me) }, origin,
+        { 'Set-Cookie': sessionCookieHeader(token) });
+    }
+
+    // 인증 메일 다시 보내기(로그인 상태에서만 — 임의 주소 스팸 방지).
+    if (method === 'POST' && path === '/auth/email-verification/request') {
+      if (!me.email) return fail(400, 'no_email', origin);
+      if (me.email_verified_at) return json(200, { ok: true, alreadyVerified: true }, origin);
+      if (!mailConfigured(env)) return fail(503, 'mail_not_configured', origin);
+      const sent = await sendVerificationMail(env, db, me);
+      return json(sent ? 200 : 502, { ok: sent }, origin);
+    }
+
+    // 복구 코드 재발급: 코드를 잃었거나 노출됐을 때 로그인+비밀번호 확인으로 교체.
+    // 옛 코드는 즉시 무효가 된다.
+    if (method === 'POST' && path === '/auth/recovery-code') {
+      const body = await readJsonBody(request);
+      const row = await db.prepare('SELECT pw_hash FROM users WHERE id = ?').bind(me.id).first();
+      if (!body || typeof body.password !== 'string' || !row?.pw_hash ||
+          !(await verifyPassword(body.password, env.PEPPER, row.pw_hash))) {
+        return fail(401, 'invalid_credentials', origin);
+      }
+      const recoveryCode = newRecoveryCode();
+      await db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?')
+        .bind(await recoveryHash(recoveryCode, env.PEPPER), me.id).run();
+      return json(200, { ok: true, recoveryCode }, origin);
+    }
 
     if (method === 'PUT' && path === '/me/character') {
       const body = await readJsonBody(request);
@@ -2045,6 +2341,14 @@ export async function handle(request, env) {
     }
 
     if (method === 'GET' && path === '/events') {
+      // since=latest: 첫 폴링 커서 초기화용. 과거 이벤트를 재생하지
+      // 않도록 내게 온 이벤트의 최대 id만 돌려준다(내용 없음).
+      if (url.searchParams.get('since') === 'latest') {
+        const row = await db.prepare(
+          'SELECT MAX(id) AS max_id FROM events WHERE to_id = ?',
+        ).bind(me.id).first();
+        return json(200, { events: [], cursor: row?.max_id ?? 0 }, origin);
+      }
       const since = Number(url.searchParams.get('since') ?? 0);
       if (!Number.isInteger(since) || since < 0) return fail(400, 'invalid_input', origin);
       const rows = await db.prepare(
@@ -2056,8 +2360,12 @@ export async function handle(request, env) {
          FROM events e JOIN users u ON u.id = e.from_id
          LEFT JOIN groups g ON g.id = e.group_id
          LEFT JOIN attachments a ON a.id = e.attachment_id AND a.expires_at > ?
-         WHERE e.to_id = ? AND e.id > ? ORDER BY e.id ASC LIMIT 100`)
-        .bind(Date.now(), me.id, since).all();
+         WHERE e.to_id = ? AND e.id > ?
+           AND NOT EXISTS (SELECT 1 FROM blocks b
+             WHERE (b.blocker_id = ? AND b.blocked_id = e.from_id)
+                OR (b.blocker_id = e.from_id AND b.blocked_id = ?))
+         ORDER BY e.id ASC LIMIT 100`)
+        .bind(Date.now(), me.id, since, me.id, me.id).all();
       const events = rows.results.map((r) => {
         const { att_id, att_file_name, att_mime_type, att_size, att_group_id,
           att_recipient_id, att_created_at, att_expires_at, ...event } = r;
@@ -2753,7 +3061,7 @@ export async function handle(request, env) {
       return json(200, { blocks: rows.results }, origin);
     }
 
-    // ---------- 기록 백업/복원 (기기 변경 대비, 본인만) ----------
+    // ---------- 기록 백업/복원 (기기 변경 대비, 본인만, 암호문 저장) ----------
     if (method === 'PUT' && path === '/me/backup') {
       const body = await readJsonBody(request);
       if (!body || typeof body.data !== 'string' || body.data.length > 200_000) {
@@ -2761,13 +3069,28 @@ export async function handle(request, env) {
       }
       await db.prepare(
         'INSERT INTO backups (user_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at')
-        .bind(me.id, body.data, Date.now()).run();
+        .bind(me.id, await encryptBackup(env, me.id, body.data), Date.now()).run();
       return json(200, { ok: true }, origin);
     }
     if (method === 'GET' && path === '/me/backup') {
       const row = await db.prepare('SELECT data, updated_at FROM backups WHERE user_id = ?')
         .bind(me.id).first();
-      return json(200, row ? { data: row.data, updatedAt: row.updated_at } : { data: null }, origin);
+      if (!row) return json(200, { data: null }, origin);
+      const plain = await decryptBackup(env, me.id, row.data);
+      if (plain !== null) {
+        return json(200, { data: plain, updatedAt: row.updated_at }, origin);
+      }
+      if (row.data.startsWith(BACKUP_CIPHER_PREFIX)) {
+        // 암호문인데 복호화 실패 = 키가 바뀐 경우. 평문인 척 돌려주지 않는다.
+        return fail(500, 'backup_unreadable', origin);
+      }
+      // 구버전 평문 행: 돌려주면서 암호문으로 지연 마이그레이션한다.
+      // 마이그레이션 쓰기가 실패해도 복원 자체는 막지 않는다(다음 조회 재시도).
+      try {
+        await db.prepare('UPDATE backups SET data = ? WHERE user_id = ?')
+          .bind(await encryptBackup(env, me.id, row.data), me.id).run();
+      } catch { /* 다음 조회에서 재시도 */ }
+      return json(200, { data: row.data, updatedAt: row.updated_at }, origin);
     }
     if (method === 'DELETE' && path === '/me/backup') {
       await db.prepare('DELETE FROM backups WHERE user_id = ?').bind(me.id).run();
@@ -3015,6 +3338,35 @@ export async function handle(request, env) {
         const updated = await sharedCharacterRow(db, characterId, me.id);
         return json(200, { ok: true, character: shapeAdminCharacter(updated) }, origin);
       }
+      // 사용량 프록시 지표: Cloudflare 실측(요청/행 수)은 대시보드·
+      // usage-check.mjs가 원본이고, 여기서는 DB에서 셀 수 있는 양만 준다.
+      // 한도 대비 비율은 실측이 아니라 규모 감각용이다(OPS.md 5번).
+      if (method === 'GET' && path === '/admin/usage') {
+        const nowMs = Date.now();
+        const dayAgo = nowMs - 86400_000;
+        const one = async (sql, ...binds) =>
+          (await db.prepare(sql).bind(...binds).first())?.c ?? 0;
+        const [users, events24h, attachments, attachmentBytes, backups, groups] =
+          await Promise.all([
+            one('SELECT COUNT(*) c FROM users'),
+            one('SELECT COUNT(*) c FROM events WHERE created_at >= ?', dayAgo),
+            one('SELECT COUNT(*) c FROM attachments WHERE expires_at > ?', nowMs),
+            one('SELECT COALESCE(SUM(size),0) c FROM attachments WHERE expires_at > ?', nowMs),
+            one('SELECT COUNT(*) c FROM backups'),
+            one('SELECT COUNT(*) c FROM groups'),
+          ]);
+        return json(200, {
+          users, events24h, attachments, attachmentBytes, backups, groups,
+          limits: {
+            workersRequestsPerDay: 100_000,
+            d1RowsReadPerDay: 5_000_000,
+            d1RowsWrittenPerDay: 100_000,
+            d1StorageBytes: 5 * 1024 * 1024 * 1024,
+          },
+          thresholds: { warnRatio: 0.7, criticalRatio: 0.9 },
+          note: '실측 한도 사용량은 Cloudflare 대시보드/usage-check.mjs 기준. 여기는 DB 규모 프록시다.',
+        }, origin);
+      }
       if (method === 'GET' && path === '/admin/stats') {
         // 익명 집계만. 소수 집단(<5)은 재식별 방지를 위해 숨긴다.
         const K = 5;
@@ -3124,6 +3476,7 @@ export async function cleanup(env) {
   await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now).run();
   await db.prepare('DELETE FROM oauth_states WHERE expires_at < ?').bind(now).run();
   await db.prepare('DELETE FROM exchange_codes WHERE expires_at < ?').bind(now).run();
+  await db.prepare('DELETE FROM email_tokens WHERE expires_at < ?').bind(now).run();
   await db.prepare('DELETE FROM login_attempts WHERE window_start < ?').bind(now - day).run();
   await db.prepare('DELETE FROM group_join_attempts WHERE created_at < ?').bind(now - day).run();
   // 소프트 삭제된 공유 캐릭터는 30일 뒤 물리 삭제(좋아요/즐겨찾기/신고 CASCADE).

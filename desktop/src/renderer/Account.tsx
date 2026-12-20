@@ -2,17 +2,19 @@
 // 버튼, 로그아웃, 내 데이터 내보내기(GET /me/export), 계정 삭제
 // (DELETE /me). 로그인 상태(토큰 있음)에서는 로그인·회원가입·소셜 버튼을
 // 어디에도 남기지 않는다. 그룹 관리는 웹으로 보내지 않고 그룹 카테고리에서
-// 끝낸다. 토큰은 렌더러 localStorage에 보관한다.
+// 끝낸다. 토큰은 safeStorage(OS 키체인/DPAPI)에 암호화 보관한다.
 // 카드 행 아이콘은 선 아이콘(LineIcon)이고, 카카오·구글은 브랜드 로고라 원색을 유지한다.
 import { useEffect, useState } from 'react';
 import {
   API_BASE,
   AUTH_CHANGED_EVENT,
-  TOKEN_KEY,
   USER_KEY,
   WEB_BASE,
+  clearAuthToken,
   isLoggedIn,
+  loadToken,
   openExternal,
+  saveAuthToken,
 } from './serverApi';
 import { checkNickname } from '../shared/nickname';
 import { LineIcon } from './LineIcon';
@@ -22,7 +24,7 @@ interface AuthUser { id: string; email: string | null; name: string; friendCode:
 function loadUser(): AuthUser | null {
   try {
     const raw = localStorage.getItem(USER_KEY);
-    return raw && localStorage.getItem(TOKEN_KEY) ? (JSON.parse(raw) as AuthUser) : null;
+    return raw && loadToken() ? (JSON.parse(raw) as AuthUser) : null;
   } catch { return null; }
 }
 
@@ -31,7 +33,7 @@ async function call(
   body?: unknown,
   method?: string,
 ): Promise<Record<string, unknown>> {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = loadToken();
   const res = await fetch(API_BASE + path, {
     signal: AbortSignal.timeout(15_000),
     method: method ?? (body !== undefined ? 'POST' : 'GET'),
@@ -54,6 +56,7 @@ const MESSAGES: Record<string, string> = {
   login_locked: '로그인 시도가 많아 잠시 잠겼어요. 15분 뒤에 다시 해주세요.',
   account_suspended: '정지된 계정이에요.',
   confirm_required: '삭제 확인이 필요해요. 다시 시도해 주세요.',
+  invalid_recovery_code: '복구 코드가 맞지 않아요.',
 };
 
 function KakaoIcon() {
@@ -88,6 +91,10 @@ export function AccountSection() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -120,8 +127,10 @@ export function AccountSection() {
     try {
       const r = await call(register ? '/auth/register' : '/auth/login',
         register ? { email, password, name } : { email, password });
-      localStorage.setItem(TOKEN_KEY, String(r.token));
+      await saveAuthToken(String(r.token));
       localStorage.setItem(USER_KEY, JSON.stringify(r.user));
+      // 가입 직후 한 번만 주는 복구 코드를 반드시 보여준다(잊으면 재설정 불가).
+      if (register && typeof r.recoveryCode === 'string') setRecoveryCode(r.recoveryCode);
       setUser(r.user as AuthUser);
       setLoggedIn(true);
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
@@ -132,9 +141,23 @@ export function AccountSection() {
     }
   };
 
+  const resetPassword = async () => {
+    try {
+      const r = await call('/auth/reset-password', {
+        email: email.trim(), recoveryCode: resetCode.trim(), newPassword,
+      });
+      setRecoveryCode(typeof r.recoveryCode === 'string' ? r.recoveryCode : null);
+      setResetOpen(false);
+      setNewPassword('');
+      setMessage('비밀번호를 바꿨어요. 새 복구 코드를 보관하고 다시 로그인해 주세요.');
+    } catch (e) {
+      setMessage(MESSAGES[(e as Error).message] ?? '재설정에 실패했어요. 다시 해 주세요.');
+    }
+  };
+
   const logout = async () => {
     try { await call('/auth/logout', {}); } catch { /* 무시 */ }
-    localStorage.removeItem(TOKEN_KEY);
+    await clearAuthToken();
     localStorage.removeItem(USER_KEY);
     setUser(null);
     setLoggedIn(false);
@@ -168,7 +191,7 @@ export function AccountSection() {
         user?.email ? { password: deletePassword } : { confirm: 'DELETE' },
         'DELETE',
       );
-      localStorage.removeItem(TOKEN_KEY);
+      await clearAuthToken();
       localStorage.removeItem(USER_KEY);
       setUser(null);
       setLoggedIn(false);
@@ -193,6 +216,21 @@ export function AccountSection() {
             <p>{user?.email ?? '소셜 계정으로 로그인했어요.'} 개수 기록은 기본 비공개예요.</p>
           </div>
         </div>
+        {recoveryCode && (
+          <div className="card-row">
+            <span className="card-row-icon" aria-hidden="true"><LineIcon name="key" size={21} /></span>
+            <div className="card-row-body">
+              <strong>복구 코드: {recoveryCode}</strong>
+              <p>비밀번호를 잊었을 때 필요해요. 안전한 곳에 보관해 주세요. 다시 보여주지 않아요.</p>
+            </div>
+            <div className="card-row-control">
+              <button type="button" onClick={() => {
+                void navigator.clipboard?.writeText(recoveryCode).catch(() => undefined);
+                setMessage('복구 코드를 복사했어요.');
+              }}>복사</button>
+            </div>
+          </div>
+        )}
         <div className="card-row">
           <span className="card-row-icon" aria-hidden="true"><LineIcon name="download" size={21} /></span>
           <div className="card-row-body">
@@ -319,6 +357,28 @@ export function AccountSection() {
           <span className="note social-note">일부는 준비 중이에요</span>
         )}
       </div>
+      <div className="row">
+        <button type="button" onClick={() => setResetOpen(!resetOpen)}>
+          비밀번호를 잊었어요 (복구 코드로 재설정)
+        </button>
+      </div>
+      {resetOpen && (
+        <div className="account-form">
+          <input placeholder="복구 코드" value={resetCode} aria-label="복구 코드"
+            onChange={(e) => setResetCode(e.target.value)} />
+          <input placeholder="새 비밀번호 (8자 이상)" type="password" value={newPassword}
+            aria-label="새 비밀번호"
+            onChange={(e) => setNewPassword(e.target.value)} />
+          <button type="button" className="primary-inline" onClick={() => void resetPassword()}>
+            비밀번호 재설정
+          </button>
+        </div>
+      )}
+      {recoveryCode && (
+        <p className="note" role="status">
+          복구 코드: <strong>{recoveryCode}</strong> — 안전한 곳에 보관해 주세요.
+        </p>
+      )}
       {message && <p className="note" role="status">{message}</p>}
     </div>
   );

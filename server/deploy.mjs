@@ -30,8 +30,19 @@ if (!existsSync(pepperPath)) {
 }
 const pepper = readFileSync(pepperPath, 'utf8').trim();
 
-const secrets = { PEPPER: pepper };
-for (const key of ['KAKAO_REST_API_KEY', 'KAKAO_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ADMIN_USER_IDS', 'MIN_VERSION_CODE', 'LATEST_VERSION_CODE']) {
+// Pages /api 프록시와 공유하는 비밀(선택). 파일이 있을 때만 서버에 등록하고,
+// 같은 값을 Pages 프로젝트 환경변수 UNM_PROXY_SECRET에도 넣어야 한다(OPS.md).
+// 없으면 프록시 경유 요청의 IP 속도 제한이 뭉칠 수 있다.
+const proxySecretPath = join(homedir(), '.morakmorak-proxy-secret');
+const proxySecret = process.env.PROXY_SECRET ||
+  (existsSync(proxySecretPath) ? readFileSync(proxySecretPath, 'utf8').trim() : '');
+
+const secrets = { PEPPER: pepper, ...(proxySecret ? { PROXY_SECRET: proxySecret } : {}) };
+for (const key of ['KAKAO_REST_API_KEY', 'KAKAO_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'ADMIN_USER_IDS', 'MIN_VERSION_CODE', 'LATEST_VERSION_CODE',
+  // 메일 연동(선택): 둘 다 있어야 발송. MAIL_APP_URL은 링크 기준 주소.
+  'RESEND_API_KEY', 'MAIL_FROM', 'MAIL_APP_URL',
+  // 백업 암호화 전용 키(선택, 없으면 PEPPER 유도). 바꾸면 기존 백업 복호화 불가.
+  'BACKUP_ENCRYPTION_KEY']) {
   if (process.env[key]) secrets[key] = process.env[key];
 }
 
@@ -82,6 +93,9 @@ for (const sql of [
   // 자체 캐릭터 공유(2026-12-19): 적용 참조 컬럼. 새 테이블(shared_characters 등)은
   // 뒤의 schema.sql CREATE TABLE IF NOT EXISTS가 만든다.
   'ALTER TABLE users ADD COLUMN custom_character_source TEXT',
+  // 이메일 인증(2026-12-20): 기존 사용자는 NULL=미확인으로 시작, 로그인 무차단.
+  // email_tokens 테이블은 schema.sql이 만든다.
+  'ALTER TABLE users ADD COLUMN email_verified_at INTEGER',
   'ALTER TABLE users ADD COLUMN custom_character_id TEXT',
   // shared_characters가 이미 있는 DB(부분 배포 등)에 심사 컬럼 보강.
   // 테이블이 아직 없으면 실패하지만 무시되고 schema.sql이 전부 만든다.

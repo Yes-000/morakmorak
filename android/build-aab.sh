@@ -67,6 +67,8 @@ grep -q REQUEST_INSTALL_PACKAGES "$WORK/AndroidManifest.xml" && {
 # 4) Kotlin 컴파일 + dex
 tools/kotlinc/bin/kotlinc -jvm-target 17 -cp "$AJ" -d "$WORK/classes" \
   $(find app/src/main/java -name "*.kt") $(find "$WORK/gen" -name "*.java")
+# 패키징 전에 단위 테스트를 실행한다. 실패하면 여기서 빌드가 멈춘다.
+./run-unit-tests.sh "$WORK/classes"
 # d8(build-tools 34)이 Kotlin 2.0 메타데이터 경고를 클래스마다 쏟아내므로 로그로 돌린다.
 "$BT/d8" --lib "$AJ" --min-api 26 --output "$WORK/module/dex" \
   $(find "$WORK/classes" -name "*.class") tools/kotlinc/lib/kotlin-stdlib.jar \

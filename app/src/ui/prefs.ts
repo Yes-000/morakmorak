@@ -1,8 +1,6 @@
 // 무대·채팅·표시 설정과 로컬 그룹/상주 주민 데이터.
 // 기존 기록(AppState, morakmorak:v1)과 분리된 키에 저장하므로
 // 내보내기/가져오기 코드를 건드리지 않는다. 서버가 없어 전부 이 기기 안에서만 동작한다.
-import type { GuestStay } from '../domain/guest';
-import { guestStayExpired } from '../domain/guest';
 import type { Affinity } from '../domain/stageLife';
 import { initialAffinity } from '../domain/stageLife';
 
@@ -56,6 +54,12 @@ export interface Prefs {
   stageOpacity: number; // 0.5..1
   awayMinutes: number; // 0 = 사용 안 함
   quietMode: boolean;
+  /** 앱 밖 알림: 탭이 뒤에 있을 때 채팅·파일·말랑공을 알린다(기본 꺼짐). */
+  notifyOutside: boolean;
+  /** 글자 크기 배율(설정·카드 화면). 1 / 1.125 / 1.25 중 하나. */
+  textScale: number;
+  /** 움직임 줄이기 강제 켜기. 기기 설정(prefers-reduced-motion)과 별개로 켤 수 있다. */
+  reduceMotion: boolean;
   darkMode: DarkMode;
   stageTheme: StageTheme;
   activeGroupId: string;
@@ -83,6 +87,9 @@ export const DEFAULT_PREFS: Prefs = {
   stageOpacity: 1,
   awayMinutes: 5,
   quietMode: false,
+  notifyOutside: false,
+  textScale: 1,
+  reduceMotion: false,
   darkMode: 'system',
   stageTheme: 'auto',
   activeGroupId: 'beside',
@@ -119,6 +126,9 @@ export function parsePrefs(raw: string | null): Prefs | null {
     if (!['bottom', 'top', 'left', 'right'].includes(merged.stagePosition)) {
       merged.stagePosition = 'bottom';
     }
+    if (![1, 1.125, 1.25].includes(merged.textScale)) merged.textScale = 1;
+    merged.notifyOutside = merged.notifyOutside === true;
+    merged.reduceMotion = merged.reduceMotion === true;
     // 구버전/깨진 크기 값도 현재 범위(0.6~1.6)로 보정한다.
     merged.characterScale =
       typeof merged.characterScale === 'number' && Number.isFinite(merged.characterScale)
@@ -131,6 +141,7 @@ export function parsePrefs(raw: string | null): Prefs | null {
 }
 
 export function loadPrefs(): Prefs {
+  purgeLegacyLocalData();
   try {
     return parsePrefs(localStorage.getItem(PREFS_KEY)) ?? { ...DEFAULT_PREFS };
   } catch {
@@ -484,36 +495,19 @@ export function dropDecision(input: {
   return input.laneOffset > 28 ? 'free' : 'floor';
 }
 
-/* ── 손님 머무름·숨은 친밀감 저장 (이 기기에만, 수치 비노출) ─────────── */
+/* ── 숨은 친밀감 저장 (이 기기에만, 수치 비노출) ─────────────────── */
 
-const GUEST_KEY = 'morakmorak:guest:v1';
+// 제거된 기능이 이 기기에 남긴 로컬 데이터 키. 서버에는 저장된 적이
+// 없어(카드 코드는 링크로만 오갔다) 기기에서 지우는 것으로 끝난다.
+const LEGACY_GUEST_KEY = 'morakmorak:guest:v1';
 const AFFINITY_KEY = 'morakmorak:affinity:v1';
 
-/** 머무는 중인 손님. 24시간이 지났으면 조용히 떠난 것으로 본다. */
-export function loadGuest(now = Date.now()): GuestStay | null {
+/** 구버전이 남긴 로컬 데이터를 지운다. 여러 번 불러도 안전하다. */
+export function purgeLegacyLocalData(): void {
   try {
-    const raw = localStorage.getItem(GUEST_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as GuestStay;
-    if (!parsed || typeof parsed.receivedAt !== 'number' || typeof parsed.name !== 'string') {
-      return null;
-    }
-    if (guestStayExpired(parsed, now)) {
-      localStorage.removeItem(GUEST_KEY);
-      return null;
-    }
-    return parsed;
+    localStorage.removeItem(LEGACY_GUEST_KEY);
   } catch {
-    return null;
-  }
-}
-
-export function saveGuest(stay: GuestStay | null): void {
-  try {
-    if (stay) localStorage.setItem(GUEST_KEY, JSON.stringify(stay));
-    else localStorage.removeItem(GUEST_KEY);
-  } catch {
-    /* 저장 실패는 무시 */
+    /* 저장소 접근 실패는 무시 */
   }
 }
 

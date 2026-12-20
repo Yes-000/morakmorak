@@ -19,12 +19,6 @@ import {
   type PacePosture,
 } from '../domain/model';
 import {
-  acceptGuestCard,
-  parseGuestCard,
-  type GuestCard,
-  type GuestStay,
-} from '../domain/guest';
-import {
   isDemoMode,
   loadState,
   parseStoredState,
@@ -46,10 +40,8 @@ import {
   VARIANTS,
   appendChat,
   groupMembers,
-  loadGuest,
   loadPrefs,
   parsePrefs,
-  saveGuest,
   savePrefs,
   serializePrefs,
   type Prefs,
@@ -92,9 +84,10 @@ import { Onboarding } from './Onboarding';
 import { TabBar } from './TabBar';
 import { LineIcon } from './LineIcon';
 import { HomeCards } from './HomeCards';
+import { shouldNotifyOutside, showOutsideNotification } from './notify';
 import { Profile } from './Profile';
 import { activeMainTab, type MainTab } from './mainTabs';
-import { GuestReceive, InviteReceive, LegacyCardNotice } from './Receive';
+import { InviteReceive, LegacyCardNotice } from './Receive';
 import type { CharacterStudioTab } from './CharacterStudio';
 const CharacterStudio = lazy(() =>
   import('./CharacterStudio').then((m) => ({ default: m.CharacterStudio })),
@@ -109,7 +102,6 @@ type Screen = 'home' | 'friends' | 'characters' | 'settings' | 'profile';
 
 type PendingLink =
   | { kind: 'invite'; payload: InvitePayload }
-  | { kind: 'guest'; card: GuestCard }
   | { kind: 'legacy-card' }
   | null;
 
@@ -121,14 +113,10 @@ function parsePendingLink(): PendingLink {
     const payload = parseInvitePayload(invite);
     if (payload) return { kind: 'invite', payload };
   }
-  const guest = params.get('guest');
-  if (guest) {
-    // 표시 전 확인 화면을 거친다(GuestReceive). 바로 무대에 올리지 않는다.
-    const card = parseGuestCard(guest);
-    if (card) return { kind: 'guest', card };
+  // 더 이상 쓰지 않는 카드 링크는 안내만 보여주고 내용은 열지 않는다.
+  if (params.get('seal') || params.get('card') || params.get('guest')) {
+    return { kind: 'legacy-card' };
   }
-  // 봉인 카드는 폐기됐다. 구 링크를 열면 안내만 보여주고 내용은 열지 않는다.
-  if (params.get('seal') || params.get('card')) return { kind: 'legacy-card' };
   return null;
 }
 
@@ -170,7 +158,6 @@ export default function App() {
       ? demoReplayFrame(realNow, replayDay).at
       : demoClock(realNow)
     : realNow;
-  const [guest, setGuest] = useState<GuestStay | null>(() => loadGuest());
   // 실제 친구 그룹: 로그인 상태와 그룹 목록은 App이 들고 친구 화면·무대가 공유한다.
   const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
     loadToken() ? loadUser() : null,
@@ -196,6 +183,8 @@ export default function App() {
   const [groupsFocusNonce, setGroupsFocusNonce] = useState(0);
   const groupsRef = useRef<ServerGroup[]>([]);
   groupsRef.current = groups;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const characterSyncedRef = useRef<string | null>(null);
 
   // 멀티탭 동기화: 다른 탭의 저장을 storage 이벤트로 받아 적용한다.
@@ -256,6 +245,19 @@ export default function App() {
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
   }, [prefs.darkMode]);
+
+  // 글자 크기·움직임 줄이기: 문서 변수/속성으로 반영해 CSS가 함께 쓴다.
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      '--ui-text-scale',
+      String(prefs.textScale),
+    );
+    if (prefs.reduceMotion) {
+      document.documentElement.dataset.motion = 'reduce';
+    } else {
+      delete document.documentElement.dataset.motion;
+    }
+  }, [prefs.textScale, prefs.reduceMotion]);
 
   // 활동 공유를 웹에서 직접 건드렸는지. 로그인만으로 PUT을 보내면
   // 다른 기기(앱·데스크톱) 자동 감지 공유/문구를 덮어쓰므로, 토글을
@@ -628,6 +630,25 @@ export default function App() {
         const events = await api.pollEvents();
         for (const e of events) {
           if (stopped) break;
+          // 탭이 뒤에 있으면 앱 밖 알림으로 알린다(켠 경우에만).
+          // 본문·파일명은 알림에 넣지 않는다(notify.ts).
+          if (
+            shouldNotifyOutside({
+              enabled: prefsRef.current.notifyOutside,
+              permission:
+                typeof Notification === 'undefined'
+                  ? 'unsupported'
+                  : Notification.permission,
+              hidden: document.hidden,
+              quiet: prefsRef.current.quietMode,
+            })
+          ) {
+            void showOutsideNotification({
+              type: e.type,
+              fromName: e.from_name,
+              groupName: e.group_name ?? null,
+            });
+          }
           const visibleMembers = visibleRealMembers(groupsRef.current, authUser.id);
           const onStage = visibleMembers.some((m) => m.id === e.from_id);
           if (onStage) {
@@ -673,10 +694,18 @@ export default function App() {
       } catch { /* 오프라인이면 다음 폴링에서 재시도 */ }
     };
     poll();
-    const id = window.setInterval(() => {
+    // 탭이 뒤에 있어도 폴링은 계속한다(브라우저가 간격을 늦출 수는 있다).
+    // 그래야 앱 밖 알림이 닿고, 돌아왔을 때 밀린 이벤트를 바로 본다.
+    const id = window.setInterval(() => void poll(), 15000);
+    const onVisible = () => {
       if (!document.hidden) void poll();
-    }, 15000);
-    return () => { stopped = true; window.clearInterval(id); };
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, authUser, refreshGroups]);
 
@@ -930,21 +959,6 @@ export default function App() {
         />
       )}
 
-      {pendingLink?.kind === 'guest' && (
-        <GuestReceive
-          card={pendingLink.card}
-          swirl={state.settings.swirl}
-          onAccept={() => {
-            const stay = acceptGuestCard(pendingLink.card);
-            setGuest(stay);
-            saveGuest(stay);
-            clearPendingLink();
-            setScreen('home');
-            showToast('손님이 무대에 앉았어요. 하루 동안 머물러요.');
-          }}
-          onDismiss={clearPendingLink}
-        />
-      )}
 
       {pendingLink?.kind === 'legacy-card' && (
         <LegacyCardNotice onDismiss={clearPendingLink} />
@@ -986,7 +1000,6 @@ export default function App() {
           state={state}
           effectivePresence={effectivePresence}
           quit={quitStage}
-          guest={guest}
           guideMode={demo}
           guideSignal={guideSignal}
           realMembers={realMembers}
@@ -1120,13 +1133,6 @@ export default function App() {
             dispatch({ type: 'setProfile', name, cushionColor })
           }
           showToast={showToast}
-          guest={guest}
-          onAcceptGuest={(card) => {
-            const stay = acceptGuestCard(card);
-            setGuest(stay);
-            saveGuest(stay);
-            showToast('손님이 무대에 앉았어요. 하루 동안 머물러요.');
-          }}
           authUser={demo ? null : authUser}
           groups={demo ? [] : groups}
           groupsLoading={groupsLoading}
@@ -1276,7 +1282,6 @@ function Home(props: {
   state: AppState;
   effectivePresence: Presence;
   quit: QuitStageProps;
-  guest: GuestStay | null;
   guideMode: boolean;
   guideSignal: GuideSignal | null;
   realMembers: RealStageMember[];
@@ -1347,7 +1352,6 @@ function Home(props: {
         onGroupChat={props.onGroupChat}
         incomingEvents={props.incomingEvents}
         onIncomingEventConsumed={props.onIncomingEventConsumed}
-        guest={props.guest}
         groupName={
           props.shownGroupNames.length > 0
             ? `${group.name} · ${props.shownGroupNames.join(' · ')}`

@@ -30,14 +30,6 @@ import {
   seededResidentOrder,
   shouldReturnBall,
 } from './residents';
-import {
-  decodeGuestCard,
-  encodeGuestCard,
-  guestArrivalLabel,
-  guestStayFromCard,
-  isGuestStayActive,
-  normalizeGuestStay,
-} from './guest';
 import { snapshotPlan } from './snapshot';
 import { defaultDesktopSettings, normalizeDesktopSettings } from './desktopSettings';
 
@@ -167,62 +159,6 @@ describe('주민 재정의·일과·계절·seed', () => {
   });
 });
 
-describe('손님 캐릭터 카드', () => {
-  const card = { kind: 'sprout' as const, color: '#C9D8B6', name: '은상', message: '옆자리 앉아 갈게요' };
-
-  it('MORAK-GUEST. 코드 왕복, 개수·시각·활동 미포함', () => {
-    const code = encodeGuestCard(card);
-    expect(code.startsWith('MORAK-GUEST.')).toBe(true);
-    expect(decodeGuestCard(code)).toEqual(card);
-    const payload = JSON.parse(
-      Buffer.from(code.slice('MORAK-GUEST.'.length), 'base64url').toString('utf8'),
-    );
-    expect(Object.keys(payload)).not.toContain('count');
-    expect(Object.keys(payload)).not.toContain('times');
-    expect(Object.keys(payload)).not.toContain('activity');
-    expect(Object.keys(payload)).not.toContain('arrivedAt');
-    // 3플랫폼 공통 형식만 실린다
-    expect(Object.keys(payload).sort()).toEqual(
-      ['color', 'kind', 'message', 'name', 'v', 'variant'].sort(),
-    );
-    expect(payload.variant).toBe('sprout');
-    expect(payload.color).toBe('#C9D8B6');
-    expect(payload.message).toBe(card.message);
-  });
-
-  it('별칭 형식(variant/color/msg)도 읽고 길이·악성 입력을 제한한다', () => {
-    const alias = `MORAK-GUEST.${Buffer.from(
-      JSON.stringify({ v: 1, variant: 'cloud', color: '#BFD3DD', name: '가'.repeat(30), msg: '나'.repeat(80) }),
-    ).toString('base64url')}`;
-    const decoded = decodeGuestCard(alias);
-    expect(decoded?.kind).toBe('cloud');
-    expect(decoded?.name).toHaveLength(12);
-    expect(decoded?.message).toHaveLength(40);
-    expect(decodeGuestCard('MORAK-GUEST.!!!')).toBeNull();
-    expect(decodeGuestCard('x'.repeat(5000))).toBeNull();
-  });
-
-  it('새 4종 손님 카드도 왕복하고 모르는 종류는 방석으로 폴백한다', () => {
-    for (const kind of ['bun', 'pudding', 'potato', 'chestnut'] as const) {
-      const c = { kind, color: '#FCD878', name: '은상', message: '옆자리 앉아 갈게요' };
-      expect(decodeGuestCard(encodeGuestCard(c))).toEqual(c);
-    }
-    const unknown = `MORAK-GUEST.${Buffer.from(
-      JSON.stringify({ v: 1, kind: 'guest', variant: 'dragon', color: '#F3E5C8', name: '손님', message: '' }),
-    ).toString('base64url')}`;
-    expect(decodeGuestCard(unknown)?.kind).toBe('cushion');
-  });
-
-  it('24시간 머무름과 도착 라벨, 만료 시 정리', () => {
-    const now = new Date(2026, 11, 18, 15, 0);
-    const stay = guestStayFromCard(card, now);
-    expect(guestArrivalLabel(stay)).toBe('12월 18일에 온 손님');
-    expect(isGuestStayActive(stay, new Date(now.getTime() + 23 * 3600_000))).toBe(true);
-    expect(isGuestStayActive(stay, new Date(now.getTime() + 25 * 3600_000))).toBe(false);
-    expect(normalizeGuestStay(stay, new Date(now.getTime() + 25 * 3600_000))).toBeNull();
-  });
-});
-
 describe('스냅샷·재생', () => {
   it('개수·페이스메이커 기본 제외, 명시 선택 시만 포함', () => {
     expect(snapshotPlan()).toEqual({ includeCount: false, includePacemaker: false });
@@ -235,6 +171,7 @@ describe('스냅샷·재생', () => {
   it('설정 발견 카드는 제거됐고 구버전 저장값은 버려진다 (빼기 6)', () => {
     expect('discoveryCardSeen' in defaultDesktopSettings()).toBe(false);
     expect('discoveryCardSeen' in normalizeDesktopSettings({ discoveryCardSeen: true })).toBe(false);
+    expect('guest' in normalizeDesktopSettings({ guest: { name: 'x' } })).toBe(false);
     expect(normalizeDesktopSettings({ intimacy: { seoyeon: 12, bad: 'x' } }).intimacy).toEqual({
       seoyeon: 12,
     });

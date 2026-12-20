@@ -368,7 +368,7 @@ class MainActivity : Activity() {
         var open = false
         fun chevron(open: Boolean) = LineIconDrawable(
             if (open) LineIcon.CHEVRON_DOWN else LineIcon.CHEVRON_RIGHT,
-            0xFF6D5A7E.toInt(), dp(18),
+            UiTheme.ACCENT, dp(18),
         )
         val header = TextView(this).apply {
             text = title
@@ -376,7 +376,7 @@ class MainActivity : Activity() {
             compoundDrawablePadding = dp(6)
             textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF6D5A7E.toInt())
+            setTextColor(UiTheme.ACCENT)
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             minHeight = dp(40)
             setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -395,6 +395,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Prefs.purgeLegacyLocalData(this)
+        UiTheme.applyTheme(this)
         handleAuthDeepLink(intent)
         activitySeenAt = System.currentTimeMillis()
         currentTab = when {
@@ -436,12 +438,12 @@ class MainActivity : Activity() {
             text = "친구 캐릭터가 화면 가장자리에 떠서 채팅하고 응원해요.\n" +
                 "내 캐릭터를 누르면 바로 한마디를 보낼 수 있어요."
             textSize = 14f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             setPadding(0, 0, 0, dp(14))
         })
         statusText = TextView(this).apply {
             textSize = 13f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
         }
         root.addView(statusText)
 
@@ -675,21 +677,6 @@ class MainActivity : Activity() {
                     },
                     1100,
                 )
-                view.invalidate()
-                view.postDelayed({
-                    if (view.bubble == line) {
-                        view.bubble = null
-                        view.invalidate()
-                    }
-                }, 3500)
-            }
-        }
-        Prefs.guestStay(this)?.takeIf {
-            NowPackage.guestActive(it.arrivedAtMs, System.currentTimeMillis())
-        }?.let { stay ->
-            stageCharacter(stay.card.name, stay.card.variant, stay.card.colorArgb, Pose.IDLE) { view ->
-                val line = stay.card.line.ifBlank { "손님으로 왔어요" }
-                view.bubble = line
                 view.invalidate()
                 view.postDelayed({
                     if (view.bubble == line) {
@@ -978,7 +965,7 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "이름표·그룹·채팅에 반영돼요."
             textSize = 12f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             setPadding(0, dp(4), 0, 0)
         })
         // 상태 메시지·이모지 (오버레이 패널 프로필 탭과 같은 순서)
@@ -1049,7 +1036,7 @@ class MainActivity : Activity() {
         root.addView(detailSwitch)
         val shareNote = TextView(this).apply {
             textSize = 12f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
         }
         activityShareNote = shareNote
         root.addView(shareNote)
@@ -1102,7 +1089,7 @@ class MainActivity : Activity() {
         root.addView(musicRow)
 
         // 고급 설정: 오버레이 패널 프로필 탭과 같은 말풍선·소리 항목.
-        collapsible(root, "고급 설정 · 말풍선·소리") { section ->
+        collapsible(root, "고급 설정 · 말풍선·소리·화면") { section ->
             section.addView(sectionTitle("말풍선"))
             section.addView(pctSlider(
                 "말풍선 표시 시간", 50, 200, Prefs.bubbleDurationPct(this),
@@ -1134,6 +1121,13 @@ class MainActivity : Activity() {
                 "효과음 볼륨", 0, 100, Prefs.soundVolume(this),
                 { "$it" },
             ) { v -> Prefs.setSoundVolume(this, v) })
+            section.addView(accessibilitySection(
+                onAppearanceChanged = {
+                    refreshOverlay()
+                    recreate()
+                },
+                onNotifyEnabled = { requestNotificationPermission() },
+            ))
         }
         root.addView(rowAction(
             "오버레이 설정",
@@ -1172,7 +1166,7 @@ class MainActivity : Activity() {
         )
         val previewInfo = TextView(this).apply {
             textSize = 14f
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
             setPadding(dp(12), 0, 0, 0)
         }
         charPreviewInfo = previewInfo
@@ -1260,7 +1254,7 @@ class MainActivity : Activity() {
         sizePreviewRow.addView(TextView(this).apply {
             text = "실제 크기 미리보기"
             textSize = 13f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             setPadding(dp(12), 0, 0, 0)
         })
         root.addView(sizePreviewRow)
@@ -1378,7 +1372,7 @@ class MainActivity : Activity() {
             text = "내 도트 캐릭터"
             textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
         })
         val customStatus = mutedText("")
         customStatusText = customStatus
@@ -1468,7 +1462,7 @@ class MainActivity : Activity() {
                     text = "${resident.emoji} ${resident.name}\n${resident.personality}"
                     textSize = 14f
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setTextColor(0xFF33302B.toInt())
+                    setTextColor(UiTheme.TEXT)
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
             )
@@ -1495,95 +1489,10 @@ class MainActivity : Activity() {
             }
         })
 
-        collapsible(root, "고급 · 순서·숨기기·손님 카드") { section ->
+        collapsible(root, "고급 · 순서·숨기기") { section ->
         section.addView(mutedText(
             "앞뒤 순서와 특정 앱에서 숨기기는 오버레이 패널 캐릭터 탭 고급에서 바꿔요.", 12f,
         ))
-        // 손님 캐릭터 카드 (설정 패널과 같은 저장소를 쓴다)
-        section.addView(TextView(this).apply {
-            text = "손님 캐릭터 카드"
-            setPadding(0, dp(20), 0, dp(4))
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        section.addView(TextView(this).apply {
-            text = "활동 정보는 안 들어가요. 초대하면 하루 머물러요."
-            textSize = 13f
-        })
-        val guestLineEdit = EditText(this).apply {
-            hint = "한마디 (최대 ${NowPackage.GUEST_LINE_MAX}자)"
-            setText(Prefs.statusMsg(this@MainActivity))
-            setSingleLine(true)
-        }
-        section.addView(guestLineEdit)
-        fun myGuestCard() = NowPackage.guestCard(
-            variant = Prefs.myVariant(this),
-            colorArgb = Prefs.myBodyColor(this),
-            name = Prefs.myName(this),
-            line = guestLineEdit.text.toString(),
-        )
-        section.addView(Button(this).apply {
-            text = "내 손님 카드 복사"
-            setOnClickListener {
-                val clip = android.content.ClipData.newPlainText(
-                    "UnM 손님 카드", NowPackage.encodeGuest(myGuestCard()),
-                )
-                getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(clip)
-                toast("손님 카드를 복사했어요")
-            }
-        })
-        val guestImportEdit = EditText(this).apply {
-            hint = "MORAK-GUEST 코드 붙여넣기"
-            setSingleLine(true)
-            textSize = 13f
-        }
-        section.addView(guestImportEdit)
-        section.addView(Button(this).apply {
-            text = "손님 카드 확인하고 초대"
-            setOnClickListener {
-                val card = NowPackage.decodeGuest(guestImportEdit.text.toString())
-                if (card == null) {
-                    toast("카드를 읽지 못했어요")
-                    return@setOnClickListener
-                }
-                // 표시 전 확인 다이얼로그
-                android.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("${card.name} 님을 초대할까요?")
-                    .setMessage(
-                        "${PixelData.variantLabels[card.variant] ?: card.variant}" +
-                            (if (card.line.isNotBlank()) "\n\"${card.line}\"" else "") +
-                            "\n오늘 온 손님으로 하루 머물러요.",
-                    )
-                    .setPositiveButton("무대에 초대") { _, _ ->
-                        Prefs.setGuestStay(
-                            this@MainActivity, card, System.currentTimeMillis(),
-                        )
-                        refreshOverlay()
-                        toast("${card.name} 님이 손님으로 왔어요")
-                    }
-                    .setNegativeButton("취소", null)
-                    .show().also { wrapDialogTitle(it) }
-            }
-        })
-        Prefs.guestStay(this)?.takeIf {
-            NowPackage.guestActive(it.arrivedAtMs, System.currentTimeMillis())
-        }?.let { stay ->
-            section.addView(Button(this).apply {
-                text = "답장 카드 복사 (${stay.card.name} 님에게)"
-                setOnClickListener {
-                    val reply = myGuestCard().copy(
-                        line = guestLineEdit.text.toString()
-                            .ifBlank { "잘 머물다 가요" },
-                    )
-                    val clip = android.content.ClipData.newPlainText(
-                        "UnM 손님 카드", NowPackage.encodeGuest(reply),
-                    )
-                    getSystemService(android.content.ClipboardManager::class.java)
-                        .setPrimaryClip(clip)
-                    toast("답장 카드를 복사했어요")
-                }
-            })
-        }
         section.addView(TextView(this).apply {
             text = "사용법: 내 캐릭터 탭=채팅, 상대 탭=말랑공, 내 캐릭터 더블탭=커지기, 길게 누르기=고정. 하단 탭(홈·그룹·캐릭터·기록·프로필)에서 설정을 바꿔요. 첨부 버튼으로 사진·영상·파일(2MB)을 보낼 수 있어요."
             textSize = 13f
@@ -1616,7 +1525,7 @@ class MainActivity : Activity() {
         }
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFFFFFCF7.toInt())
+            setBackgroundColor(UiTheme.PANEL)
             // 아래 패딩은 선택 탭 그림자가 창 경계에서
             // 잘리지 않을 만큼 둔다. 시스템 내비게이션 바 인셋은
             // shell 인셋 리스너가 아래 패딩에 더한다.
@@ -1630,7 +1539,7 @@ class MainActivity : Activity() {
             LineIcon.CHARACTER to "캐릭터", LineIcon.NOTE to "기록",
             LineIcon.USER to "프로필",
         ).forEachIndexed { index, (icon, label) ->
-            val iconText = LineIconView(this, icon, 0xFF6F675E.toInt()).apply {
+            val iconText = LineIconView(this, icon, UiTheme.MUTED).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
             }
             val labelText = TextView(this).apply {
@@ -1690,265 +1599,11 @@ class MainActivity : Activity() {
             insets
         }
         softenTree(shell)
+        UiTheme.applyTextScale(shell, Prefs.textScale(this))
         setContentView(shell)
         // 첫 진입 탭 표시. 그룹 목록은 buildGroupUi가 이미 불러오므로
         // 여기서 다시 부르지 않는다.
         selectTab(currentTab, refreshGroup = false)
-    }
-
-    // ---------- 부드러운 카드/칩 스타일 ----------
-    // 버튼은 핵심 액션에만 진한 알약으로, 나머지는 옅은 칩·탭 가능한 행으로
-    // 둔다. 위계는 UiTheme대로 명도차+테두리+그림자로 만든다.
-
-    private fun pillBg(color: Int): GradientDrawable = GradientDrawable().apply {
-        cornerRadius = dp(999).toFloat()
-        setColor(color)
-    }
-
-    /** 핵심 액션 버튼: 진한 보라 알약. */
-    private fun stylePrimary(btn: Button): Button = btn.apply {
-        tag = TAG_STYLED
-        background = with(UiTheme) { pillShadowBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, shadowDp = 3) }
-        setTextColor(UiTheme.ON_SELECTED)
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        isAllCaps = false
-        stateListAnimator = null
-        elevation = 0f
-        minHeight = dp(36)
-        minimumHeight = dp(36)
-        minWidth = 0
-        minimumWidth = 0
-        // 좁은 칸에서는 …로 자르지 않고 줄바꿈해 라벨을 전부 보여준다.
-        // 너비는 글씨+좌우 패딩만큼만, 높이는 36dp로 둔다.
-        setSingleLine(false)
-        ellipsize = null
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        setPadding(dp(16), dp(4), dp(16), dp(4))
-    }
-
-    /** 보조 액션: 옅은 보라빛 알약. 회색 네모 버튼을 쓰지 않는다. */
-    private fun styleSoft(btn: Button): Button = btn.apply {
-        tag = TAG_STYLED
-        background = with(UiTheme) { pillShadowBg(UiTheme.SOFT, UiTheme.SOFT_BORDER, shadowDp = 2) }
-        setTextColor(UiTheme.ACCENT)
-        isAllCaps = false
-        stateListAnimator = null
-        elevation = 0f
-        minHeight = dp(36)
-        minimumHeight = dp(36)
-        minWidth = 0
-        minimumWidth = 0
-        setSingleLine(false)
-        ellipsize = null
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        setPadding(dp(16), dp(4), dp(16), dp(4))
-    }
-
-    /** 선택 칩(캐릭터 종류·모드·상태): 선택되면 주색으로 채운다. */
-    private fun styleChip(btn: Button, selected: Boolean): Button = btn.apply {
-        tag = TAG_STYLED
-        background = with(UiTheme) {
-            if (selected) {
-                pillShadowBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, shadowDp = 3)
-            } else {
-                pillShadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, shadowDp = 2)
-            }
-        }
-        setTextColor(
-            if (selected) UiTheme.ON_SELECTED else UiTheme.TEXT,
-        )
-        setTypeface(
-            typeface,
-            if (selected) android.graphics.Typeface.BOLD
-            else android.graphics.Typeface.NORMAL,
-        )
-        isAllCaps = false
-        stateListAnimator = null
-        elevation = 0f
-        minHeight = dp(36)
-        minimumHeight = dp(36)
-        minWidth = 0
-        minimumWidth = 0
-        setSingleLine(false)
-        ellipsize = null
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        textSize = 13f
-        setPadding(dp(14), dp(3), dp(14), dp(3))
-    }
-
-    /** 입력칸: 밑줄 대신 둥근 옅은 채움. */
-    private fun styleInput(edit: EditText): EditText = edit.apply {
-        background = with(UiTheme) {
-            shadowBg(UiTheme.INPUT_BG, UiTheme.INPUT_BORDER, 14, 1, 2)
-        }
-        elevation = 0f
-        setPadding(dp(12), dp(7), dp(12), dp(7))
-        minHeight = dp(36)
-        minWidth = 0
-        textSize = 15f
-        setHintTextColor(0xFFA79C8F.toInt())
-        // 행 안에서 가중치를 받은 입력칸(닉네임·그룹 만들기/가입)은
-        // 그 레이아웃을 유지한다. 없을 때만 전체 너비로 둔다.
-        if (layoutParams == null) {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, dp(4), 0, dp(4)) }
-        }
-    }
-
-    /**
-     * 화면 트리를 훑어 기본 회색 버튼·입력칸을 부드러운 스타일로 바꾼다.
-     * 이미 스타일을 준 뷰(tag)는 건드리지 않는다. 그룹 카드처럼 나중에
-     * 다시 그려지는 영역은 renderGroups가 다시 호출한다.
-     */
-    private fun softenTree(view: View) {
-        // clip은 어디서도 풀지 않는다(UiTheme.fixShadowClip).
-        // 그림자는 배경 안쪽에 있어 끊기지 않는다.
-        with(UiTheme) { view.fixShadowClip() }
-        // 세로로 쌓인 박스 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩
-        // 확보한다(이웃과 합쳐 8dp 간격). 흐름 레이아웃 안의 칩은
-        // 자체 간격이 있어 건드리지 않는다.
-        if ((view is Button || view is Switch || view is EditText) &&
-            view.parent !is ChipFlowLayout
-        ) {
-            (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                lp.topMargin = maxOf(lp.topMargin, dp(5))
-                lp.bottomMargin = maxOf(lp.bottomMargin, dp(5))
-            }
-        }
-        when (view) {
-            is Button -> if (view.tag != TAG_STYLED) styleSoft(view)
-            is EditText -> styleInput(view)
-            is Switch -> {
-                // 긴 라벨(조용히 모드 등)이 스위치 옆에서 잘리지 않게 줄바꿈.
-                view.setSingleLine(false)
-                view.ellipsize = null
-                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                if (view.minHeight < dp(40)) view.minHeight = dp(40)
-                val checked = intArrayOf(android.R.attr.state_checked)
-                val unchecked = intArrayOf()
-                view.thumbTintList = ColorStateList(
-                    arrayOf(checked, unchecked),
-                    intArrayOf(UiTheme.SELECTED, 0xFFB8A88F.toInt()),
-                )
-                view.trackTintList = ColorStateList(
-                    arrayOf(checked, unchecked),
-                    intArrayOf(0xFFC9B8E2.toInt(), 0xFFD8CBB8.toInt()),
-                )
-            }
-            // 제목·설명·이름 등 표시 텍스트는 … 없이 전부 줄바꿈으로 보인다.
-            // (긴 닉네임·그룹명·상태 메시지도 요소 밖으로 나가지 않는다.)
-            is TextView -> {
-                view.setSingleLine(false)
-                view.ellipsize = null
-                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-            }
-            is SeekBar -> {
-                view.progressTintList =
-                    ColorStateList.valueOf(0xFF6D5A7E.toInt())
-                view.thumbTintList =
-                    ColorStateList.valueOf(0xFF6D5A7E.toInt())
-            }
-        }
-        if (view is android.view.ViewGroup) {
-            for (i in 0 until view.childCount) softenTree(view.getChildAt(i))
-        }
-    }
-
-    /** 둥근 카드: 배경과 구분되게 테두리+그림자를 준다. */
-    private fun cardBox(fill: Int = UiTheme.CARD): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            with(UiTheme) { asCard(fill) }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(10)) }
-        }
-
-    private fun cardTitle(text: String, icon: LineIcon? = null): View {
-        val title = TextView(this).apply {
-            this.text = text
-            textSize = 16f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
-        }
-        if (icon == null) return title
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(
-                LineIconView(this@MainActivity, icon, 0xFF6D5A7E.toInt()),
-                LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                    setMargins(0, 0, dp(8), 0)
-                },
-            )
-            addView(
-                title,
-                LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                ),
-            )
-        }
-    }
-
-    private fun mutedText(text: String, size: Float = 13f): TextView =
-        TextView(this).apply {
-            this.text = text
-            textSize = size
-            setTextColor(0xFF6F675E.toInt())
-        }
-
-    private fun chevronIcon(): LineIconView =
-        LineIconView(this, LineIcon.CHEVRON_RIGHT, UiTheme.MUTED).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-                setMargins(dp(8), 0, 0, 0)
-            }
-        }
-
-    /** 탭 가능한 행 카드: 제목·설명 + 오른쪽 꺾쇠. 버튼 대신 쓴다. */
-    private fun rowAction(
-        title: String,
-        sub: String?,
-        icon: LineIcon? = null,
-        onClick: () -> Unit,
-    ): LinearLayout {
-        val row = cardBox()
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.isClickable = true
-        row.isFocusable = true
-        row.setOnClickListener { onClick() }
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        col.addView(TextView(this).apply {
-            text = title
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
-        })
-        if (sub != null) col.addView(mutedText(sub))
-        if (icon != null) row.addView(
-            LineIconView(this, icon, 0xFF6D5A7E.toInt()),
-            LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-                setMargins(0, 0, dp(12), 0)
-            },
-        )
-        row.addView(
-            col,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        row.addView(chevronIcon())
-        return row
     }
 
     // ---------- 상태·오늘 기록 요약 (홈/프로필/기록 공용) ----------
@@ -1982,64 +1637,6 @@ class MainActivity : Activity() {
         Prefs.appliedCustom(this)?.art?.name
             ?: PixelData.variantLabels[Prefs.myVariant(this)]
             ?: Prefs.myVariant(this)
-
-    /** 탭 안 구역 제목. 오버레이 패널 label과 같은 위계로 둔다. */
-    private fun sectionTitle(text: String): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 15f
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setTextColor(0xFF33302B.toInt())
-        setPadding(0, dp(16), 0, dp(4))
-    }
-
-    /** 제목 + 값 + 슬라이더 한 묶음(오버레이 sliderRow와 같은 모양). */
-    private fun pctSlider(
-        title: String,
-        min: Int,
-        max: Int,
-        value: Int,
-        format: (Int) -> String,
-        onChange: (Int) -> Unit,
-    ): LinearLayout {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        head.addView(
-            TextView(this).apply {
-                text = title
-                textSize = 14f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(0xFF33302B.toInt())
-                setPadding(0, dp(8), 0, dp(4))
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        val valueText = TextView(this).apply {
-            text = format(value)
-            textSize = 13f
-            gravity = Gravity.END
-            setTextColor(0xFF6F675E.toInt())
-            setPadding(dp(8), dp(7), 0, dp(2))
-        }
-        head.addView(valueText)
-        box.addView(head)
-        box.addView(SeekBar(this).apply {
-            this.max = max - min
-            progress = value - min
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = p + min
-                    valueText.text = format(v)
-                    onChange(v)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-        return box
-    }
 
     private fun paintEmojiButtonsMain() {
         val cur = Prefs.statusEmoji(this)
@@ -2230,7 +1827,7 @@ class MainActivity : Activity() {
         val nameText = TextView(this).apply {
             textSize = 17f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
         }
         val subText = mutedText("")
         homeMyNameText = nameText
@@ -2300,7 +1897,7 @@ class MainActivity : Activity() {
         val homeText: CharSequence = when {
             me == null -> "로그인하면 친구 캐릭터가 옆자리에 떠요"
             currentGroups.isEmpty() ->
-                "아직 그룹이 없어요. 그룹을 만들거나 그룹코드로 가입해 보세요"
+                "아직 그룹이 없어요. 그룹을 만들어 그룹코드를 친구에게 보내거나, 받은 코드로 가입해 보세요"
             else -> {
                 val members = GroupLogic.displayMembers(currentGroups, me.id)
                 if (members.isEmpty()) {
@@ -2396,7 +1993,7 @@ class MainActivity : Activity() {
         val nameText = TextView(this).apply {
             textSize = 20f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
         }
         val subText = mutedText("", 14f)
         val todayText = mutedText("", 14f)
@@ -2574,7 +2171,7 @@ class MainActivity : Activity() {
                 "기록하고, 기록이 쌓이면 요즘의 나가 같이 걸어요. " +
                 "꺼도 기록은 그대로 남아 있어요."
             textSize = 13f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             setPadding(0, dp(4), 0, 0)
         })
         val campaignSub = LinearLayout(this).apply {
@@ -2637,7 +2234,7 @@ class MainActivity : Activity() {
             textSize = 48f
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
         }
         recordCountText = countText
         countCard.addView(countText)
@@ -2942,12 +2539,12 @@ class MainActivity : Activity() {
                 "오버레이에 표시할 그룹은 최대 ${GroupLogic.MAX_VISIBLE_GROUPS}개까지 켤 수 있고, " +
                 "표시한 그룹 멤버가 실제 캐릭터로 옆자리에 떠요."
             textSize = 13f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             setLineSpacing(0f, 1.4f)
         })
         val status = TextView(this).apply {
             textSize = 13f
-            setTextColor(0xFF6D5A7E.toInt())
+            setTextColor(UiTheme.ACCENT)
             setPadding(0, dp(16), 0, dp(12))
         }
         groupStatusText = status
@@ -3290,6 +2887,9 @@ class MainActivity : Activity() {
         val me = Auth.loadUser(this)
         if (me == null) {
             groupStatusText?.text = "로그인하면 그룹을 만들고 친구 캐릭터를 띄울 수 있어요."
+            box.addView(groupStartGuide(loggedIn = false))
+            softenTree(box)
+            UiTheme.applyTextScale(box, Prefs.textScale(this))
             paintHomeSummary()
             return
         }
@@ -3299,8 +2899,12 @@ class MainActivity : Activity() {
         } else {
             "그룹 ${currentGroups.size}개 · 표시 중 $visible/${GroupLogic.MAX_VISIBLE_GROUPS}개"
         }
+        if (currentGroups.isEmpty()) {
+            box.addView(groupStartGuide(loggedIn = true))
+        }
         currentGroups.forEach { group -> box.addView(groupCard(group, me.id)) }
         softenTree(box)
+        UiTheme.applyTextScale(box, Prefs.textScale(this))
         paintHomeSummary()
     }
 
@@ -3335,7 +2939,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         headerRow.addView(
-            LineIconView(this, LineIcon.MORE, 0xFF6F675E.toInt()).apply {
+            LineIconView(this, LineIcon.MORE, UiTheme.MUTED).apply {
                 contentDescription = "\"${group.name}\" 그룹 메뉴"
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 background = with(UiTheme) {
@@ -3363,7 +2967,7 @@ class MainActivity : Activity() {
                     (expiry?.let { " · 그룹코드 $it" } ?: "")
             }
             textSize = 13f
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             setPadding(0, dp(6), 0, 0)
         })
         // 멤버 목록: 각 멤버의 픽셀 캐릭터+닉네임(나/방장)+상태를 행으로 보여준다.
@@ -3689,9 +3293,12 @@ class MainActivity : Activity() {
     /** 생성·재발급 직후에만 그룹코드를 보여준다(저장하지 않음). */
     private fun showInviteCode(groupName: String, code: String) {
         android.app.AlertDialog.Builder(this)
-            .setTitle("\"$groupName\" 그룹코드")
+            .setTitle("3단계 · 그룹코드를 친구에게 보내요")
             .setMessage(
-                "$code\n\n그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이라 " +
+                "\"$groupName\" 그룹코드\n$code\n\n" +
+                    "공유·복사해서 친구에게 보내 주세요. 친구가 로그인한 뒤 " +
+                    "그룹 화면의 \"그룹코드로 가입하기\"에 입력하면 옆자리에 앉아요.\n\n" +
+                    "그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이라 " +
                     "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. 이 코드는 지금만 보여요.",
             )
             .setPositiveButton("공유") { _, _ ->
@@ -3699,18 +3306,23 @@ class MainActivity : Activity() {
                     type = "text/plain"
                     putExtra(
                         Intent.EXTRA_TEXT,
-                        "UnM \"$groupName\" 그룹코드: $code",
+                        "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
+                            "앱에서 로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
+                            "이 코드를 입력해 주세요.",
                     )
                 }
                 startActivity(Intent.createChooser(intent, "그룹코드 공유"))
             }
             .setNeutralButton("복사") { _, _ ->
                 val clip = android.content.ClipData.newPlainText(
-                    "UnM 그룹코드", code,
+                    "UnM 그룹코드",
+                    "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
+                        "앱에서 로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
+                        "이 코드를 입력해 주세요.",
                 )
                 getSystemService(android.content.ClipboardManager::class.java)
                     .setPrimaryClip(clip)
-                toast("그룹코드를 복사했어요")
+                toast("그룹코드와 안내 문구를 복사했어요")
             }
             .setNegativeButton("닫기", null)
             .show().also { wrapDialogTitle(it) }
@@ -3804,6 +3416,19 @@ class MainActivity : Activity() {
         toast("캐릭터가 떴어요. 홈으로 나가 보세요")
     }
 
+    /** 앱 밖 알림을 켤 때 알림 권한을 요청한다(안드로이드 13+). */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATIONS,
+            )
+        }
+    }
+
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -3816,9 +3441,9 @@ class MainActivity : Activity() {
         private const val TAB_CHARACTER = 2
         private const val TAB_RECORD = 3
         private const val TAB_PROFILE = 4
-        private const val TAG_STYLED = "morakStyled"
         /** 도트 에디터·캐릭터 공유 화면 요청 코드. */
         private const val REQUEST_CHARACTER = 42
+        private const val REQUEST_NOTIFICATIONS = 43
         /** 생성 응답 전 임시 그룹 id 접두사. 캐시·서버에는 저장하지 않는다. */
         private const val PENDING_GROUP_PREFIX = "__pending_group__"
     }

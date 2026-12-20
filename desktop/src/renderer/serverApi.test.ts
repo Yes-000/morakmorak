@@ -222,3 +222,38 @@ describe('도트 캐릭터 파싱', () => {
     expect(group?.members[1].customCharacter).toBeNull();
   });
 });
+
+describe('safeStorage 토큰 보관', () => {
+  it('구버전 localStorage 평문을 safeStorage로 옮기고 지운다', async () => {
+    const store = new Map<string, string>([['morakmorak:auth-token', 'legacy-token-1234567890']]);
+    const g = globalThis as Record<string, unknown>;
+    const origLocal = g.localStorage;
+    const origWindow = g.window;
+    g.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+    let saved: string | null = null;
+    g.window = {
+      morak: {
+        getAuthToken: async () => null,
+        setAuthToken: async (t: string) => { saved = t; return true; },
+        clearAuthToken: async () => { saved = null; },
+      },
+    };
+    try {
+      const { clearAuthToken, initAuthToken, loadToken } = await import('./serverApi');
+      expect(await initAuthToken()).toBe(true);
+      expect(saved).toBe('legacy-token-1234567890');
+      expect(store.has('morakmorak:auth-token')).toBe(false);
+      expect(loadToken()).toBe('legacy-token-1234567890'); // 메모리 캐시
+      await clearAuthToken();
+      expect(loadToken()).toBeNull();
+      expect(saved).toBeNull();
+    } finally {
+      g.localStorage = origLocal;
+      g.window = origWindow;
+    }
+  });
+});

@@ -51,24 +51,56 @@
 
 ## 알려진 부채 (우선순위순)
 
-1. `android/.../OverlayService.kt` 약 9,000줄, `MainActivity.kt` 약 3,800줄 — 오버레이 창, 제스처,
-   그룹 동기화, 채팅 입력, 설정 패널이 한 파일. 분리 후보:
-   GroupSync, ChatInput, SettingsPanel, ActorTouch. 실기기 검증 없이
-   대규모 분리는 위험하므로 기능 단위로 하나씩, 빌드 확인하며 진행.
+1. `android/.../OverlayService.kt` 약 8,500줄, `MainActivity.kt` 약 3,400줄 — 오버레이 창, 제스처,
+   그룹 동기화, 채팅 입력, 설정 패널이 한 파일. 자립 뷰·스타일 헬퍼는
+   `OverlayViews.kt`/`MainActivityUi.kt`로 분리했다(2026-12-20, 동작 변경 없음).
+   남은 분리 후보: GroupSync, ChatInput, SettingsPanel, ActorTouch.
+   실기기 검증 없이 대규모 분리는 위험하므로 기능 단위로 하나씩, 빌드 확인하며 진행.
 2. `app/src/ui/Stage.tsx` 약 3,100줄 — 무대 렌더링+물리+반응 큐.
    분리 후보: useStagePhysics, residentReactions, miniPanel.
 3. `desktop/src/renderer/App.tsx` 약 2,900줄 — 웹과 도메인 로직 중복.
-   장기적으로 `app/src/domain` 공유 패키지화가 정답이나 빌드 구조 변경이
-   필요해 보류.
+   두 구현은 이미 다르게 자라 파일 병합은 동작 변경이 된다. 같아야 하는
+   규격 상수(그룹 정원, 페이스메이커, 첨부 상한 등)는
+   `desktop/src/shared/crossPlatformContract.test.ts`가 양쪽을 대조해
+   어긋남을 막는다. 장기적으로 `app/src/domain` 공유 패키지화가 정답이나
+   빌드 구조 변경이 필요해 보류.
 4. `server/worker.js` 약 3,100줄 단일 파일 — Workers 단일 모듈 배포
    편의와 맞바꾼 구조. 라우트 단위 섹션 주석으로 구분 유지.
    분리 시 deploy.mjs의 번들 방식부터 바꿔야 한다.
-5. 데스크톱은 자동 업데이트가 없다(다운로드 페이지 ZIP 재설치).
-   Android 인앱 업데이트와 패리티 차이로 명시.
+5. 데스크톱 자동 업데이트: 전체 ZIP(138MB) 대신 앱 코드만 든
+   `app.asar`(약 715KB, react 중복 제거 후)만 교체한다. 매니페스트
+   `desktop-version.json`+`UnM-app.asar`를 Pages에 올리고
+   (`desktop/scripts/make-desktop-update.mjs`가 Ed25519 서명),
+   앱이 허용목록 호스트·서명·SHA-256을 검증해 staging한 뒤 재시작 때
+   교체한다(`desktop/src/main/updater.ts`, `updatePolicy.ts`).
+   Electron 런타임이 바뀌거나 설치 폴더에 쓸 수 없으면(portable·
+   Program Files) 다운로드 페이지 ZIP으로 안내한다. 서명 개인키는
+   레포 밖(`~/.config/unm/update-signing-key.pem`)에 보관하며 잃으면
+   전체 ZIP 재배포로 새 공개키를 심어야 한다. Windows 실기기 검증 대기.
 
 ## 테스트
 
 - 웹: `app`에서 `npm test` (vitest)
 - 데스크톱: `desktop`에서 `npm test`
 - 서버: `server`에서 `node --test worker.test.mjs`
-- Android: `android/build-manual.sh` 빌드 + 실기기 확인(순수 로직 단위 테스트는 `android/app/src/test/`에 있으나 수동 빌드 경로에서는 실행되지 않음)
+- Android: `android/build-manual.sh`·`build-aab.sh`가 패키징 전에
+  `android/run-unit-tests.sh`로 `android/app/src/test/`의 순수 로직
+  단위 테스트(main 실행 방식)를 전부 실행하고, 실패하면 빌드가 멈춘다.
+  Gradle `assembleDebug/Release`도 같은 스크립트를 먼저 실행한다.
+  실기기 확인은 별도.
+
+## 알림·접근성·초대 (전 플랫폼 공통 기준)
+
+- 친구와 만나는 길은 그룹코드 하나뿐이다. 카드로 캐릭터를 보내는
+  기능은 제거됐고, 옛 카드 링크는 그룹코드 안내로 대체된다.
+  그룹이 없으면 로그인 → 그룹 만들기/코드 입력 → 그룹코드 보내기
+  3단계 안내를 보여준다.
+- 앱 밖 알림은 채팅·파일·말랑공·커지기를 알리되 본문·파일명은
+  넣지 않고, 조용히 모드에서는 알리지 않는다. 푸시 인프라
+  (Web Push/FCM)가 없어 웹 탭·데스크톱 앱·Android 오버레이가
+  완전히 종료된 상태에서는 오지 않는다. Android는 화면 꺼짐에도
+  60초 간격으로 확인한다(Doze에서는 더 늦어질 수 있음).
+- 접근성: 테마 시스템/라이트/다크, 글자 크기 보통/크게/아주 크게,
+  움직임 줄이기(기기 설정 연동)를 전 플랫폼 설정에서 제공한다.
+  첫 이벤트 폴링은 `GET /events?since=latest`로 커서만 맞춰
+  과거 이벤트를 재생·알림하지 않는다.

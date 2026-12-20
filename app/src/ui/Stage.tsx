@@ -2,7 +2,6 @@
 // 나 + 현재 주민 모임의 상주 주민 + 표시 켠 실제 친구 그룹 멤버들이
 // 아래 가장자리를 걸어 다닌다. 주민은 원래 무대에 사는 캐릭터로 실제
 // 사람이 아니고, 실제 멤버는 서버 이벤트로만 상호작용한다(가짜 반응 없음).
-// 손님 카드로 온 손님은 24시간 머물며 찌르기·던지기 대상이 된다.
 // 채팅은 이 기기 안에서만 오간다(서버 없음): 내 말풍선 → 입력 중 표시 →
 // 주민의 짧은 반응. 기록은 최근 3일만 로컬에 남는다.
 // 말풍선 겹침 방지: 자동 일상 말풍선은 무대가 비어 있을 때만 최대 1개 뜨고,
@@ -23,7 +22,7 @@
 // 캐릭터끼리 겹치지 않는다(collision.ts): 걷다 마주치면 방향을 바꾸거나
 // 멈춰 비켜가고, 고정·자는 캐릭터는 장애물로 피해 가며, 드래그로 다른
 // 캐릭터 위에 놓으면 겹치지 않는 가장 가까운 자리로 부드럽게 밀려난다.
-// 우클릭 메뉴에는 공/커지기/고정/활동이 없다(손님 답장 카드만 남는다).
+// 우클릭 메뉴는 없다(공/커지기/고정/활동은 제스처로만 한다).
 // 던지기·인사는 domain/interaction.ts 이벤트로 로컬 outbox에만 쌓인다.
 // 서버가 없어 상대에게 실제로 전송되지는 않는다.
 // 감연 층(QUIT_PLAN): 내 캐릭터 탭 = 미니 패널(오늘 개수·페이스 한 줄·
@@ -54,12 +53,6 @@ import {
   type Affinity,
   type SignatureAction,
 } from '../domain/stageLife';
-import {
-  guestArrivalLabel,
-  makeGuestCardCode,
-  type GuestStay,
-} from '../domain/guest';
-import { copyText } from './links';
 import {
   buildActivityDetail,
   buildActivityText,
@@ -156,10 +149,6 @@ interface ActorDef {
   userId?: string;
   groupId?: string;
   groupName?: string;
-  /** 손님 카드로 온 손님인지. */
-  guest?: boolean;
-  /** 손님 이름표 보조 문구("○월○일에 온 손님"). */
-  guestLabel?: string;
   color: string;
   variant: Prefs['variant'];
   /** 자체 도트 캐릭터. 있으면 프리셋 대신 그린다(나·실제 멤버). */
@@ -290,7 +279,6 @@ function estimatePlateHalfWidth(def: ActorDef, isMe: boolean): number {
   if (def.statusEmoji) width += 18;
   for (const ch of def.name) width += (ch.codePointAt(0) ?? 0) > 0x1100 ? 11 : 6.5;
   if (isMe) width += 30; // '· 나'
-  if (def.guestLabel) width += 44 + def.guestLabel.length * 9;
   return Math.min(120, Math.max(44, width / 2));
 }
 
@@ -362,8 +350,6 @@ export interface StageProps {
   /** 수신 이벤트 큐. 해당 멤버 말풍선/공/커지기로 재생하고 소비를 알린다. */
   incomingEvents?: IncomingStageEvent[];
   onIncomingEventConsumed?: (id: number) => void;
-  /** 손님 카드로 와서 머무는 중인 손님(없으면 null). */
-  guest: GuestStay | null;
   groupName: string;
   quit: QuitStageProps;
   /** 심사 가이드 진행 중: 보행 감속 + 히트 영역 확대. */
@@ -514,32 +500,6 @@ export function Stage(props: StageProps) {
       speed: 2.8,
       lane: 4,
     })),
-    ...(props.guest
-      ? [
-          {
-            id: 'guest',
-            name: props.guest.name,
-            resident: false,
-            guest: true,
-            guestLabel: guestArrivalLabel(props.guest),
-            color: props.guest.color,
-            variant: props.guest.variant,
-            baseSize: 56,
-            presence: 'online' as Presence,
-            activityText: [
-              guestArrivalLabel(props.guest),
-              props.guest.message || '옆자리에 잠깐 앉아 있어요',
-            ].join('\n'),
-            chats: [props.guest.message || '옆자리에 잠깐 앉아 있어요'],
-            statusEmoji: '🌿',
-            startX: 38,
-            startDir: 1 as const,
-            startMode: 'idle' as Mode,
-            speed: 2.6,
-            lane: 4,
-          } satisfies ActorDef,
-        ]
-      : []),
   ];
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -634,7 +594,6 @@ export function Stage(props: StageProps) {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<ChatEntry[]>(() => loadChat());
-  const [menuFor, setMenuFor] = useState<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<PanelPos | null>(() => loadPanelPos());
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -1049,7 +1008,7 @@ export function Stage(props: StageProps) {
       // 실제 멤버 탭: 공 애니메이션과 함께 서버 그룹 이벤트로 보낸다.
       liveRef.current.onRealInteract?.(real, 'ball');
     } else if (to !== 0) {
-      // 주민/손님에게 던진 공만 로컬 이벤트로 남긴다(문구 기록은 없음).
+      // 주민에게 던진 공만 로컬 이벤트로 남긴다(문구 기록은 없음).
       recordInteraction({ type: 'ball', to: defs[to].id, origin: 'gesture' });
     }
     const from = to === 0 ? 1 : 0;
@@ -1064,7 +1023,7 @@ export function Stage(props: StageProps) {
    */
   function ballLanded(to: number, returning = false) {
     setBall(null);
-    if (to !== 0 && (defs[to]?.resident || defs[to]?.guest)) bumpAffinity('ball');
+    if (to !== 0 && defs[to]?.resident) bumpAffinity('ball');
     const actor = runtimeRef.current![to];
     if (!actor) return;
     actor.squashUntil = performance.now() + 600;
@@ -1077,7 +1036,7 @@ export function Stage(props: StageProps) {
     if (
       to !== 0 &&
       !returning &&
-      (defs[to]?.resident || defs[to]?.guest) &&
+      defs[to]?.resident &&
       !liveRef.current.prefs.quietMode &&
       Math.random() < 0.72
     ) {
@@ -1161,7 +1120,6 @@ export function Stage(props: StageProps) {
     }
     if (decision === 'grow-me') {
       cancelPendingTap();
-      setMenuFor(null);
       growMe();
       return;
     }
@@ -1172,7 +1130,6 @@ export function Stage(props: StageProps) {
         cancelPendingTap();
         throwBall(prev);
       }
-      setMenuFor(null);
       const actor = runtimeRef.current![0];
       if (actor.mode === 'sleep' || actor.mode === 'doze') {
         actor.mode = 'idle';
@@ -1187,7 +1144,6 @@ export function Stage(props: StageProps) {
     }
     // arm-ball
     setPanelOpen(false);
-    setMenuFor(null);
     if (pendingTapRef.current && pendingTapRef.current.index !== 0) {
       // 다른 친구를 탭하면 앞 친구에게 던지던 공은 바로 던진다.
       const prev = pendingTapRef.current.index;
@@ -1444,7 +1400,7 @@ export function Stage(props: StageProps) {
           .map((d, i) => ({ d, i }))
           .filter(
             ({ d, i }) =>
-              (d.resident || d.guest) &&
+              d.resident &&
               d.presence === 'online' &&
               !actors[i].pinned &&
               !actors[i].dragging &&
@@ -1735,7 +1691,6 @@ export function Stage(props: StageProps) {
       if (pendingTapRef.current?.index === i) cancelPendingTap();
       window.clearTimeout(press.timer);
       runtimeRef.current![i].dragging = true;
-      setMenuFor(null);
       press.stillX = e.clientX;
       press.stillY = e.clientY;
       press.timer = (press as { arm?: () => number }).arm?.() ?? 0;
@@ -1822,7 +1777,6 @@ export function Stage(props: StageProps) {
   /* ── 무대 루프 ────────────────────────────────────────────────── */
 
   useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let raf = 0;
     let last = performance.now();
 
@@ -1872,6 +1826,9 @@ export function Stage(props: StageProps) {
       last = now;
       const actors = runtimeRef.current!;
       const { defs: liveDefs, prefs: p } = liveRef.current;
+      const reduced =
+        p.reduceMotion ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const stageWidth = stageWidthPx();
       const scale = p.characterScale;
       const bounds = boundsFor(stageWidth);
@@ -2225,7 +2182,7 @@ export function Stage(props: StageProps) {
             node.style.bottom = `${lanePx}px`;
             node.style.transform = 'translateX(-50%)';
           }
-          node.style.zIndex = actor.dragging ? '9' : actor.bubble ? '6' : def.resident || def.guest ? '2' : '3';
+          node.style.zIndex = actor.dragging ? '9' : actor.bubble ? '6' : def.resident ? '2' : '3';
           const centerPx = (actor.x / 100) * stageWidth;
           const halfBubble = 94;
           const shift =
@@ -2419,7 +2376,6 @@ export function Stage(props: StageProps) {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const menuActor = menuFor !== null ? runtimeRef.current![menuFor] : null;
   const showCountRows = props.quit.quitCampaign && !props.quit.hide;
 
   // 페이스메이커 말풍선은 잠깐만 뜬다(호버/탭).
@@ -2428,29 +2384,6 @@ export function Stage(props: StageProps) {
     const t = window.setTimeout(() => setPaceBubbleOpen(false), 4200);
     return () => window.clearTimeout(t);
   }, [paceBubbleOpen]);
-
-  /** 손님에게 보낼 답장 카드: 내 캐릭터만 담아 코드로 복사한다. */
-  async function makeReplyCard(guestIndex: number) {
-    setMenuFor(null);
-    const code = makeGuestCardCode({
-      variant: prefs.variant,
-      color: props.myColor,
-      name: props.myLabel,
-      message: '옆자리 다녀가요',
-    });
-    if (!code) return;
-    const link = `${window.location.origin}${window.location.pathname}#guest=${encodeURIComponent(code)}`;
-    const ok = await copyText(link);
-    showBubble(
-      guestIndex,
-      {
-        kind: 'chat',
-        origin: 'interaction',
-        text: ok ? '답장 카드를 복사했어요' : '복사가 안 됐어요',
-      },
-      3200,
-    );
-  }
 
   /** 무대 스냅샷 저장. 개수·페이스메이커는 명시 선택한 경우에만 포함. */
   async function takeSnapshot() {
@@ -2520,7 +2453,6 @@ export function Stage(props: StageProps) {
         ref={stageRef}
         aria-label={`${props.groupName} 옆자리 무대`}
         onPointerDown={(e) => {
-          if (e.target === e.currentTarget) setMenuFor(null);
         }}
       >
 
@@ -2613,21 +2545,19 @@ export function Stage(props: StageProps) {
               ref={(el) => {
                 nodeRefs.current[i] = el;
               }}
-              className={`actor${def.resident ? ' actor-resident' : def.real ? ' actor-real' : def.guest ? ' actor-guest' : ' actor-me'}${
+              className={`actor${def.resident ? ' actor-resident' : def.real ? ' actor-real' : ' actor-me'}${
                 view.presence === 'offline' ? ' actor-offline' : ''
               }`}
               style={{
                 left: `${def.startX}%`,
                 bottom: def.lane,
-                zIndex: def.resident || def.guest ? 2 : 3,
+                zIndex: def.resident ? 2 : 3,
                 opacity: prefs.stageOpacity < 1 ? prefs.stageOpacity : undefined,
               }}
               aria-label={
-                def.guest
-                  ? `${def.name} (${def.guestLabel}), 눌러서 말랑공 던지기, 이름표 눌러서 활동 보기, 길게 눌러서 내 화면에 고정하거나 해제하기`
-                  : def.real
-                    ? `${def.name} (실제 친구, ${def.groupName} 그룹, ${PRESENCE_LABEL[view.presence]}), 눌러서 말랑공 던지기, 이름표 눌러서 활동 보기, 길게 눌러서 내 화면에 고정하거나 해제하기`
-                    : def.resident
+                def.real
+                  ? `${def.name} (실제 친구, ${def.groupName} 그룹, ${PRESENCE_LABEL[view.presence]}), 눌러서 말랑공 던지기, 이름표 눌러서 활동 보기, 길게 눌러서 내 화면에 고정하거나 해제하기`
+                  : def.resident
                     ? `${def.name} (상주 주민, ${PRESENCE_LABEL[view.presence]}), 눌러서 말랑공 던지기, 이름표 눌러서 활동 보기, 길게 눌러서 내 화면에 고정하거나 해제하기`
                     : `${def.name} (${PRESENCE_LABEL[view.presence]}), 눌러서 기록과 채팅 열기, 두 번 눌러서 커지기, 길게 눌러서 고정하거나 해제하기`
               }
@@ -2636,7 +2566,7 @@ export function Stage(props: StageProps) {
                 // 활동은 hover에서만 본다. 터치 기기는 이름표 탭으로 본다.
                 if (!window.matchMedia('(hover: hover)').matches) return;
                 const actor = runtimeRef.current![i];
-                if (actor.dragging || menuFor !== null) return;
+                if (actor.dragging) return;
                 if (!actor.bubble || actor.bubble.kind === 'activity') showActivity(i);
               }}
               onMouseLeave={() => {
@@ -2651,10 +2581,8 @@ export function Stage(props: StageProps) {
               onPointerUp={() => onPointerUp(i)}
               onPointerCancel={() => onPointerUp(i)}
               onContextMenu={(e) => {
-                // 우클릭 메뉴에 공/커지기/고정/활동은 없다.
-                // 손님 답장 카드만 남긴다.
+                // 우클릭 메뉴는 없다. 공/커지기/고정은 제스처로만 한다.
                 e.preventDefault();
-                setMenuFor(def.guest ? i : null);
               }}
             >
               {view.bubble && (
@@ -2739,9 +2667,6 @@ export function Stage(props: StageProps) {
                       )}
                       {def.name}
                       {i === 0 && <span>· 나</span>}
-                      {def.guestLabel && (
-                        <em className="guest-badge">{def.guestLabel}</em>
-                      )}
                     </span>
                   )}
                   {def.countChip && <span className="count-chip">{def.countChip}</span>}
@@ -2751,18 +2676,6 @@ export function Stage(props: StageProps) {
           );
         })}
 
-        {menuFor !== null && menuActor && defs[menuFor].guest && (
-          <div
-            className="actor-menu"
-            style={{ left: `${Math.min(78, Math.max(22, menuActor.x))}%` }}
-            role="menu"
-            aria-label={`${defs[menuFor].name} 메뉴`}
-          >
-            <button type="button" onClick={() => void makeReplyCard(menuFor)}>
-              <LineIcon name="mail" size={16} /> 답장 카드 복사
-            </button>
-          </div>
-        )}
       </div>
 
       {panelOpen ? (

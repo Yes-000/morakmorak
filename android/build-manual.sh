@@ -17,6 +17,8 @@ sed 's/<manifest /<manifest package="com.morakmorak.overlay" /' \
   --min-sdk-version 26 --target-sdk-version 34 build-manual/res.zip
 tools/kotlinc/bin/kotlinc -jvm-target 17 -cp "$AJ" -d build-manual/classes \
   $(find app/src/main/java -name "*.kt") $(find build-manual/gen -name "*.java")
+# 패키징 전에 단위 테스트를 실행한다. 실패하면 여기서 빌드가 멈춘다.
+./run-unit-tests.sh build-manual/classes
 "$BT/d8" --lib "$AJ" --min-api 26 --output build-manual/dex \
   $(find build-manual/classes -name "*.class") tools/kotlinc/lib/kotlin-stdlib.jar
 cp build-manual/base.apk build-manual/unsigned.apk

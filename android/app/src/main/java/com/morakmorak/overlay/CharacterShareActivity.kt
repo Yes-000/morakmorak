@@ -73,6 +73,7 @@ class CharacterShareActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiTheme.applyTheme(this)
         currentTab = intent.getIntExtra(EXTRA_TAB, TAB_SHARE)
             .coerceIn(TAB_SHARE, TAB_MY)
 
@@ -427,7 +428,7 @@ class CharacterShareActivity : Activity() {
                 text = applied.art.name
                 textSize = 17f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(0xFF33302B.toInt())
+                setTextColor(UiTheme.TEXT)
             })
             col.addView(mutedText(
                 if (applied.source == "mine") "내가 만든 캐릭터"
@@ -525,7 +526,7 @@ class CharacterShareActivity : Activity() {
             this.text = text
             textSize = 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
             setPadding(0, dp(topPad), 0, dp(8))
         }
 
@@ -538,7 +539,7 @@ class CharacterShareActivity : Activity() {
             text = "로그인하면 공유 캐릭터를 보고 적용할 수 있어요."
             textSize = 15f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
         })
         card.addView(mutedText(
             "프로필 탭에서 로그인해 주세요. 도트 그림은 로그인 없이도 그려서 임시 저장할 수 있어요.",
@@ -579,7 +580,7 @@ class CharacterShareActivity : Activity() {
                 text = "${rankBadge}위"
                 textSize = 13f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(0xFFFFFCF7.toInt())
+                setTextColor(UiTheme.ON_SELECTED)
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(2), dp(8), dp(2))
                 background = android.graphics.drawable.GradientDrawable().apply {
@@ -587,7 +588,7 @@ class CharacterShareActivity : Activity() {
                     setColor(
                         when (rankBadge) {
                             1 -> 0xFFC79A2E.toInt()
-                            2 -> 0xFF6F675E.toInt()
+                            2 -> UiTheme.MUTED
                             3 -> 0xFFB5762F.toInt()
                             else -> UiTheme.SELECTED
                         },
@@ -604,7 +605,7 @@ class CharacterShareActivity : Activity() {
                 text = title
                 textSize = 16f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(0xFF33302B.toInt())
+                setTextColor(UiTheme.TEXT)
                 setSingleLine(false)
                 ellipsize = null
                 breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
@@ -633,7 +634,7 @@ class CharacterShareActivity : Activity() {
         setCompoundDrawablesWithIntrinsicBounds(
             LineIconDrawable(
                 icon,
-                if (selected) 0xFFFFFCF7.toInt() else 0xFF6D5A7E.toInt(),
+                if (selected) UiTheme.ON_SELECTED else UiTheme.ACCENT,
                 dp(18),
             ),
             null, null, null,

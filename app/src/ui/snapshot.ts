@@ -1,7 +1,7 @@
 // 무대 스냅샷 카드 (PLAN_ADDITIONS 2-5).
 // 무대 장면을 이미지로 저장/공유한다. 개수·페이스메이커는 기본 제외이고,
 // 포함은 사용자가 명시적으로 고른 경우에만 그린다.
-import { escapeHtml } from '../domain/guest';
+import { escapeHtml } from '../domain/html';
 import { SEASON_DECOR, type Season } from '../domain/stageLife';
 import {
   PIXEL_ALPHABET,

@@ -1,6 +1,6 @@
 // 지금 패키지(PLAN_ADDITIONS_2026-12-18) 도메인 테스트:
 // 그림자 발자국, 블렌딩 연속성, 범위, 앉기 히스테리시스, 기록 3일 전 미등장,
-// 손님 카드 인코딩/만료/길이 제한, 친밀감 수치 비노출, 심사 재생.
+// 친밀감 수치 비노출, 심사 재생, HTML 이스케이프.
 import { describe, expect, it } from 'vitest';
 import {
   blendBaseline,
@@ -16,15 +16,7 @@ import {
   shadowIntervalMs,
   type AppState,
 } from './model';
-import {
-  GUEST_CARD_PREFIX,
-  acceptGuestCard,
-  escapeHtml,
-  guestArrivalLabel,
-  guestStayExpired,
-  makeGuestCardCode,
-  parseGuestCard,
-} from './guest';
+import { escapeHtml } from './html';
 import {
   SIGNATURE_BY_VARIANT,
   greetingLine,
@@ -192,79 +184,8 @@ describe('기록 3일 전 요즘의 나 미등장', () => {
   });
 });
 
-describe('손님 캐릭터 카드', () => {
-  const input = {
-    variant: 'sprout' as const,
-    color: '#96d09b',
-    name: '은상',
-    message: '옆자리 다녀가요',
-  };
-
-  it('MORAK-GUEST. 접두사로 인코딩되고 왕복한다', () => {
-    const code = makeGuestCardCode(input);
-    expect(code).toMatch(/^MORAK-GUEST\./);
-    const card = parseGuestCard(code!);
-    expect(card).toEqual(input);
-    // URL 해시 형태도 읽는다
-    expect(parseGuestCard(`#guest=${encodeURIComponent(code!)}`)).toEqual(card);
-  });
-
-  it('새 캐릭터 종류 카드도 왕복하고 구 카드도 그대로 읽힌다', () => {
-    for (const variant of ['bun', 'pudding', 'potato', 'chestnut'] as const) {
-      const code = makeGuestCardCode({ ...input, variant });
-      expect(parseGuestCard(code!)?.variant).toBe(variant);
-    }
-    expect(parseGuestCard(makeGuestCardCode(input)!)?.variant).toBe('sprout');
-  });
-
-  it('개수·시각·활동 정보가 카드에 들어가지 않는다', () => {
-    const code = makeGuestCardCode(input)!;
-    const payload = decodePayload<Record<string, unknown>>(
-      code.slice(GUEST_CARD_PREFIX.length),
-    )!;
-    expect(Object.keys(payload).sort()).toEqual(
-      ['color', 'kind', 'message', 'name', 'v', 'variant'].sort(),
-    );
-    // 여분 필드(개수 등)가 실린 카드는 거부한다
-    const dirty =
-      GUEST_CARD_PREFIX +
-      encodePayload({ v: 1, kind: 'guest', ...input, count: 7 });
-    expect(parseGuestCard(dirty)).toBeNull();
-  });
-
-  it('안드로이드·데스크톱 별칭 형식(line)도 읽는다', () => {
-    const alias =
-      GUEST_CARD_PREFIX +
-      encodePayload({ v: 1, variant: 'cloud', color: '#afd0ee', name: '은상', line: '옆자리 비워 뒀어요' });
-    expect(parseGuestCard(alias)).toEqual({
-      variant: 'cloud', color: '#afd0ee', name: '은상', message: '옆자리 비워 뒀어요',
-    });
-  });
-
-  it('이름·한마디 길이 제한과 규격 검증', () => {
-    const long = makeGuestCardCode({
-      ...input,
-      name: '가'.repeat(30),
-      message: '나'.repeat(80),
-    });
-    const card = parseGuestCard(long!);
-    expect([...card!.name]).toHaveLength(12);
-    expect([...card!.message]).toHaveLength(40);
-    expect(makeGuestCardCode({ ...input, color: 'red' })).toBeNull();
-    expect(parseGuestCard('MORAK-GUEST.!!!')).toBeNull();
-    expect(parseGuestCard('그냥 문자열')).toBeNull();
-  });
-
-  it('받은 뒤 24시간 머물고, 이름표에 도착 날짜가 붙는다', () => {
-    const card = parseGuestCard(makeGuestCardCode(input)!)!;
-    const receivedAt = new Date('2026-12-18T10:00:00').getTime();
-    const stay = acceptGuestCard(card, receivedAt);
-    expect(guestArrivalLabel(stay)).toBe('12월 18일에 온 손님');
-    expect(guestStayExpired(stay, receivedAt + 23 * H)).toBe(false);
-    expect(guestStayExpired(stay, receivedAt + 24 * H)).toBe(true);
-  });
-
-  it('HTML 이스케이프', () => {
+describe('HTML 이스케이프', () => {
+  it('태그·따옴표를 이스케이프한다', () => {
     expect(escapeHtml('<img src=x onerror="a">')).toBe(
       '&lt;img src=x onerror=&quot;a&quot;&gt;',
     );

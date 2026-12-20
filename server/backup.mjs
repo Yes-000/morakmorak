@@ -4,7 +4,9 @@
 // 복구: 새 D1에 schema.sql 적용 후 아래 TABLES 순서(FK 안전 순서)대로 행을
 // INSERT 하면 된다. 리허설 절차는 server/OPS.md 참고.
 // D1 자체도 무료 티어에서 7일 Time Travel 복원을 제공한다.
-// 주의: attachments.data(BLOB)는 D1 API가 돌려주는 인코딩 그대로 저장된다.
+// 주의: backups.data는 AES-GCM 암호문이라 덤프에도 암호문만 실린다.
+// 복원 후 백업을 읽으려면 같은 PEPPER(또는 BACKUP_ENCRYPTION_KEY)가 필요하다.
+// attachments.data(BLOB)는 D1 API가 돌려주는 인코딩 그대로 저장된다.
 // 복구 리허설 때 첨부 1건을 실제로 내려받아 바이트가 같은지 확인할 것.
 // 첨부는 30일 만료라, 복구가 급하면 첨부만 건너뛰고 나머지를 먼저 살려도 된다.
 import { writeFileSync } from 'node:fs';
@@ -20,7 +22,7 @@ const TABLES = ['users', 'identities', 'groups', 'group_members', 'friendships',
   'shared_characters', 'my_custom_characters', 'shared_character_likes',
   'shared_character_favorites', 'shared_character_reports',
   'notices', 'backups', 'activity_days', 'feature_daily', 'error_daily', 'audit_log'];
-// sessions/oauth_states/exchange_codes/login_attempts/group_join_attempts는
+// sessions/oauth_states/exchange_codes/email_tokens/login_attempts/group_join_attempts는
 // 복구 불필요(재로그인/시간 경과로 해결)
 
 const code = `

@@ -1,11 +1,20 @@
 {
   "build": {
     "appId": "app.morakmorak.desktop",
+    "electronFuses": {
+      "enableEmbeddedAsarIntegrityValidation": false,
+      "runAsNode": true
+    },
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
     "files": [
       "dist-main/**",
       "dist-renderer/**",
       "assets/icon.png",
-      "package.json"
+      "package.json",
+      "!node_modules/**"
     ],
     "nsis": {
       "allowToChangeInstallationDirectory": true,
@@ -46,5 +55,5 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit"
   },
-  "version": "0.14.20"
+  "version": "0.14.21"
 }

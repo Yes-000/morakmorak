@@ -123,7 +123,7 @@ internal object CharacterUi {
         TextView(this).apply {
             this.text = text
             textSize = size
-            setTextColor(0xFF6F675E.toInt())
+            setTextColor(UiTheme.MUTED)
             // 긴 안내·부제는 말줄임 없이 줄바꿈한다.
             setSingleLine(false)
             ellipsize = null
@@ -135,7 +135,7 @@ internal object CharacterUi {
             this.text = text
             textSize = size
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF33302B.toInt())
+            setTextColor(UiTheme.TEXT)
         }
 
     /** 커스텀 캐릭터 미리보기(몸통만). [pixel]은 프리셋 기준 칸 크기다. */

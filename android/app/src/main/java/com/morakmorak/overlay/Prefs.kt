@@ -307,6 +307,36 @@ object Prefs {
     fun setSoundVolume(ctx: Context, v: Int) =
         sp(ctx).edit().putInt("soundVolume", v.coerceIn(0, 100)).apply()
 
+    // ---------- 알림 · 접근성 ----------
+
+    /** 앱 밖 알림: 캐릭터가 안 보일 때 채팅·파일·말랑공을 알린다(기본 켜짐). */
+    fun notifyOutside(ctx: Context): Boolean =
+        sp(ctx).getBoolean("notifyOutside", true)
+    fun setNotifyOutside(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("notifyOutside", v).apply()
+
+    /** 테마 모드: system(기본)/light/dark. */
+    fun themeMode(ctx: Context): String =
+        AccessibilityLogic.normalizeThemeMode(sp(ctx).getString("themeMode", "system"))
+    fun setThemeMode(ctx: Context, v: String) =
+        sp(ctx).edit()
+            .putString("themeMode", AccessibilityLogic.normalizeThemeMode(v))
+            .apply()
+
+    /** 글자 크기 배율: 1 / 1.125 / 1.25. 기기 글자 크기에 곱해진다. */
+    fun textScale(ctx: Context): Float =
+        AccessibilityLogic.normalizeTextScale(sp(ctx).getFloat("textScale", 1f))
+    fun setTextScale(ctx: Context, v: Float) =
+        sp(ctx).edit()
+            .putFloat("textScale", AccessibilityLogic.normalizeTextScale(v))
+            .apply()
+
+    /** 움직임 줄이기 강제 켜기(기기 애니메이션 끄기와 별개). */
+    fun reduceMotion(ctx: Context): Boolean =
+        sp(ctx).getBoolean("reduceMotion", false)
+    fun setReduceMotion(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("reduceMotion", v).apply()
+
     // ---------- 활동 / 음악 공유 (상위 기본 OFF, 세부는 기본 켜짐) ----------
 
     /** 상위 활동 공유(설정 탭 토글). 켜면 앱 이름이 기본으로 보인다. */
@@ -434,7 +464,7 @@ object Prefs {
 
     // ---------- 상호작용 outbox (로컬 전용, 전송 없음) ----------
     //
-    // 주민·손님에게 던진 공과 내 커지기 제스처를 구조화해 쌓아 둔다.
+    // 주민에게 던진 공과 내 커지기 제스처를 구조화해 쌓아 둔다.
     // 실제 그룹 멤버 상호작용은 서버 이벤트로 바로 전송되므로 여기 쌓지 않는다.
     // 상한(OverlayLogic.INTERACTION_OUTBOX_MAX)을 넘으면 오래된 것부터 버린다.
 
@@ -608,42 +638,13 @@ object Prefs {
     fun setCoverShowPacemaker(ctx: Context, v: Boolean) =
         quitSp(ctx).edit().putBoolean("coverShowPacemaker", v).apply()
 
-    // ---------- 손님 캐릭터 (24시간 머문다) ----------
+    // ---------- 구버전 로컬 데이터 정리 ----------
 
-    data class GuestStay(
-        val card: NowPackage.GuestCard,
-        val arrivedAtMs: Long,
-    )
-
-    fun guestStay(ctx: Context): GuestStay? {
-        val s = sp(ctx)
-        val arrived = s.getLong("guestArrivedAt", 0L)
-        if (arrived <= 0L) return null
-        val variant = s.getString("guestVariant", null) ?: return null
-        val name = s.getString("guestName", null)?.takeIf { it.isNotBlank() }
-            ?: return null
-        return GuestStay(
-            card = NowPackage.guestCard(
-                variant = variant,
-                colorArgb = s.getInt("guestColor", 0),
-                name = name,
-                line = s.getString("guestLine", "") ?: "",
-            ),
-            arrivedAtMs = arrived,
-        )
-    }
-
-    fun setGuestStay(ctx: Context, card: NowPackage.GuestCard, arrivedAtMs: Long) {
-        sp(ctx).edit()
-            .putString("guestVariant", card.variant)
-            .putInt("guestColor", card.colorArgb)
-            .putString("guestName", card.name)
-            .putString("guestLine", card.line)
-            .putLong("guestArrivedAt", arrivedAtMs)
-            .apply()
-    }
-
-    fun clearGuestStay(ctx: Context) {
+    /**
+     * 제거된 기능이 남긴 로컬 저장값을 지운다. 서버에는 저장된 적이
+     * 없어 기기에서 지우는 것으로 끝난다. 여러 번 불러도 안전하다.
+     */
+    fun purgeLegacyLocalData(ctx: Context) {
         sp(ctx).edit()
             .remove("guestVariant").remove("guestColor")
             .remove("guestName").remove("guestLine")

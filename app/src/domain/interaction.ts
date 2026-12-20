@@ -1,7 +1,7 @@
 // 친구 상호작용 이벤트 (Sidey 방식 제스처의 구조화 기록).
 //
 // 정직한 한계: 서버가 없어서 이 이벤트는 상대에게 실제로 전송되지 않는다.
-// 무대의 주민은 실제 사람이 아니고, 손님 카드로 온 손님도 실시간 연결이
+// 무대의 주민은 실제 사람이 아니고 실시간 연결이
 // 아니다. 그래서 이벤트는 이 기기의 localStorage outbox에만 쌓인다.
 // 나중에 서버가 생기면 이 outbox를 그대로 전송 큐로 쓸 수 있게 형태만
 // 먼저 잡아 둔 것이다. 화면 반응(공 날아가기·커졌다 작아지기)은 로컬 연출이다.
@@ -14,7 +14,7 @@ export interface InteractionEvent {
   type: InteractionType;
   /** 보낸 쪽. 지금은 나만 보낸다. */
   from: 'me';
-  /** 받는 친구 id. 무대 ActorDef id와 같은 값(예: 'resident-서연', 'guest'). */
+  /** 받는 친구 id. 무대 ActorDef id와 같은 값(예: 'resident-서연'). */
   to: string;
   /** ISO 8601 시각. */
   at: string;

@@ -40,6 +40,42 @@ import { LineIcon } from './LineIcon';
 
 export type ServerGroupsState = 'logged-out' | 'loading' | 'ready' | 'error';
 
+/** 첫 사용자 안내: 그룹이 없을 때 그룹코드를 보내기까지의 흐름. */
+export function GroupStartGuide(props: { loggedIn: boolean }) {
+  const steps = [
+    {
+      title: '로그인하기',
+      body: '카카오·구글·이메일 중 하나로 로그인해요.',
+      done: props.loggedIn,
+    },
+    {
+      title: '그룹 만들기 또는 코드 입력하기',
+      body: '새 그룹을 만들거나, 친구에게 받은 그룹코드를 입력해요.',
+      done: false,
+    },
+    {
+      title: '그룹코드 보내기',
+      body: '그룹을 만들면 그룹코드가 나와요. 복사해 친구에게 보내면, 친구가 코드를 입력해 가입하고 무대에서 함께 앉아요.',
+      done: false,
+    },
+  ];
+  return (
+    <ol className="group-start-guide" aria-label="그룹 시작 안내">
+      {steps.map((step, i) => (
+        <li key={step.title} className={step.done ? 'done' : undefined}>
+          <span className="guide-step-num" aria-hidden="true">
+            {step.done ? '✓' : i + 1}
+          </span>
+          <span className="guide-step-text">
+            <strong>{step.title}</strong>
+            <span>{step.body}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 interface Props {
   groups: ServerGroup[];
   state: ServerGroupsState;
@@ -339,6 +375,7 @@ export function ServerGroups({
         <div className="card-row-body">
           <strong>로그인하면 그룹을 만들 수 있어요</strong>
           <p>그룹 만들기·그룹코드 가입·멤버 확인을 이 창에서 바로 해요.</p>
+          <GroupStartGuide loggedIn={false} />
           <div className="row">
             <button type="button" className="primary-inline" onClick={onNeedLogin}>
               로그인하러 가기
@@ -378,7 +415,10 @@ export function ServerGroups({
       </p>
 
       {groups.length === 0 && !creating ? (
-        <p className="note">아직 그룹이 없어요. 아래에서 만들거나 그룹코드로 참여해 보세요.</p>
+        <>
+          <p className="note">아직 그룹이 없어요. 아래 순서로 시작해 보세요.</p>
+          <GroupStartGuide loggedIn />
+        </>
       ) : (
         <ul className="group-card-list">
           {groups.map((group) => {
@@ -438,13 +478,17 @@ export function ServerGroups({
                         className="ghost"
                         onClick={async () =>
                           setMessage(
-                            (await copyText(formatGroupCode(known.code)))
-                              ? '그룹코드를 복사했어요.'
+                            (await copyText(
+                              `UnM '${group.name}' 그룹코드: ${formatGroupCode(known.code)}\n` +
+                                'UnM에서 로그인한 뒤 그룹 화면의 "그룹코드로 참여"에 이 코드를 입력해 주세요. ' +
+                                '가입하면 옆자리 무대에서 함께 앉을 수 있어요.',
+                            ))
+                              ? '그룹코드와 안내 문구를 복사했어요. 친구에게 붙여넣어 보내 주세요.'
                               : '복사가 안 됐어요. 보기를 눌러 코드를 직접 복사해 주세요.',
                           )
                         }
                       >
-                        코드 복사
+                        코드 복사해 보내기
                       </button>
                     </>
                   ) : (
@@ -645,7 +689,7 @@ export function ServerGroups({
         <span className="card-row-icon" aria-hidden="true"><LineIcon name="plus" size={21} /></span>
         <div className="card-row-body">
           <strong>그룹 만들기</strong>
-          <p>만들면 그룹코드가 바로 나와요. 친구에게 코드를 보내 주세요.</p>
+          <p>만들면 그룹코드가 바로 나와요. 카드의 "코드 복사해 보내기"로 친구에게 보내면, 친구가 코드를 입력해 가입해요.</p>
           <div className="row group-form-row">
             <input
               value={createName}

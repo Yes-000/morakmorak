@@ -26,6 +26,9 @@ const bridge: MorakBridge = {
   openExternal: (url) => ipcRenderer.send('morak:open-external', url),
   getDisplays: () => ipcRenderer.invoke('morak:get-displays'),
   selectDisplay: (id) => ipcRenderer.invoke('morak:select-display', id),
+  getAuthToken: () => ipcRenderer.invoke('morak:get-auth-token'),
+  setAuthToken: (token) => ipcRenderer.invoke('morak:set-auth-token', token),
+  clearAuthToken: () => ipcRenderer.invoke('morak:clear-auth-token'),
 };
 
 contextBridge.exposeInMainWorld('morak', bridge);

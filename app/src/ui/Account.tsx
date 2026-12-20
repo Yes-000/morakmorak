@@ -3,7 +3,8 @@
 // 로그인 없이도 앱은 쓸 수 있고, 친구 동기화만 로그인이 필요하다.
 import { useCallback, useEffect, useState } from 'react';
 import {
-  api, errorMessage, loadToken, loadUser, socialStartUrl,
+  api, clearPendingResetToken, errorMessage, loadToken, loadUser,
+  pendingResetToken, socialStartUrl,
   type AuthUser, type Providers, type ServerFriend,
 } from '../application/api';
 import { copyText } from './links';
@@ -32,7 +33,7 @@ export function AccountSection(props: Props) {
   const [friends, setFriends] = useState<ServerFriend[]>([]);
   const [statsConsent, setStatsConsent] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
-  const [resetOpen, setResetOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(() => pendingResetToken() !== null);
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
@@ -110,7 +111,9 @@ export function AccountSection(props: Props) {
         </button>
         {isRegister && (
           <p className="hint block">
-            비밀번호 재설정 메일은 아직 없어요. 잊지 않을 비밀번호로 가입해 주세요.
+            {providers?.emailMail
+              ? '가입하면 이메일 인증 메일을 보내요. 비밀번호를 잊으면 메일 링크나 복구 코드로 재설정할 수 있어요.'
+              : '비밀번호 재설정 메일은 아직 준비 중이에요. 가입 직후 보여주는 복구 코드를 꼭 보관해 주세요.'}
           </p>
         )}
         <span className="login-divider"><i />또는<i /></span>
@@ -124,15 +127,23 @@ export function AccountSection(props: Props) {
         </button>
         {resetOpen && (
           <>
-            <input className="text-input" placeholder="복구 코드" value={resetCode}
-              onChange={(e) => setResetCode(e.target.value)} />
+            {pendingResetToken() ? (
+              <p className="hint block">메일 링크로 들어왔어요. 새 비밀번호를 정해 주세요.</p>
+            ) : (
+              <input className="text-input" placeholder="복구 코드" value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)} />
+            )}
             <input className="text-input" placeholder="새 비밀번호 (8자 이상)" type="password"
               value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
             <button type="button" className="primary wide" disabled={busy}
               onClick={async () => {
                 setBusy(true);
                 try {
-                  const r = await api.resetPassword(email.trim(), resetCode.trim(), newPassword);
+                  const mailToken = pendingResetToken();
+                  const r = mailToken
+                    ? await api.confirmPasswordResetMail(mailToken, newPassword)
+                    : await api.resetPassword(email.trim(), resetCode.trim(), newPassword);
+                  clearPendingResetToken();
                   setRecoveryCode(r.recoveryCode);
                   props.showToast('비밀번호를 바꿨어요. 새 복구 코드를 보관해 주세요.');
                   setResetOpen(false);
@@ -140,6 +151,19 @@ export function AccountSection(props: Props) {
               }}>
               비밀번호 재설정
             </button>
+            {providers?.emailMail && !pendingResetToken() && (
+              <button type="button" className="sub-btn wide" disabled={busy}
+                onClick={async () => {
+                  if (!email.trim()) { props.showToast('이메일을 먼저 입력해 주세요.'); return; }
+                  setBusy(true);
+                  try {
+                    await api.requestPasswordResetMail(email.trim());
+                    props.showToast('가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요.');
+                  } catch (e) { props.showToast(errorMessage(e)); } finally { setBusy(false); }
+                }}>
+                재설정 링크 메일로 받기
+              </button>
+            )}
           </>
         )}
         {recoveryCode && (
@@ -228,7 +252,7 @@ export function AccountSection(props: Props) {
             </button>
             <button type="button" className="sub-btn"
               onClick={async () => {
-                if (!window.confirm(`${f.display_name} 님을 차단할까요? 친구 관계와 공유가 끊겨요.`)) return;
+                if (!window.confirm(`${f.display_name} 님을 차단할까요? 친구 관계와 공유가 끊기고, 주고받은 채팅·파일도 숨겨져요.`)) return;
                 await api.block(f.id);
                 props.showToast('차단했어요.');
                 refreshFriends();
@@ -285,6 +309,33 @@ export function AccountSection(props: Props) {
             }}>
             기록 복원
           </button>
+          {user.email && !user.emailVerified && (
+            <button type="button" className="sub-btn"
+              onClick={async () => {
+                try {
+                  const r = await api.requestEmailVerification();
+                  props.showToast(r.alreadyVerified
+                    ? '이미 인증된 이메일이에요.'
+                    : '인증 메일을 보냈어요. 메일함에서 링크를 눌러 주세요.');
+                } catch (e) { props.showToast(errorMessage(e)); }
+              }}>
+              이메일 인증 메일 보내기
+            </button>
+          )}
+          {user.email && (
+            <button type="button" className="sub-btn"
+              onClick={async () => {
+                const pw = window.prompt('복구 코드를 새로 발급해요. 옛 코드는 무효가 돼요. 비밀번호를 입력해 주세요.');
+                if (!pw) return;
+                try {
+                  const r = await api.reissueRecoveryCode(pw);
+                  setRecoveryCode(r.recoveryCode);
+                  props.showToast('새 복구 코드를 보관해 주세요.');
+                } catch (e) { props.showToast(errorMessage(e)); }
+              }}>
+              복구 코드 재발급
+            </button>
+          )}
           <button type="button" className="sub-btn"
             onClick={async () => { await api.logout(); setUser(null); setIsAdmin(false); }}>
             로그아웃

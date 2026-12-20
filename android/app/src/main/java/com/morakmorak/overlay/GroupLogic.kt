@@ -21,7 +21,7 @@ object GroupLogic {
     /** 오버레이에 동시에 표시할 수 있는 그룹 수 상한. */
     const val MAX_VISIBLE_GROUPS: Int = 2
 
-    /** 그룹 멤버 캐릭터의 내부 키 접두사. 주민 이름·손님 키와 겹치지 않는다. */
+    /** 그룹 멤버 캐릭터의 내부 키 접두사. 주민 이름과 겹치지 않는다. */
     const val ACTOR_KEY_PREFIX: String = "__group__"
 
     /** 사용자 id -> 오버레이 캐릭터 내부 키. 고정 위치 저장 형식(콜론 구분)을 깨지 않게 정리한다. */

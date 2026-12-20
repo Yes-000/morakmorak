@@ -3,6 +3,7 @@
 // 호버·말풍선 중에는 그 자리에 서며, 자리비움이면 졸고 오프라인이면 잠잔다.
 // 캐릭터를 끌어서 옮길 수 있고, 말랑공 투척 애니메이션이 띠 위를 날아간다.
 import { useEffect, useRef, useState } from 'react';
+import { prefersReducedMotion } from './motion';
 import { BubbleContent, Character, Presence } from './Character';
 import type { CharacterKind, StageEdge } from '../shared/desktopSettings';
 import type { PixelCharacter } from '../shared/customCharacter';
@@ -97,7 +98,7 @@ interface Props {
   pacemaker: PacemakerSpec | null;
   onPacemakerHover: (hovering: boolean) => void;
   onPacemakerClick: () => void;
-  /** 주민·손님이 내 옆에 와서 잠깐 앉는 신호 */
+  /** 주민이 내 옆에 와서 잠깐 앉는 신호 */
   sitBeside: { friendId: string; seq: number } | null;
   onHoverChange: (id: string, hovering: boolean) => void;
   onCharacterClick: (id: string) => void;
@@ -116,8 +117,7 @@ interface FlyingBall {
 
 type PinMap = Record<string, { x: number; y: number }>;
 
-const reducedMotion = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = prefersReducedMotion;
 
 /** 저장된 고정 위치끼리 겹쳐 있으면(옛 버전·창 크기 변경) 가장 가까운 빈 자리로 옮긴다 */
 function normalizePins(
@@ -306,7 +306,7 @@ export function Stage({
   // 방향이 바뀌면 순간이동하지 않고 내 뒤를 돌아 반대쪽으로 걸어간다.
   const [pacePos, setPacePos] = useState<{ x: number; y: number; dir: 1 | -1; moving: boolean } | null>(null);
   const paceRef = useRef<{ x: number; y: number; dir: 1 | -1; moving: boolean } | null>(null);
-  // 옆에 앉기: 앉아 있는 주민·손님과 종료 시각
+  // 옆에 앉기: 앉아 있는 주민과 종료 시각
   const sitRef = useRef<{ friendId: string; until: number } | null>(null);
   const lastSitSeqRef = useRef(0);
   useEffect(() => {
@@ -484,7 +484,7 @@ export function Stage({
           };
         });
         next = stepWalkers(next, infos, dt, w, now, size);
-        // 옆에 앉기: 주민·손님이 내 옆으로 걸어와 잠깐 앉는다.
+        // 옆에 앉기: 주민이 내 옆으로 걸어와 잠깐 앉는다.
         // 알림·숫자는 없다. 시간이 지나면 원래 자리 쪽으로 돌아간다.
         const sit = sitRef.current;
         const meIdx = chars.findIndex((c) => c.id === 'me');

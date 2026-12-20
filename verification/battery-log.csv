@@ -1,0 +1,3 @@
+date,condition(overlay_on/off),start_time,start_percent,end_time,end_percent,total_used_percent,screen_on_min,unm_percent,unm_mah,activity_share(on/off),battery_opt_exempt(yes/no),heat(none/warm/hot),notes
+2026-__-__,overlay_on,09:00,100,09:00(+24h),,,,,,,,,
+2026-__-__,overlay_off,09:00,100,09:00(+24h),,,,,,,,,

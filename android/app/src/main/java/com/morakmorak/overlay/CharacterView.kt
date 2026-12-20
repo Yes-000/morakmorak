@@ -75,8 +75,12 @@ class CharacterView(context: Context) : View(context) {
     private var actionStart: Long = 0L
     private var actionDurationMs: Long = 900L
 
+    /** 움직임 줄이기: 고유행동·흔들림·끄덕임을 재생하지 않는다. */
+    var reduceMotion: Boolean = false
+
     /** 고유행동 한 번 재생. 조용히 모드에서는 서비스가 호출하지 않는다. */
     fun playAction(kind: BodyAction, durationMs: Long = 900L) {
+        if (reduceMotion) return
         actionKind = kind
         actionDurationMs = durationMs
         actionStart = System.currentTimeMillis()
@@ -88,18 +92,21 @@ class CharacterView(context: Context) : View(context) {
 
     /** +1 직후: 한 번 끄덕이고 김 한 줄이 한 번 흔들린다. */
     fun nod() {
+        if (reduceMotion) return
         nodStart = System.currentTimeMillis()
         invalidate()
     }
 
     /** -1 직후: 작은 고개 갸웃 1회. */
     fun tilt() {
+        if (reduceMotion) return
         tiltStart = System.currentTimeMillis()
         invalidate()
     }
 
     /** 공에 맞았을 때 잠깐 흔들린다. */
     fun shake() {
+        if (reduceMotion) return
         shakeStart = System.currentTimeMillis()
         invalidate()
     }

@@ -136,8 +136,8 @@ export function HomeCards(props: HomeCardsProps) {
               <strong>친구와 함께 앉기</strong>
               <span>
                 {props.loggedIn
-                  ? '그룹을 만들거나 표시를 켜면 무대에서 만나요'
-                  : '로그인하고 그룹을 만들면 무대에서 만나요'}
+                  ? '그룹을 만들어 그룹코드를 보내면 무대에서 만나요'
+                  : '로그인하고 그룹을 만들면 그룹코드로 친구를 초대할 수 있어요'}
               </span>
             </span>
           </>

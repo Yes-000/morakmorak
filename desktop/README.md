@@ -242,10 +242,38 @@ npm run dist:win   # npm run build 후 electron-builder --win nsis portable
   코드 서명 인증서 적용이 필요합니다.
 - 아이콘이 64×64 임시 도형이라, 배포 전에 256×256 이상 정식 아이콘으로 교체해야 합니다
   (작은 아이콘은 설치 파일·작업 표시줄에서 흐리게 보이거나 빌드 경고가 날 수 있습니다).
-- 자동 업데이트는 없습니다. 새 버전은 설치 파일을 다시 배포하는 방식입니다.
+- 자동 업데이트: 전체 ZIP을 다시 받지 않고 앱 코드만 든 `app.asar`(약 715KB)만
+  교체합니다. 시작 15초 뒤·6시간마다·트레이 메뉴 '업데이트 확인'에서
+  `https://morakmorak.pages.dev/desktop-version.json`을 확인하고, 허용목록
+  호스트·Ed25519 서명·SHA-256 검증을 통과한 새 버전만 묻고 받아 재시작 때
+  적용합니다. Electron 런타임이 바뀌었거나 설치 폴더에 쓸 수 없으면
+  (portable 실행 파일, Program Files 설치) 다운로드 페이지 ZIP으로 안내합니다.
+  배포 파일 만들기는 아래 '자동 업데이트 배포' 참고. Windows 실기기 검증은 아직입니다.
 - 패키징 후 Windows에서 확인할 것: 설치/제거, portable 실행, 트레이 아이콘,
   가림 단축키 `Ctrl+Alt+M`, 전체 화면 자동 숨김, 다중 모니터 무대 복원·선택,
   활동 감지 말풍선, 내보내기 코드(`MORAK2.…`)·초대 링크 주고받기.
+
+## 자동 업데이트 배포
+
+```powershell
+npm run build
+npx electron-builder --win --dir   # dist/win-unpacked/resources/app.asar
+node scripts/make-desktop-update.mjs "업데이트 안내 문구"
+# -> ../app/public/UnM-app.asar + ../app/public/desktop-version.json (서명 포함)
+# 이후 웹 배포(python3 ../deploy-pages.py)에 함께 실려 나갑니다.
+```
+
+- `package.json` build 설정: 렌더러는 Vite가 react까지 번들하므로
+  `node_modules`를 asar에 넣지 않습니다(`!node_modules/**`, asar 9MB→715KB).
+  Chromium 언어팩은 `electronLanguages: ["ko", "en-US"]`만 넣어 전체 ZIP도
+  줄입니다. `electronFuses`의 `runAsNode: true`(교체 도우미 실행)와
+  `enableEmbeddedAsarIntegrityValidation: false`(교체된 asar 허용, 검증은
+  매니페스트 서명으로 대신)는 자동 업데이트 전제라 바꾸면 안 됩니다.
+- 버전은 `package.json`의 `version`을 올린 뒤 빌드해야 합니다. 같은 버전
+  매니페스트는 앱이 무시합니다.
+- 서명 개인키는 레포·GitHub에 올리지 않습니다. 처음 만들 때만
+  `node scripts/make-desktop-update.mjs --init-key`로 만들고, 출력된
+  공개키를 `src/main/updatePolicy.ts`에 넣습니다.
 
 ## 검증
 
@@ -288,5 +316,8 @@ seed로 "요즘 이쯤 5개비 · 오늘 3개비" 장면과 주민 무대,
   서버 채팅 수신과 실시간 친구 무대(활동·상태·음악·개수 칩)는 아직 없어
   받은 메시지·파일은 웹/앱에서 확인합니다. 주민 반응과 손님 카드는 실시간
   연결이 아닙니다.
-- 자동 업데이트는 없습니다. 아이콘은 64×64 임시 도형이라 배포 전 256×256 이상
+- 자동 업데이트는 asar 교체 방식이라 Electron 런타임 보안 업데이트는 전체
+  ZIP 재배포가 필요합니다. 아이콘은 64×64 임시 도형이라 배포 전 256×256 이상
   정식 아이콘으로 교체가 필요하고, 코드 서명도 아직 없습니다.
+  업데이트 서명 개인키(`~/.config/unm/update-signing-key.pem`, 레포 밖 보관)를
+  잃으면 asar 업데이트를 더 만들 수 없으니 백업이 필요합니다.
