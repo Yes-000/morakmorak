@@ -58,6 +58,7 @@ import {
   PRESENCE_LABEL,
   STATUS_EMOJIS,
   VARIANTS,
+  appendChat,
   clearChat,
   formatChatTime,
   groupMembers,
@@ -139,6 +140,10 @@ export interface SettingsProps {
   onTabChange?: (tab: SettingsTab) => void;
   onToggleHide: () => void;
   onReviewOnboarding: () => void;
+  /** 기록 탭에서 바로 채팅 보내기. 기록에 쌓인 전체 목록을 돌려준다. */
+  onSendChat?: (text: string) => ChatEntry[];
+  /** 표시 중인 그룹이 있으면 그룹 채팅으로 나간다(placeholder 안내용). */
+  groupChatEnabled?: boolean;
 }
 
 export type { SettingsTab };
@@ -463,9 +468,40 @@ function SizePreview(props: {
  * 설정 안 대화 기록. 무대 기록 팝오버와 같은 저장소(morakmorak:chat:v1)를
  * 읽고, 지우면 양쪽 모두 비워진다(무대는 다시 열릴 때 저장소를 읽는다).
  */
-function ChatHistorySection() {
+function ChatHistorySection(props: {
+  onSendChat?: (text: string) => ChatEntry[];
+  groupChatEnabled?: boolean;
+}) {
   const [history, setHistory] = useState<ChatEntry[]>(() => loadChat());
+  const [draft, setDraft] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // 기록 탭에 머무는 동안 들어온 말풍선도 바로 쌓이게 저장소를 다시 읽는다.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setHistory((prev) => {
+        const next = loadChat();
+        const last = (list: ChatEntry[]) => list[list.length - 1]?.id ?? '';
+        return next.length === prev.length && last(next) === last(prev) ? prev : next;
+      });
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const send = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setDraft('');
+    // 상위가 있으면 말풍선·그룹 전송까지 맡기고, 없으면 기록에만 쌓는다.
+    setHistory(
+      props.onSendChat
+        ? props.onSendChat(text)
+        : appendChat({ from: '나', mine: true, kind: 'text', text }),
+    );
+    inputRef.current?.focus();
+  };
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -545,6 +581,32 @@ function ChatHistorySection() {
         )}
       </div>
       <p className="hint">최근 3일만 이 기기에 남아요.</p>
+      <form className="chat-bar record-chat-bar" onSubmit={send}>
+        <input
+          ref={inputRef}
+          className="chat-input"
+          value={draft}
+          maxLength={80}
+          placeholder={
+            props.groupChatEnabled
+              ? '표시 중인 그룹에 말하기'
+              : '여기서 바로 말하기'
+          }
+          aria-label="메시지 입력"
+          enterKeyHint="send"
+          onChange={(e) => setDraft(e.target.value)}
+          onFocus={() => {
+            // 키보드가 올라와도 입력창이 가려지지 않게 보이는 자리로 민다.
+            window.setTimeout(
+              () => inputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+              300,
+            );
+          }}
+        />
+        <button type="submit" className="chat-send" disabled={!draft.trim()} aria-label="보내기">
+          <LineIcon name="arrowUp" size={19} />
+        </button>
+      </form>
     </div>
   );
 }
@@ -1168,13 +1230,13 @@ export function Settings(props: SettingsProps) {
             <>
               {!quitCampaign ? (
                 <>
-                  <ChatHistorySection />
+                  <ChatHistorySection onSendChat={props.onSendChat} groupChatEnabled={props.groupChatEnabled} />
                   <RecordTab quit={props.quit} hide={props.hide} onToggleHide={props.onToggleHide} />
                 </>
               ) : (
                 <>
                   <RecordTab quit={props.quit} hide={props.hide} onToggleHide={props.onToggleHide} />
-                  <ChatHistorySection />
+                  <ChatHistorySection onSendChat={props.onSendChat} groupChatEnabled={props.groupChatEnabled} />
                 </>
               )}
             </>

@@ -576,8 +576,9 @@ function createWindow(): void {
   // 기본은 클릭 통과. 캐릭터/패널 위에서만 렌더러가 상호작용을 켠다.
   win.setIgnoreMouseEvents(true, { forward: true });
   if (alwaysOnTopPref) win.setAlwaysOnTop(true, 'screen-saver');
-  // 화면 공유 캡처에서 제외 시도 (Windows). 완벽히 안 보인다고 약속하지 않는다(§6.5).
-  if (process.platform === 'win32') win.setContentProtection(true);
+  // 스크린샷·화면 캡처에도 캐릭터가 찍혀야 한다. 캡처 제외(content
+  // protection)를 켜면 캡처 도구에서 캐릭터만 사라져 보이므로 끈다.
+  win.setContentProtection(false);
   positionWindow();
 
   // 무대는 전체 너비 띠라 드래그로 옮기지 않는다. 모니터 선택은 설정 화면 배치와 트레이 메뉴에서 한다.

@@ -3477,3 +3477,10 @@ html[data-motion='reduce'] *::after {
 .settings-auth-row > .hint { flex: 1 1 auto; min-width: 0; }
 .settings-auth-btn { flex: none; width: auto; min-height: 46px; padding: 9px 20px; font-size: 15px; }
 .settings-auth-btns { flex: 1 1 220px; width: auto; }
+
+/* 기록 탭 하단 채팅 입력: 스크롤해도 아래에 붙어 있고 키보드에 가리지 않는다 */
+.record-chat-bar {
+  position: sticky;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  z-index: 6;
+}

@@ -380,6 +380,9 @@ export interface StageProps {
   /** 표시 그룹이 하나라도 켜져 있으면 채팅을 그 그룹들에 보낸다. */
   groupChatEnabled?: boolean;
   onGroupChat?: (text: string) => void;
+  /** 기록 탭에서 보낸 말풍선. 무대가 뜨면 내 캐릭터 위에 보여준다. */
+  pendingBubble?: { text: string; at: number } | null;
+  onPendingBubbleConsumed?: () => void;
   /** 수신 이벤트 큐. 해당 멤버 말풍선/공/커지기로 재생하고 소비를 알린다. */
   incomingEvents?: IncomingStageEvent[];
   onIncomingEventConsumed?: (id: number) => void;
@@ -942,6 +945,20 @@ export function Stage(props: StageProps) {
     if (liveRef.current.groupChatEnabled) liveRef.current.onGroupChat?.(text);
     else scheduleReply(() => residentReply(text));
   }
+
+  // 기록 탭에서 보낸 말풍선: 무대로 돌아오면 내 캐릭터 위에 띄운다.
+  // 기록 저장은 이미 끝났으니 여기서는 말풍선과 주민 반응만 맡는다.
+  const pendingBubble = props.pendingBubble;
+  const onPendingBubbleConsumed = props.onPendingBubbleConsumed;
+  useEffect(() => {
+    if (!pendingBubble) return;
+    onPendingBubbleConsumed?.();
+    if (Date.now() - pendingBubble.at > 30000) return;
+    showBubble(0, { kind: 'chat', origin: 'mine', text: pendingBubble.text }, bubbleDurationMs(pendingBubble.text));
+    if (runtimeRef.current?.[0]) runtimeRef.current[0].hop += 1;
+    if (!liveRef.current.groupChatEnabled) scheduleReply(() => residentReply(pendingBubble.text));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingBubble]);
 
   function sendSticker(sticker: string) {
     setShowStickers(false);

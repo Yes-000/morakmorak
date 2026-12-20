@@ -145,7 +145,16 @@ export function stageWindowBounds(
 // ---------- 전체 화면 감지 ----------
 
 /** 데스크톱/작업 표시줄 등 셸 창의 클래스. 화면 전체를 덮어도 전체 화면 앱으로 보지 않는다. */
-export const SHELL_WINDOW_CLASSES = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd']);
+export const SHELL_WINDOW_CLASSES = new Set([
+  'Progman',
+  'WorkerW',
+  'Shell_TrayWnd',
+  'Shell_SecondaryTrayWnd',
+  // Windows 캡처 도구(Win+Shift+S) 오버레이. 화면 전체를 덮지만
+  // 전체 화면 앱이 아니므로 캐릭터를 숨기면 안 된다(스크린샷에 찍혀야 함).
+  'ScreenClippingHost',
+  'SnippingTool',
+]);
 
 export interface ForegroundWindow {
   rect: Rect;

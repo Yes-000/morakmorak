@@ -166,6 +166,12 @@ describe('전체 화면 감지 판정', () => {
     ).toBe(false);
   });
 
+  it('캡처 도구 오버레이는 전체 화면으로 보지 않는다(스크린샷에 캐릭터가 찍혀야 함)', () => {
+    expect(
+      isFullscreenCover({ rect: { x: 0, y: 0, width: 1920, height: 1080 }, className: 'ScreenClippingHost' }, displays),
+    ).toBe(false);
+  });
+
   it('감지 실패(null)면 숨기지 않는다', () => {
     expect(isFullscreenCover(null, displays)).toBe(false);
   });

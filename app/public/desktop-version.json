@@ -1,9 +1,9 @@
 {
-  "version": "0.14.26",
+  "version": "0.14.27",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "d8d8b0966fdb0be7e939dab7a3eec662cff2bbc4f4a1ae9001814457f2a9e175",
-  "size": 780797,
+  "sha256": "f4c86cc2f9b35fca793de1fe373dc2208e7da3d55331a9288121f74a22b767db",
+  "size": 781707,
   "electronVersion": "39.8.10",
-  "notes": "맥용 앱이 나왔어요. 다운로드 페이지에서 받을 수 있어요.",
-  "signature": "SKc31Lo+KAZYQUkv0YyM1Evf2vf86ncT4+61Rvn5dZdd29g/SKo7/UCwxsKjF/cQk+p2B8TJzJkm3GNuodKqCA=="
+  "notes": "기록 탭에서 바로 채팅할 수 있어요. 스크린샷에도 캐릭터가 찍혀요.",
+  "signature": "DX7oXqjRPKZ7nC+E7fq0BIynrfwuvLjnn6+ok66D3FV6evEWf5Jqlr79pHtzEMiFUpIvyqolucnsX/ESAoAiAQ=="
 }

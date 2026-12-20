@@ -65,5 +65,5 @@
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "dist:mac": "npm run build && electron-builder --mac zip --arm64 --x64"
   },
-  "version": "0.14.26"
+  "version": "0.14.27"
 }

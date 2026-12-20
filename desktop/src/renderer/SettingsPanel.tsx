@@ -87,6 +87,8 @@ interface Props {
   /** 대화 기록. ChatBar 기록 팝오버와 같은 저장소·같은 상태를 본다 */
   chatHistory: ChatEntry[];
   onClearChatHistory: () => void;
+  /** 기록 탭에서 바로 채팅 보내기(말풍선·기록은 App의 sendChat이 맡는다) */
+  onSendChat?: (text: string) => void;
   /** 지금 무대 그룹 친구 목록(버튼 없음, 제스처만) */
   friends: SettingsFriend[];
   /** 값이 바뀌면 계정 카테고리를 연다(그룹 섹션의 로그인 진입점) */
@@ -218,15 +220,25 @@ function RangeControl({
 function ChatHistorySection({
   history,
   onClear,
+  onSendChat,
   localFileUrls,
   onDownloadFile,
 }: {
   history: ChatEntry[];
   onClear: () => void;
+  onSendChat?: (text: string) => void;
   localFileUrls?: Record<string, string>;
   onDownloadFile?: (entry: ChatEntry) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState('');
+  const send = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || !onSendChat) return;
+    setDraft('');
+    onSendChat(text);
+  };
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [history.length]);
@@ -262,6 +274,21 @@ function ChatHistorySection({
           />
         )}
       </div>
+      {onSendChat && (
+        <form className="chat-bar record-chat-bar" onSubmit={send}>
+          <input
+            className="chat-input"
+            value={draft}
+            maxLength={80}
+            placeholder="여기서 바로 말하기"
+            aria-label="메시지 입력"
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button type="submit" className="chat-send" disabled={!draft.trim()} aria-label="보내기">
+            <LineIcon name="arrow-up" size={19} />
+          </button>
+        </form>
+      )}
     </>
   );
 }
@@ -300,6 +327,7 @@ export function SettingsPanel(props: Props) {
     onQuit,
     chatHistory,
     onClearChatHistory,
+    onSendChat,
     friends,
     focusAccountNonce = 0,
     initialCategory = 'profile',
@@ -974,6 +1002,7 @@ export function SettingsPanel(props: Props) {
                 <ChatHistorySection
                   history={chatHistory}
                   onClear={onClearChatHistory}
+                  onSendChat={onSendChat}
                   localFileUrls={localFileUrls}
                   onDownloadFile={onDownloadFile}
                 />
@@ -1057,6 +1086,7 @@ export function SettingsPanel(props: Props) {
                 <ChatHistorySection
                   history={chatHistory}
                   onClear={onClearChatHistory}
+                  onSendChat={onSendChat}
                   localFileUrls={localFileUrls}
                   onDownloadFile={onDownloadFile}
                 />

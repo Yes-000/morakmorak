@@ -2753,6 +2753,7 @@ export function App() {
                   onQuit={() => window.morak?.quit()}
                   chatHistory={chatHistory}
                   onClearChatHistory={() => setChatHistory([])}
+                  onSendChat={sendChat}
                   friends={stageFriends.map((f) => ({
                     id: f.id,
                     name: f.name,

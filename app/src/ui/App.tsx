@@ -913,6 +913,17 @@ export default function App() {
     showToast('로그아웃했어요.');
   }
 
+  // 기록 탭에서 보낸 말풍선. 무대(홈)로 돌아오면 내 캐릭터 위에 띄운다.
+  const [pendingBubble, setPendingBubble] = useState<{ text: string; at: number } | null>(null);
+
+  /** 기록 탭 채팅: 기록에 바로 쌓고, 그룹이 표시 중이면 그룹으로도 보낸다. */
+  function handleRecordChat(text: string) {
+    const entries = appendChat({ from: '나', mine: true, kind: 'text', text });
+    if (visibleGroups(groupsRef.current).length > 0) handleGroupChat(text);
+    setPendingBubble({ text, at: Date.now() });
+    return entries;
+  }
+
   function handleGroupChat(text: string) {
     const targets = visibleGroups(groupsRef.current);
     if (targets.length === 0) return;
@@ -1095,6 +1106,8 @@ export default function App() {
           loggedIn={Boolean(authUser)}
           onNotice={showToast}
           onGroupChat={handleGroupChat}
+          pendingBubble={pendingBubble}
+          onPendingBubbleConsumed={() => setPendingBubble(null)}
           incomingEvents={incomingEvents}
           onIncomingEventConsumed={(id) =>
             setIncomingEvents((prev) => prev.filter((e) => e.id !== id))
@@ -1279,6 +1292,8 @@ export default function App() {
             dispatch({ type: 'setHide', hide: !state.settings.hide })
           }
           onReviewOnboarding={() => setReviewingOnboarding(true)}
+          onSendChat={handleRecordChat}
+          groupChatEnabled={shownGroups.length > 0}
           quit={{
             state,
             now,
@@ -1378,6 +1393,8 @@ function Home(props: {
   loggedIn: boolean;
   onNotice: (msg: string) => void;
   onGroupChat: (text: string) => void;
+  pendingBubble?: { text: string; at: number } | null;
+  onPendingBubbleConsumed?: () => void;
   incomingEvents: IncomingStageEvent[];
   onIncomingEventConsumed: (id: number) => void;
   onOpenProfile: () => void;
@@ -1435,6 +1452,8 @@ function Home(props: {
         onNotice={props.onNotice}
         groupChatEnabled={props.shownGroupNames.length > 0}
         onGroupChat={props.onGroupChat}
+        pendingBubble={props.pendingBubble}
+        onPendingBubbleConsumed={props.onPendingBubbleConsumed}
         incomingEvents={props.incomingEvents}
         onIncomingEventConsumed={props.onIncomingEventConsumed}
         groupName={

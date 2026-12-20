@@ -1814,3 +1814,6 @@ html[data-motion='reduce'] *::after {
 }
 .root[data-edge='left'] .activity-pill,
 .root[data-edge='right'] .activity-pill { margin-bottom: 2px; }
+
+/* 기록 탭 하단 채팅 입력 */
+.record-chat-bar { position: sticky; bottom: 8px; z-index: 6; margin-top: 8px; }
