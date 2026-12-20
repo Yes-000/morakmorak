@@ -2,10 +2,9 @@ package com.morakmorak.overlay
 
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.view.View
 import android.view.ViewGroup
-import android.widget.HorizontalScrollView
-import android.widget.ScrollView
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -55,15 +54,20 @@ internal object UiTheme {
     const val INPUT_BORDER: Int = 0xFFC4B49C.toInt()
 
     /**
-     * 버튼·카드 elevation 그림자가 중간 컨테이너 경계에서 끊기지
-     * 않게 한다. 경계는 스크롤 뷰포트 하나만 지킨다:
-     * - ScrollView/HorizontalScrollView: clip 유지. 뷰포트 밖(헤더·
-     *   탭바·패널 밖)으로는 내용이 절대 그려지지 않는다.
-     * - 그 안의 일반 컨테이너: clip 해제. 그림자가 이웃 마진·패딩
-     *   공간으로 자연스럽게 번진다.
-     * 이전에는 안쪽 컨테이너까지 전부 clip이라 박스 그림자가
-     * 경계에서 뚝 끊겨 보였다. 반대로 스크롤 자체의 clip까지
-     * 풀면 내용이 헤더 위로 새므로 스크롤만은 반드시 유지한다.
+     * 클리핑 규칙(근본 수정): 모든 컨테이너가 clip을 유지한다.
+     *
+     * 이전 규칙은 "스크롤 뷰포트만 clip, 안쪽 컨테이너는 clip 해제"였는데,
+     * elevation 있는 카드·칩은 하드웨어 렌더링에서 별도 레이어로 승격돼
+     * clip 해제된 중간 컨테이너를 거치면 스크롤 뷰포트 경계까지 탈출한다.
+     * 실제로 그룹 카드가 헤더 위로 삐져나오고 카드끼리 겹치는 재발이
+     * 있었다(2026-12-20). 그래서:
+     * - clipChildren/clipToPadding은 어디서도 풀지 않는다. 스크롤 내용은
+     *   뷰포트 밖(헤더·탭바·패널 밖)에 절대 그려지지 않는다.
+     * - 그림자는 elevation이 아니라 배경 drawable 안쪽에 그린다
+     *   ([shadowBg]). 그림자가 뷰 경계 안에 있어 clip에 끊기지 않고,
+     *   경계를 탈출할 수도 없다. 그림자와 클리핑이 양립한다.
+     * elevation은 패널 루트·고정 헤더/탭바처럼 스크롤 밖 형제 영역의
+     * 분리 표시에만 남긴다.
      */
     fun View.allowShadowOverflow() {
         if (this is ViewGroup) {
@@ -72,12 +76,11 @@ internal object UiTheme {
         }
     }
 
-    /** 이 뷰 하나의 clip만 그림자 규칙에 맞춘다(재귀는 호출 쪽). */
+    /** 이 뷰 하나의 clip을 규칙대로 유지한다(재귀는 호출 쪽). */
     fun View.fixShadowClip() {
         if (this is ViewGroup) {
-            val isScroll = this is ScrollView || this is HorizontalScrollView
-            clipChildren = isScroll
-            clipToPadding = isScroll
+            clipChildren = true
+            clipToPadding = true
         }
     }
 
@@ -99,6 +102,36 @@ internal object UiTheme {
     fun Context.pillBg(fill: Int, stroke: Int, strokeDp: Int = 1): GradientDrawable =
         roundBg(fill, stroke, 999, strokeDp)
 
+    /**
+     * 경계 안쪽 그림자 배경. 아래쪽에 [shadowDp]만큼 그림자 층을 깔고
+     * 본체 층을 그만큼 위로 인셋한다. elevation과 달리 뷰 경계를
+     * 넘지 않으므로 스크롤 clip에 끊기지도, 탈출하지도 않는다.
+     */
+    fun Context.shadowBg(
+        fill: Int,
+        stroke: Int,
+        radiusDp: Int,
+        strokeDp: Int = 1,
+        shadowDp: Int = 3,
+    ): LayerDrawable {
+        val shadow = GradientDrawable().apply {
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(0x2E4A3B2A)
+        }
+        val main = roundBg(fill, stroke, radiusDp, strokeDp)
+        return LayerDrawable(arrayOf(shadow, main)).apply {
+            setLayerInset(0, dp(1), dp(shadowDp), dp(1), 0)
+            setLayerInset(1, 0, 0, 0, dp(shadowDp))
+        }
+    }
+
+    fun Context.pillShadowBg(
+        fill: Int,
+        stroke: Int,
+        strokeDp: Int = 1,
+        shadowDp: Int = 3,
+    ): LayerDrawable = shadowBg(fill, stroke, 999, strokeDp, shadowDp)
+
     /** 카드 배경: 채움에 맞는 테두리를 자동으로 고른다. */
     fun Context.cardBg(fill: Int = CARD, radiusDp: Int = 20): GradientDrawable {
         val stroke = when (fill) {
@@ -108,10 +141,19 @@ internal object UiTheme {
         return roundBg(fill, stroke, radiusDp, 1)
     }
 
-    /** 카드에 배경+그림자를 함께 준다. */
+    /** 카드에 배경+경계 안쪽 그림자를 함께 준다(elevation 사용 금지). */
     fun View.asCard(fill: Int = CARD, radiusDp: Int = 20, elevationDp: Float = 3f) {
-        background = with(UiTheme) { context.cardBg(fill, radiusDp) }
-        elevation = with(UiTheme) { context.dpf(elevationDp) }
+        val stroke = when (fill) {
+            CARD_LAVENDER, SOFT -> CARD_LAVENDER_BORDER
+            else -> CARD_BORDER
+        }
+        background = with(UiTheme) {
+            context.shadowBg(
+                fill, stroke, radiusDp,
+                shadowDp = elevationDp.toInt().coerceIn(1, 4),
+            )
+        }
+        elevation = 0f
     }
 
     /**
@@ -121,9 +163,9 @@ internal object UiTheme {
     fun Button.paintChip(selected: Boolean, radiusDp: Int = 999) {
         background = with(UiTheme) {
             if (selected) {
-                context.roundBg(SELECTED, SELECTED_BORDER, radiusDp, 1)
+                context.shadowBg(SELECTED, SELECTED_BORDER, radiusDp, 1, 3)
             } else {
-                context.roundBg(UNSELECTED, UNSELECTED_BORDER, radiusDp, 1)
+                context.shadowBg(UNSELECTED, UNSELECTED_BORDER, radiusDp, 1, 2)
             }
         }
         setTextColor(if (selected) ON_SELECTED else TEXT)
@@ -132,7 +174,7 @@ internal object UiTheme {
             if (selected) android.graphics.Typeface.BOLD
             else android.graphics.Typeface.NORMAL,
         )
-        elevation = with(UiTheme) { context.dpf(if (selected) 3f else 1f) }
+        elevation = 0f
         alpha = 1f
     }
 
@@ -140,9 +182,9 @@ internal object UiTheme {
     fun Button.paintAction(primary: Boolean = false, danger: Boolean = false) {
         background = with(UiTheme) {
             when {
-                primary -> context.pillBg(PRIMARY, PRIMARY_BORDER)
-                danger -> context.pillBg(DANGER_BG, DANGER_BORDER)
-                else -> context.pillBg(SECONDARY, SECONDARY_BORDER)
+                primary -> context.pillShadowBg(PRIMARY, PRIMARY_BORDER, shadowDp = 3)
+                danger -> context.pillShadowBg(DANGER_BG, DANGER_BORDER, shadowDp = 2)
+                else -> context.pillShadowBg(SECONDARY, SECONDARY_BORDER, shadowDp = 2)
             }
         }
         setTextColor(
@@ -153,7 +195,7 @@ internal object UiTheme {
             },
         )
         if (primary) setTypeface(typeface, android.graphics.Typeface.BOLD)
-        elevation = with(UiTheme) { context.dpf(if (primary) 3f else 1.5f) }
+        elevation = 0f
     }
 
     /** 그룹 멤버 한 줄: 픽셀 캐릭터 + 닉네임(나/방장 표시) + 상태. */
@@ -169,11 +211,11 @@ internal object UiTheme {
             setPadding(dp(8), dp(6), dp(8), dp(6))
             // 내 줄은 진한 라벤더 틴트+테두리로 한눈에 구분한다.
             background = if (isMe) {
-                roundBg(SELECTED_TINT, CARD_LAVENDER_BORDER, 14, 1)
+                shadowBg(SELECTED_TINT, CARD_LAVENDER_BORDER, 14, 1, 2)
             } else {
-                roundBg(PANEL, CARD_BORDER, 14, 1)
+                shadowBg(PANEL, CARD_BORDER, 14, 1, 2)
             }
-            elevation = dpf(1f)
+            elevation = 0f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,

@@ -146,12 +146,12 @@ class MainActivity : Activity() {
             // 크림+테두리로 가른다(투명도로 흐리지 않는다).
             item.background = with(UiTheme) {
                 if (selected) {
-                    roundBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, 14)
+                    shadowBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, 14, 1, 3)
                 } else {
-                    roundBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, 14)
+                    shadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, 14, 1, 2)
                 }
             }
-            item.elevation = dp(if (selected) 3 else 1).toFloat()
+            item.elevation = 0f
             val color = if (selected) UiTheme.ON_SELECTED else UiTheme.MUTED
             tabIcons.getOrNull(i)?.apply {
                 // 활성 탭만 선 색으로 구분한다(채움 아이콘 없음).
@@ -1617,7 +1617,7 @@ class MainActivity : Activity() {
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFCF7.toInt())
-            // 아래 패딩은 선택 탭 그림자(elevation 3dp)가 창 경계에서
+            // 아래 패딩은 선택 탭 그림자가 창 경계에서
             // 잘리지 않을 만큼 둔다. 시스템 내비게이션 바 인셋은
             // shell 인셋 리스너가 아래 패딩에 더한다.
             setPadding(dp(8), dp(6), dp(8), dp(12))
@@ -1708,12 +1708,12 @@ class MainActivity : Activity() {
     /** 핵심 액션 버튼: 진한 보라 알약. */
     private fun stylePrimary(btn: Button): Button = btn.apply {
         tag = TAG_STYLED
-        background = with(UiTheme) { pillBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER) }
+        background = with(UiTheme) { pillShadowBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, shadowDp = 3) }
         setTextColor(UiTheme.ON_SELECTED)
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         isAllCaps = false
         stateListAnimator = null
-        elevation = dp(3).toFloat()
+        elevation = 0f
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -1731,11 +1731,11 @@ class MainActivity : Activity() {
     /** 보조 액션: 옅은 보라빛 알약. 회색 네모 버튼을 쓰지 않는다. */
     private fun styleSoft(btn: Button): Button = btn.apply {
         tag = TAG_STYLED
-        background = with(UiTheme) { pillBg(UiTheme.SOFT, UiTheme.SOFT_BORDER) }
+        background = with(UiTheme) { pillShadowBg(UiTheme.SOFT, UiTheme.SOFT_BORDER, shadowDp = 2) }
         setTextColor(UiTheme.ACCENT)
         isAllCaps = false
         stateListAnimator = null
-        elevation = dp(2).toFloat()
+        elevation = 0f
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -1753,9 +1753,9 @@ class MainActivity : Activity() {
         tag = TAG_STYLED
         background = with(UiTheme) {
             if (selected) {
-                pillBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER)
+                pillShadowBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, shadowDp = 3)
             } else {
-                pillBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER)
+                pillShadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, shadowDp = 2)
             }
         }
         setTextColor(
@@ -1768,7 +1768,7 @@ class MainActivity : Activity() {
         )
         isAllCaps = false
         stateListAnimator = null
-        elevation = dp(if (selected) 3 else 1).toFloat()
+        elevation = 0f
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -1784,12 +1784,10 @@ class MainActivity : Activity() {
 
     /** 입력칸: 밑줄 대신 둥근 옅은 채움. */
     private fun styleInput(edit: EditText): EditText = edit.apply {
-        background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(UiTheme.INPUT_BG)
-            setStroke(dp(1), UiTheme.INPUT_BORDER)
+        background = with(UiTheme) {
+            shadowBg(UiTheme.INPUT_BG, UiTheme.INPUT_BORDER, 14, 1, 2)
         }
-        elevation = dp(1).toFloat()
+        elevation = 0f
         setPadding(dp(12), dp(7), dp(12), dp(7))
         minHeight = dp(36)
         minWidth = 0
@@ -1811,8 +1809,8 @@ class MainActivity : Activity() {
      * 다시 그려지는 영역은 renderGroups가 다시 호출한다.
      */
     private fun softenTree(view: View) {
-        // 그림자는 중간 컨테이너에서 끊기지 않게, 스크롤 뷰포트만
-        // 경계로 유지한다(UiTheme.fixShadowClip).
+        // clip은 어디서도 풀지 않는다(UiTheme.fixShadowClip).
+        // 그림자는 배경 안쪽에 있어 끊기지 않는다.
         with(UiTheme) { view.fixShadowClip() }
         // 세로로 쌓인 박스 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩
         // 확보한다(이웃과 합쳐 8dp 간격). 흐름 레이아웃 안의 칩은
@@ -3341,9 +3339,9 @@ class MainActivity : Activity() {
                 contentDescription = "\"${group.name}\" 그룹 메뉴"
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 background = with(UiTheme) {
-                    pillBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER)
+                    pillShadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, shadowDp = 2)
                 }
-                elevation = dp(1).toFloat()
+                elevation = 0f
                 setPadding(dp(9), dp(9), dp(9), dp(9))
                 isClickable = true
                 isFocusable = true

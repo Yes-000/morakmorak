@@ -25,12 +25,12 @@ internal object CharacterUi {
         with(UiTheme) { pillBg(color, stroke) }
 
     fun Activity.stylePrimary(btn: Button): Button = btn.apply {
-        background = pillBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER)
+        background = with(UiTheme) { pillShadowBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, shadowDp = 3) }
         setTextColor(UiTheme.ON_SELECTED)
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         isAllCaps = false
         stateListAnimator = null
-        elevation = dp(3).toFloat()
+        elevation = 0f
         minHeight = dp(36)
         minimumHeight = dp(36)
         textSize = 14f
@@ -43,11 +43,11 @@ internal object CharacterUi {
     }
 
     fun Activity.styleSoft(btn: Button): Button = btn.apply {
-        background = pillBg(UiTheme.SOFT, UiTheme.SOFT_BORDER)
+        background = with(UiTheme) { pillShadowBg(UiTheme.SOFT, UiTheme.SOFT_BORDER, shadowDp = 2) }
         setTextColor(UiTheme.ACCENT)
         isAllCaps = false
         stateListAnimator = null
-        elevation = dp(2).toFloat()
+        elevation = 0f
         minHeight = dp(36)
         minimumHeight = dp(36)
         textSize = 13.5f
@@ -60,10 +60,12 @@ internal object CharacterUi {
     }
 
     fun Activity.styleChip(btn: Button, selected: Boolean): Button = btn.apply {
-        background = if (selected) {
-            pillBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER)
-        } else {
-            pillBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER)
+        background = with(UiTheme) {
+            if (selected) {
+                pillShadowBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, shadowDp = 3)
+            } else {
+                pillShadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, shadowDp = 2)
+            }
         }
         setTextColor(
             if (selected) UiTheme.ON_SELECTED else UiTheme.TEXT,
@@ -75,7 +77,7 @@ internal object CharacterUi {
         )
         isAllCaps = false
         stateListAnimator = null
-        elevation = dp(if (selected) 3 else 1).toFloat()
+        elevation = 0f
         minHeight = dp(36)
         minimumHeight = dp(36)
         minWidth = 0
@@ -88,12 +90,10 @@ internal object CharacterUi {
     }
 
     fun Activity.styleInput(edit: EditText): EditText = edit.apply {
-        background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(UiTheme.INPUT_BG)
-            setStroke(dp(1), UiTheme.INPUT_BORDER)
+        background = with(UiTheme) {
+            shadowBg(UiTheme.INPUT_BG, UiTheme.INPUT_BORDER, 14, 1, 2)
         }
-        elevation = dp(1).toFloat()
+        elevation = 0f
         setPadding(dp(12), dp(7), dp(12), dp(7))
         minHeight = dp(36)
         textSize = 14f

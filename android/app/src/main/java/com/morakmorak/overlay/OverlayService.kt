@@ -3623,9 +3623,9 @@ class OverlayService : Service() {
             isFocusable = false
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             background = with(UiTheme) {
-                roundBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, 14)
+                shadowBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, 14, 1, 3)
             }
-            elevation = dp(3).toFloat()
+            elevation = 0f
             setTextColor(UiTheme.ON_SELECTED)
             setOnClickListener { onPlus(this) }
         }
@@ -3883,7 +3883,7 @@ class OverlayService : Service() {
             setColor(UiTheme.UNSELECTED)
             setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
         }
-        close.elevation = dp(1).toFloat()
+        close.elevation = 0f
         close.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
             setMargins(dp(8), dp(4), 0, dp(4))
         }
@@ -4148,8 +4148,8 @@ class OverlayService : Service() {
      * 요소에는 적용하지 않는다.
      */
     private fun wrapSettingsText(view: View) {
-        // 그림자는 중간 컨테이너에서 끊기지 않게 풀고, 스크롤
-        // 뷰포트만 경계로 유지해 헤더·탭바·패널 밖 탈출을 막는다.
+        // clip은 어디서도 풀지 않는다. 그림자는 배경 안쪽에 있어
+        // 끊기지 않고, 스크롤 내용은 뷰포트를 탈출할 수 없다.
         with(UiTheme) { view.fixShadowClip() }
         // 쌓인 박스 요소 사이 간격 확보(흐름 레이아웃 안은 자체 간격).
         if ((view is Button || view is Switch || view is EditText) &&
@@ -4178,7 +4178,7 @@ class OverlayService : Service() {
                 view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
                 view.isAllCaps = false
                 view.stateListAnimator = null
-                // 그림자(elevation)는 선택/위계 표시라 여기서 지우지 않는다.
+                // 그림자는 배경 안쪽 층이라 여기서 지우지 않는다.
                 // 기본 Material 버튼의 거대한 최소 너비(88dp)·회색 알약
                 // 배경이 패널 요소를 부풀리던 문제: 최소 크기를 풀고
                 // 자체 배경이 없는 버튼은 옅은 크림 알약으로 바꾼다.
@@ -4190,16 +4190,18 @@ class OverlayService : Service() {
                 }
                 view.minimumHeight = dp(36)
                 view.minHeight = dp(36)
-                if (view.background !is GradientDrawable) {
+                if (view.background !is GradientDrawable &&
+                    view.background !is android.graphics.drawable.LayerDrawable
+                ) {
                     val danger = view.currentTextColor == UiTheme.DANGER_TEXT
                     view.background = with(UiTheme) {
                         if (danger) {
-                            pillBg(UiTheme.DANGER_BG, UiTheme.DANGER_BORDER)
+                            pillShadowBg(UiTheme.DANGER_BG, UiTheme.DANGER_BORDER, shadowDp = 2)
                         } else {
-                            pillBg(UiTheme.SECONDARY, UiTheme.SECONDARY_BORDER)
+                            pillShadowBg(UiTheme.SECONDARY, UiTheme.SECONDARY_BORDER, shadowDp = 2)
                         }
                     }
-                    view.elevation = dp(2).toFloat()
+                    view.elevation = 0f
                     if (!danger) {
                         view.setTextColor(UiTheme.ACCENT)
                     }
@@ -4372,12 +4374,10 @@ class OverlayService : Service() {
         minHeight = dp(36)
         setPadding(dp(12), dp(4), dp(12), dp(4))
         setHintTextColor(0xFFA79C8F.toInt())
-        background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(UiTheme.INPUT_BG)
-            setStroke(dp(1), UiTheme.INPUT_BORDER)
+        background = with(UiTheme) {
+            shadowBg(UiTheme.INPUT_BG, UiTheme.INPUT_BORDER, 14, 1, 2)
         }
-        elevation = dp(1).toFloat()
+        elevation = 0f
         isEnabled = enabled
         // 패널을 다시 그려도 입력 중이던 글자가 사라지지 않게 초안을 들고 있는다.
         addTextChangedListener(object : TextWatcher {
@@ -5060,9 +5060,9 @@ class OverlayService : Service() {
             // 스크롤 내용이 비치거나 겹쳐 보이지 않게 한다.
             setBackgroundColor(UiTheme.PANEL)
             elevation = dp(6).toFloat()
-            // 닫기 버튼 그림자가 헤더 경계에서 끊기지 않게(패널이 최종 경계).
-            clipChildren = false
-            clipToPadding = false
+            // clip 해제 금지: elevation 자식이 스크롤 경계를 탈출한다.
+            clipChildren = true
+            clipToPadding = true
         }
         val title = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5093,8 +5093,8 @@ class OverlayService : Service() {
             visibility = View.GONE
             setBackgroundColor(UiTheme.PANEL)
             elevation = dp(6).toFloat()
-            clipChildren = false
-            clipToPadding = false
+            clipChildren = true
+            clipToPadding = true
         }
         settingsStickyBar = stickyBar
         panel.addView(stickyBar)
@@ -5197,12 +5197,12 @@ class OverlayService : Service() {
                 contentDescription = "$label 탭"
                 background = with(UiTheme) {
                     if (selected) {
-                        roundBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, 14)
+                        shadowBg(UiTheme.SELECTED, UiTheme.SELECTED_BORDER, 14, 1, 3)
                     } else {
-                        roundBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, 14)
+                        shadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, 14, 1, 2)
                     }
                 }
-                elevation = dp(if (selected) 3 else 1).toFloat()
+                elevation = 0f
                 addView(
                     LineIconView(this@OverlayService, icon, color),
                     LinearLayout.LayoutParams(dp(22), dp(22)),
@@ -5752,12 +5752,12 @@ class OverlayService : Service() {
                     setPadding(dp(12), dp(7), dp(12), dp(7))
                     background = with(UiTheme) {
                         if (entry.mine) {
-                            roundBg(UiTheme.SELECTED_TINT, UiTheme.CARD_LAVENDER_BORDER, 14)
+                            shadowBg(UiTheme.SELECTED_TINT, UiTheme.CARD_LAVENDER_BORDER, 14, 1, 2)
                         } else {
-                            roundBg(UiTheme.CARD, UiTheme.CARD_BORDER, 14)
+                            shadowBg(UiTheme.CARD, UiTheme.CARD_BORDER, 14, 1, 2)
                         }
                     }
-                    elevation = dp(1).toFloat()
+                    elevation = 0f
                 })
             }
             row.addView(column)
@@ -6102,12 +6102,12 @@ class OverlayService : Service() {
                 val selected = !customApplied && variant == cur
                 cell.background = with(UiTheme) {
                     if (selected) {
-                        roundBg(UiTheme.SELECTED_TINT, UiTheme.SELECTED, 14, 2)
+                        shadowBg(UiTheme.SELECTED_TINT, UiTheme.SELECTED, 14, 2, 3)
                     } else {
-                        roundBg(UiTheme.CARD, UiTheme.CARD_BORDER, 14, 1)
+                        shadowBg(UiTheme.CARD, UiTheme.CARD_BORDER, 14, 1, 2)
                     }
                 }
-                cell.elevation = dp(if (selected) 3 else 1).toFloat()
+                cell.elevation = 0f
             }
         }
         PixelData.variantLabels.keys.chunked(4).forEach { chunk ->
@@ -6183,12 +6183,12 @@ class OverlayService : Service() {
             colorCells.forEach { (color, cell) ->
                 cell.background = with(UiTheme) {
                     if (color == cur) {
-                        roundBg(UiTheme.SELECTED_TINT, UiTheme.SELECTED, 14, 2)
+                        shadowBg(UiTheme.SELECTED_TINT, UiTheme.SELECTED, 14, 2, 3)
                     } else {
-                        roundBg(UiTheme.CARD, UiTheme.CARD_BORDER, 14, 1)
+                        shadowBg(UiTheme.CARD, UiTheme.CARD_BORDER, 14, 1, 2)
                     }
                 }
-                cell.elevation = dp(if (color == cur) 3 else 1).toFloat()
+                cell.elevation = 0f
             }
         }
         fun addColorCell(row: LinearLayout, color: Int, text: String) {
@@ -7454,12 +7454,12 @@ class OverlayService : Service() {
             emojiCells.forEach { (emoji, cell) ->
                 cell.background = with(UiTheme) {
                     if (emoji == cur) {
-                        roundBg(UiTheme.SELECTED_TINT, UiTheme.SELECTED, 12, 2)
+                        shadowBg(UiTheme.SELECTED_TINT, UiTheme.SELECTED, 12, 2, 3)
                     } else {
-                        roundBg(UiTheme.CARD, UiTheme.CARD_BORDER, 12, 1)
+                        shadowBg(UiTheme.CARD, UiTheme.CARD_BORDER, 12, 1, 2)
                     }
                 }
-                cell.elevation = dp(if (emoji == cur) 3 else 1).toFloat()
+                cell.elevation = 0f
             }
         }
         listOf("🌿", "😊", "☕", "🎧", "📚", "💪", "🌙", "🔥").forEach { emoji ->
@@ -7946,9 +7946,9 @@ class OverlayService : Service() {
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             background = with(UiTheme) {
-                roundBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, 14)
+                shadowBg(UiTheme.PRIMARY, UiTheme.PRIMARY_BORDER, 14, 1, 3)
             }
-            elevation = dp(3).toFloat()
+            elevation = 0f
             setTextColor(UiTheme.ON_SELECTED)
             setOnClickListener { onPlus(this) }
         }

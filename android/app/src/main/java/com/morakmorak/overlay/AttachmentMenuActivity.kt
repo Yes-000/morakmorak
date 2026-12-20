@@ -109,12 +109,10 @@ class AttachmentMenuActivity : Activity() {
             contentDescription =
                 "${meta.fileName} ${AttachmentActionLogic.labelFor(action)}"
             setPadding(dp(16), dp(10), dp(16), dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(UiTheme.UNSELECTED)
-                setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
+            background = with(UiTheme) {
+                shadowBg(UiTheme.UNSELECTED, UiTheme.UNSELECTED_BORDER, 12, 1, 2)
             }
-            elevation = dp(1).toFloat()
+            elevation = 0f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
