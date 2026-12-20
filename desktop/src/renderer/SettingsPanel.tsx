@@ -36,8 +36,13 @@ import { LineIcon, type LineIconName } from './LineIcon';
 import { ServerGroups, type ServerGroupsState } from './ServerGroups';
 import type { AppliedCustomCharacter } from '../shared/customCharacter';
 import {
+  API_BASE,
+  AUTH_CHANGED_EVENT,
+  USER_KEY,
   WEB_BASE,
   buildActivityDetail,
+  clearAuthToken,
+  isLoggedIn,
   checkServerHealth,
   composeActivityText,
   detailLinkFor,
@@ -100,8 +105,14 @@ interface Props {
   onPacemakerNameplate: (v: boolean) => void;
   pacemakerInConceal: boolean;
   onPacemakerInConceal: (v: boolean) => void;
-  /** 기록 탭과 같은 기록 본문(오늘·페이스·발자국·막대·공유·내보내기 등) */
+  /** 기록 본문 중 감연 부분(오늘·페이스·발자국·막대·공유). 모바일 기록 순서대로 배치한다 */
   recordContent: ReactNode;
+  /** 기록 본문 중 내보내기/가져오기/기록 삭제 부분(대화 기록 뒤에 온다) */
+  recordDataContent?: ReactNode;
+  /** 계정 기록 백업용 내보내기 코드 */
+  backupCode?: string;
+  /** 계정 기록 복원 */
+  onRestoreRecord?: (code: string) => boolean;
   serverGroups: ServerGroup[];
   serverGroupsState: ServerGroupsState;
   serverGroupId: string;
@@ -303,6 +314,9 @@ export function SettingsPanel(props: Props) {
     pacemakerInConceal,
     onPacemakerInConceal,
     recordContent,
+    recordDataContent,
+    backupCode,
+    onRestoreRecord,
     serverGroups,
     serverGroupsState,
     serverGroupId,
@@ -349,6 +363,82 @@ export function SettingsPanel(props: Props) {
   const saveNickname = () =>
     void onSaveNickname(nicknameDraft).then((r) => setNicknameMessage(r.message));
 
+  // 설정 상단 고정 계정 행(모바일과 같다): 로그인 상태·방식·로그아웃을
+  // 카테고리와 무관하게 맨 위에 보여준다.
+  const [authUser, setAuthUser] = useState<{
+    name: string;
+    email: string | null;
+    authProvider?: string | null;
+  } | null>(null);
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      setLoggedIn(isLoggedIn());
+      try {
+        const raw = localStorage.getItem(USER_KEY);
+        setAuthUser(raw ? JSON.parse(raw) : null);
+      } catch {
+        setAuthUser(null);
+      }
+    };
+    sync();
+    window.addEventListener(AUTH_CHANGED_EVENT, sync);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, sync);
+  }, []);
+  const providerLabel =
+    authUser?.authProvider === 'kakao'
+      ? '카카오로 로그인'
+      : authUser?.authProvider === 'google'
+        ? 'Google로 로그인'
+        : authUser?.authProvider === 'email'
+          ? '이메일로 로그인'
+          : null;
+  const logoutFromHeader = async () => {
+    setLoggingOut(true);
+    try {
+      const { loadToken } = await import('./serverApi');
+      const token = loadToken();
+      await fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Platform': 'desktop',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: '{}',
+      }).catch(() => undefined);
+    } catch {
+      /* 무시 */
+    }
+    await clearAuthToken();
+    localStorage.removeItem(USER_KEY);
+    setLoggingOut(false);
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+  };
+
+  // 정보 카테고리 업데이트 확인(모바일 버전 섹션과 같은 자리)
+  const [updateState, setUpdateState] = useState<
+    'idle' | 'checking' | 'latest' | 'available' | 'fail'
+  >('idle');
+  const [latestVersion, setLatestVersion] = useState('');
+  const checkUpdate = async () => {
+    setUpdateState('checking');
+    try {
+      const res = await fetch(`${WEB_BASE}/desktop-version.json`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error('bad');
+      const data = (await res.json()) as { version?: string };
+      setLatestVersion(data.version ?? '');
+      setUpdateState(
+        data.version && data.version !== pkg.version ? 'available' : 'latest',
+      );
+    } catch {
+      setUpdateState('fail');
+    }
+  };
+
   return (
     <div className="settings-layout">
       <nav className="settings-sidebar" aria-label="설정 카테고리">
@@ -367,6 +457,43 @@ export function SettingsPanel(props: Props) {
       </nav>
 
       <div className="settings-content">
+        <div className="card-row settings-account-head">
+          <span className="card-row-icon" aria-hidden="true"><LineIcon name="user" size={21} /></span>
+          <div className="card-row-body">
+            {loggedIn ? (
+              <>
+                <strong>
+                  {authUser
+                    ? `${authUser.name}${authUser.email ? ` · ${authUser.email}` : ''}`
+                    : '로그인 중'}
+                </strong>
+                {providerLabel ? <p>{providerLabel}</p> : null}
+              </>
+            ) : (
+              <p>로그인하면 실제 친구와 그룹을 만들 수 있어요.</p>
+            )}
+          </div>
+          <div className="card-row-control row">
+            {loggedIn ? (
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void logoutFromHeader()}
+              >
+                {loggingOut ? '로그아웃 중…' : '로그아웃'}
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => setCategory('account')}>
+                  로그인
+                </button>
+                <button type="button" onClick={() => setCategory('account')}>
+                  회원가입
+                </button>
+              </>
+            )}
+          </div>
+        </div>
         <header className="settings-head">
           <h2>{current.label}</h2>
           <p>{current.description}</p>
@@ -417,6 +544,7 @@ export function SettingsPanel(props: Props) {
                 <input
                   value={nicknameDraft}
                   maxLength={NICKNAME_MAX_LENGTH + 5}
+                  placeholder="예: 은상 (1~20자)"
                   aria-label="닉네임"
                   onChange={(e) => setNicknameDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -437,11 +565,13 @@ export function SettingsPanel(props: Props) {
               <input
                 className="card-input"
                 value={s.statusMessage}
-                maxLength={40}
-                placeholder="예: 옆자리 지키는 중"
+                maxLength={30}
+                placeholder="예: 옆자리를 지키는 중"
                 aria-label="상태 메시지"
                 onChange={(e) => onChange({ statusMessage: e.target.value })}
               />
+            </CardRow>
+            <CardRow icon="smile" title="상태 이모지" stacked>
               <div className="emoji-row" role="group" aria-label="상태 이모지">
                 {STATUS_EMOJIS.map((e) => (
                   <button
@@ -499,33 +629,7 @@ export function SettingsPanel(props: Props) {
                 />
               </button>
             </CardRow>
-            <CardRow
-              icon="pin"
-              title="수동 활동 문구"
-              description={`감지가 안 될 때 쓰는 문구예요. 상대에게 보이는 미리보기: ${
-                activity.settings.sharing
-                  ? (composeActivityText(
-                      activity.label ?? activity.previewLabel,
-                      activity.settings.detailSharing
-                        ? buildActivityDetail(s.musicSharing, s.musicTitle)
-                        : null,
-                    ) ?? '말풍선 없음')
-                  : '활동 비공개'
-              }`}
-              stacked
-            >
-              <select
-                className="card-input"
-                value={activity.settings.manualStatus ?? ''}
-                aria-label="수동 활동 문구"
-                onChange={(e) => onActivitySettings({ manualStatus: e.target.value || null })}
-              >
-                <option value="">표시 안 함</option>
-                {MANUAL_PRESETS.map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-            </CardRow>
+            
 
             <CardRow
               icon="music"
@@ -538,11 +642,12 @@ export function SettingsPanel(props: Props) {
                 onChange={(v) => onChange({ musicSharing: v })}
               />
             </CardRow>
+            {s.musicSharing && (
             <CardRow icon="headphones" title="지금 듣는 곡" stacked>
               <input
                 className="card-input"
                 value={s.musicTitle}
-                maxLength={60}
+                maxLength={40}
                 placeholder="예: 아이유 — 밤편지"
                 aria-label="지금 듣는 곡"
                 disabled={!s.musicSharing}
@@ -579,9 +684,10 @@ export function SettingsPanel(props: Props) {
                 </button>
               ) : null}
             </CardRow>
+            )}
 
-            <CardRow icon="presence" title="내 상태" description="기본은 자동 판정이에요. 상태 버튼을 누르면 수동으로 바뀌어요." stacked>
-              <div className="segmented" role="group" aria-label="상태 결정 방식">
+            <CardRow icon="presence" title="내 상태" description={`기본은 자동이에요. 지금은 ${PRESENCE_LABEL[effectivePresence]}으로 보여요.`} stacked>
+              <div className="segmented" role="group" aria-label="내 상태">
                 <button
                   type="button"
                   className={s.presenceMode === 'auto' ? 'active' : ''}
@@ -590,16 +696,6 @@ export function SettingsPanel(props: Props) {
                 >
                   자동
                 </button>
-                <button
-                  type="button"
-                  className={s.presenceMode === 'manual' ? 'active' : ''}
-                  aria-pressed={s.presenceMode === 'manual'}
-                  onClick={() => onChange({ presenceMode: 'manual' })}
-                >
-                  수동
-                </button>
-              </div>
-              <div className="segmented" role="group" aria-label="내 상태">
                 {(
                   [
                     ['online', '활동중'],
@@ -610,24 +706,46 @@ export function SettingsPanel(props: Props) {
                   <button
                     key={value}
                     type="button"
-                    className={effectivePresence === value ? 'active' : ''}
-                    aria-pressed={effectivePresence === value}
-                    onClick={() => onChange({ presenceMode: 'manual', manualPresence: value })}
+                    className={
+                      s.presenceMode === 'manual' && s.manualPresence === value
+                        ? 'active'
+                        : ''
+                    }
+                    aria-pressed={
+                      s.presenceMode === 'manual' && s.manualPresence === value
+                    }
+                    onClick={() =>
+                      onChange({ presenceMode: 'manual', manualPresence: value })
+                    }
                   >
                     <span className={`dot dot-${value} presence-dot`} aria-hidden="true" />
                     {label}
                   </button>
                 ))}
               </div>
-              <RangeControl
-                label="자리비움 전환 (자동 상태)"
-                value={s.awayMinutes}
-                min={0}
-                max={30}
-                step={1}
-                format={(v) => (v === 0 ? '전환 안 함' : `${v}분 무입력`)}
-                onChange={(v) => onChange({ awayMinutes: v })}
-              />
+            </CardRow>
+            <CardRow icon="presence" title="자동 자리비움" description="자동 상태일 때 이 시간 동안 조작이 없으면 자리비움으로 바뀌어요." stacked>
+              <div className="segmented" role="group" aria-label="자동 자리비움">
+                {(
+                  [
+                    [0, '안 함'],
+                    [1, '1분'],
+                    [3, '3분'],
+                    [5, '5분'],
+                    [10, '10분'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={s.awayMinutes === value ? 'active' : ''}
+                    aria-pressed={s.awayMinutes === value}
+                    onClick={() => onChange({ awayMinutes: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
               <p className="note">
                 {s.presenceMode === 'auto'
                   ? `자동 판정 중 · 현재 ${PRESENCE_LABEL[autoPresence]}. ` +
@@ -638,7 +756,31 @@ export function SettingsPanel(props: Props) {
               </p>
             </CardRow>
 
-            <CardRow icon="palette" title="꾸미기 · 캐릭터" description="친구 클릭=말랑공 · 내 캐릭터 더블클릭=커지기 · 길게 누르기=고정" stacked>
+            <h3 className="settings-subhead">꾸미기</h3>
+            <CardRow
+              icon="grid"
+              title="도트 캐릭터 만들기 · 공유"
+              description="직접 찍어 만든 캐릭터와 공유판 랭킹·좋아요·즐겨찾기는 캐릭터 탭에서 해요. 공유 등록은 심사 후 공개돼요."
+              stacked
+            >
+              <button
+                type="button"
+                className="character-entry-btn"
+                aria-label="캐릭터 탭 열기"
+                onClick={() => onOpenCharacters?.()}
+              >
+                <span>
+                  <strong>내 도트 캐릭터</strong>
+                  <span>
+                    {s.customCharacter
+                      ? `“${s.customCharacter.name}” 적용 중 · 만들기·공유판·즐겨찾기`
+                      : '도트 찍어 만들기 · 공유판·즐겨찾기'}
+                  </span>
+                </span>
+                <LineIcon name="chevron-right" size={20} />
+              </button>
+            </CardRow>
+            <CardRow icon="palette" title="캐릭터" stacked>
               <div className="kind-row" role="group" aria-label="캐릭터 종류">
                 {CHARACTER_KINDS.map((k) => (
                   <button
@@ -665,6 +807,8 @@ export function SettingsPanel(props: Props) {
                   </button>
                 ))}
               </div>
+            </CardRow>
+            <CardRow icon="palette" title="색상" stacked>
               <div className="swatch-row" role="group" aria-label="캐릭터 색상">
                 {CHARACTER_COLORS.map((c) => (
                   <button
@@ -688,11 +832,7 @@ export function SettingsPanel(props: Props) {
               )}
             </CardRow>
 
-            <h3 className="settings-subhead">캐릭터 표시</h3>
-            <CardRow icon="expand" title="캐릭터 크기 · 투명도" description="무대 전원 같은 크기·투명도예요. 내 캐릭터만 따로 조절하지 않아요." stacked>
-              {/* 실제 무대 크기와 같은 미리보기: mini 기본 56px에 배율을
-                  그대로 곱하고 투명도도 반영한다. 상단 미리보기까지
-                  스크롤하지 않아도 슬라이더 옆에서 바로 보인다. */}
+            <CardRow icon="expand" title="캐릭터 크기" description="무대 전원 같은 크기예요. 실제 크기로 미리 보여줘요." stacked>
               <div className="size-preview" aria-label={`실제 크기 미리보기 ${Math.round(56 * s.charSize)}px, 불투명도 ${Math.round(s.charOpacity * 100)}%`}>
                 <Character
                   name={myName || '나'}
@@ -708,36 +848,24 @@ export function SettingsPanel(props: Props) {
                   onClick={() => undefined}
                 />
                 <span className="size-preview-label">
-                  무대 실제 크기 {Math.round(56 * s.charSize)}px · 불투명도 {Math.round(s.charOpacity * 100)}%
+                  무대 실제 크기 {Math.round(56 * s.charSize)}px · {Math.round(s.charSize * 100)}%
                 </span>
               </div>
-              <div className="segmented" role="group" aria-label="캐릭터 크기">
-                {[
-                  { value: 1, label: '보통 · 56px' },
-                  { value: 1.5, label: '크게 · 84px' },
-                  { value: 2, label: '아주 크게 · 112px' },
-                ].map((o) => (
-                  <button
-                    key={o.value}
-                    type="button"
-                    className={
-                      (o.value === 1 && s.charSize < 1.2) ||
-                      (o.value === 1.5 && s.charSize >= 1.2 && s.charSize < 1.75) ||
-                      (o.value === 2 && s.charSize >= 1.75)
-                        ? 'active'
-                        : ''
-                    }
-                    aria-pressed={s.charSize === o.value}
-                    onClick={() => onChange({ charSize: o.value })}
-                  >
-                    {o.label}
-                  </button>
-                ))}
-              </div>
+              <RangeControl
+                label="캐릭터 크기"
+                value={s.charSize}
+                min={0.6}
+                max={1.6}
+                step={0.05}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => onChange({ charSize: v })}
+              />
+            </CardRow>
+            <CardRow icon="eye" title="캐릭터 불투명도" stacked>
               <RangeControl
                 label="캐릭터 불투명도"
                 value={s.charOpacity}
-                min={0.4}
+                min={0.5}
                 max={1}
                 step={0.05}
                 format={(v) => `${Math.round(v * 100)}%`}
@@ -751,36 +879,42 @@ export function SettingsPanel(props: Props) {
                 onChange={(v) => onChange({ showNameplate: v })}
               />
             </CardRow>
-            <CardRow icon="wind" title="머리 위 김" description="전원 같은 김이에요. 개수·상태와 무관해요.">
+            <CardRow icon="wind" title="머리 위 김 한 줄" description="전원 같은 김이에요. 개수·상태와 무관해요.">
               <ToggleControl
-                label="머리 위 김"
+                label="머리 위 김 한 줄"
                 checked={s.showSteam}
                 onChange={(v) => onChange({ showSteam: v })}
               />
             </CardRow>
+            <h3 className="settings-subhead">데스크톱 전용</h3>
             <CardRow
-              icon="grid"
-              title="도트 캐릭터 만들기 · 공유"
-              description="직접 찍어 만든 캐릭터와 공유판 랭킹·좋아요·즐겨찾기는 캐릭터 탭에서 해요. 공유 등록은 심사 후 공개돼요."
+              icon="pin"
+              title="수동 활동 문구"
+              description={`감지가 안 될 때 쓰는 문구예요. 상대에게 보이는 미리보기: ${
+                activity.settings.sharing
+                  ? (composeActivityText(
+                      activity.label ?? activity.previewLabel,
+                      activity.settings.detailSharing
+                        ? buildActivityDetail(s.musicSharing, s.musicTitle)
+                        : null,
+                    ) ?? '말풍선 없음')
+                  : '활동 비공개'
+              }`}
               stacked
             >
-              <button
-                type="button"
-                className="character-entry-btn"
-                aria-label="캐릭터 탭 열기"
-                onClick={() => onOpenCharacters?.()}
+              <select
+                className="card-input"
+                value={activity.settings.manualStatus ?? ''}
+                aria-label="수동 활동 문구"
+                onChange={(e) => onActivitySettings({ manualStatus: e.target.value || null })}
               >
-                <span>
-                  <strong>내 도트 캐릭터</strong>
-                  <span>
-                    {s.customCharacter
-                      ? `“${s.customCharacter.name}” 적용 중 · 만들기·공유판·즐겨찾기`
-                      : '도트 찍어 만들기 · 공유판·즐겨찾기'}
-                  </span>
-                </span>
-                <LineIcon name="chevron-right" size={20} />
-              </button>
+                <option value="">표시 안 함</option>
+                {MANUAL_PRESETS.map((p) => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
             </CardRow>
+            
           </>
         )}
 
@@ -800,13 +934,13 @@ export function SettingsPanel(props: Props) {
                 custom: s.customCharacter,
               }}
             />
-            <h3 className="settings-subhead">지금 무대에 앉은 친구</h3>
-            <p className="note">친구 클릭=말랑공 · 내 캐릭터 더블클릭=커지기 · 길게 누르기=고정</p>
-            {friends.length === 0 ? (
-              <p className="note">지금 무대에 앉은 친구가 없어요.</p>
+            <h3 className="settings-subhead">옆자리 주민</h3>
+            <p className="note">실제 사람이 아닌 주민이에요. 친구 클릭=말랑공 · 내 캐릭터 더블클릭=커지기 · 길게 누르기=고정</p>
+            {friends.filter((f) => f.tag === '주민').length === 0 ? (
+              <p className="note">지금 무대에 앉은 주민이 없어요.</p>
             ) : (
               <ul className="friend-list">
-                {friends.map((f) => (
+                {friends.filter((f) => f.tag === '주민').map((f) => (
                   <li key={f.id} className="friend-row">
                     <div className="friend-head">
                       <Character
@@ -834,6 +968,17 @@ export function SettingsPanel(props: Props) {
 
         {category === 'records' && (
           <>
+            {!quitCampaignOn && (
+              <>
+                <h3 className="settings-subhead">대화 기록</h3>
+                <ChatHistorySection
+                  history={chatHistory}
+                  onClear={onClearChatHistory}
+                  localFileUrls={localFileUrls}
+                  onDownloadFile={onDownloadFile}
+                />
+              </>
+            )}
             <CardRow
               icon="leaf"
               title="감연 캠페인"
@@ -854,8 +999,8 @@ export function SettingsPanel(props: Props) {
                   <div className="segmented" role="group" aria-label="감연 방식">
                     {(
                       [
-                        ['reduce', '줄이는 연습 중이에요'],
-                        ['quit', '끊는 중이에요'],
+                        ['reduce', '줄이는 연습'],
+                        ['quit', '끊는 중'],
                       ] as [QuitMode, string][]
                     ).map(([value, label]) => (
                       <button
@@ -872,40 +1017,52 @@ export function SettingsPanel(props: Props) {
                   <p className="note">{ONBOARDING_COPY.notice}</p>
               </CardRow>
             )}
+            {quitCampaignOn && recordContent}
             {quitCampaignOn && (
               <>
                 <CardRow
                   icon="tag"
-                  title="요즘의 나 이름표 표시"
+                  title="요즘의 나 이름표"
                   description="끄면 페이스를 눌러 볼 수 없어요."
                 >
                   <ToggleControl
-                    label="요즘의 나 이름표 표시"
+                    label="요즘의 나 이름표"
                     checked={pacemakerNameplate}
                     onChange={onPacemakerNameplate}
                   />
                 </CardRow>
                 <CardRow
                   icon="eye-off"
-                  title="가림 모드에서도 요즘의 나 보이기"
+                  title="가림 모드"
+                  description="개수·발자국 등 감연 요소를 숨겨요."
+                >
+                  <ToggleControl
+                    label="가림 모드"
+                    checked={s.conceal}
+                    onChange={(v) => onChange({ conceal: v })}
+                  />
+                </CardRow>
+                <CardRow
+                  icon="eye-off"
+                  title="가림 중에도 요즘의 나 보이기"
                   description="기본 꺼짐. 가림 모드에서는 개수·발자국과 함께 숨겨요."
                 >
                   <ToggleControl
-                    label="가림 모드에서도 요즘의 나 보이기"
+                    label="가림 중에도 요즘의 나 보이기"
                     checked={pacemakerInConceal}
                     onChange={onPacemakerInConceal}
                   />
                 </CardRow>
+                <h3 className="settings-subhead">대화 기록</h3>
+                <ChatHistorySection
+                  history={chatHistory}
+                  onClear={onClearChatHistory}
+                  localFileUrls={localFileUrls}
+                  onDownloadFile={onDownloadFile}
+                />
               </>
             )}
-            {recordContent}
-            <h3 className="settings-subhead">대화 기록</h3>
-            <ChatHistorySection
-              history={chatHistory}
-              onClear={onClearChatHistory}
-              localFileUrls={localFileUrls}
-              onDownloadFile={onDownloadFile}
-            />
+            {recordDataContent}
           </>
         )}
 
@@ -917,6 +1074,7 @@ export function SettingsPanel(props: Props) {
                   [
                     ['light', '밝게'],
                     ['dark', '어둡게'],
+                    ['system', '시스템'],
                   ] as [ThemeMode, string][]
                 ).map(([value, label]) => (
                   <button
@@ -958,9 +1116,12 @@ export function SettingsPanel(props: Props) {
             <CardRow icon="wind" title="움직임 줄이기" description="기기 설정과 별개로 애니메이션과 캐릭터 움직임을 줄여요.">
               <ToggleControl label="움직임 줄이기" checked={s.reduceMotion} onChange={(v) => onChange({ reduceMotion: v })} />
             </CardRow>
-            <CardRow icon="eye-off" title="가림 모드" description="옆 사람이 봐도 민감한 내용이 보이지 않게 숨겨요.">
-              <ToggleControl label="가림 모드" checked={s.conceal} onChange={(v) => onChange({ conceal: v })} />
+            
+            
+            <CardRow icon="rotate" title="처음 안내" description="캐릭터를 처음부터 다시 골라요. 캠페인 설정과 기록은 그대로예요.">
+              <button type="button" onClick={onReplayOnboarding}>처음 안내 다시 보기</button>
             </CardRow>
+            <h3 className="settings-subhead">데스크톱 전용</h3>
             <CardRow icon="rocket" title="시작 시 자동 실행" description="Windows 로그인 시 함께 켜져요.">
               <ToggleControl
                 label="시작 시 자동 실행"
@@ -968,12 +1129,10 @@ export function SettingsPanel(props: Props) {
                 onChange={(v) => onChange({ launchAtLogin: v })}
               />
             </CardRow>
-            <CardRow icon="rotate" title="처음 안내 다시 보기" description="캐릭터를 처음부터 다시 골라요. 캠페인 설정과 기록은 그대로예요.">
-              <button type="button" onClick={onReplayOnboarding}>다시 보기</button>
-            </CardRow>
             <CardRow icon="power" title="UnM 종료" description="캐릭터와 패널을 모두 닫아요.">
               <button type="button" onClick={onQuit}>종료</button>
             </CardRow>
+            
 
           </>
         )}
@@ -1004,24 +1163,24 @@ export function SettingsPanel(props: Props) {
             <CardRow icon="chat" title="말풍선" description="표시 시간은 글자 수에 비례해 늘어나요." stacked>
               <RangeControl
                 label="표시 시간"
-                value={s.bubbleSeconds}
-                min={3}
-                max={12}
-                step={0.5}
-                format={(v) => `${v}초`}
-                onChange={(v) => onChange({ bubbleSeconds: v })}
+                value={s.bubbleSeconds / 6}
+                min={0.5}
+                max={2}
+                step={0.1}
+                format={(v) => `${v.toFixed(1)}배`}
+                onChange={(v) => onChange({ bubbleSeconds: v * 6 })}
               />
               <RangeControl
                 label="말풍선 크기"
                 value={s.bubbleSize}
                 min={0.85}
-                max={1.3}
+                max={1.25}
                 step={0.05}
                 format={(v) => `${Math.round(v * 100)}%`}
                 onChange={(v) => onChange({ bubbleSize: v })}
               />
               <RangeControl
-                label="말풍선 불투명도"
+                label="말풍선 투명도"
                 value={s.bubbleOpacity}
                 min={0.55}
                 max={1}
@@ -1029,6 +1188,10 @@ export function SettingsPanel(props: Props) {
                 format={(v) => `${Math.round(v * 100)}%`}
                 onChange={(v) => onChange({ bubbleOpacity: v })}
               />
+              </CardRow>
+            <p className="note">상대 클릭=말랑공 던지기 · 내 캐릭터 더블클릭=커지기 · 길게 누르기=내 화면에서만 고정</p>
+            <h3 className="settings-subhead">데스크톱 전용</h3>
+            <CardRow icon="palette" title="말풍선 컬러" stacked>
               <div className="segmented" role="group" aria-label="말풍선 컬러">
                 {BUBBLE_THEMES.map((theme) => (
                   <button
@@ -1043,7 +1206,6 @@ export function SettingsPanel(props: Props) {
                 ))}
               </div>
             </CardRow>
-            <p className="note">상대 클릭=말랑공 던지기 · 내 캐릭터 더블클릭=커지기(상대에게도 보여요) · 길게 누르기=내 화면에서만 고정</p>
           </>
         )}
 
@@ -1073,6 +1235,7 @@ export function SettingsPanel(props: Props) {
               </div>
             </CardRow>
 
+            <h3 className="settings-subhead">데스크톱 전용</h3>
             <CardRow icon="monitor" title="모니터" description="무대가 앉을 모니터를 골라요." stacked>
               {typeof window === 'undefined' || !window.morak ? (
                 <p className="note">모니터 선택은 데스크톱 앱에서만 할 수 있어요.</p>
@@ -1117,12 +1280,12 @@ export function SettingsPanel(props: Props) {
             <CardRow icon="bell" title="앱 밖 알림" description="패널을 보고 있지 않을 때 채팅·파일·말랑공을 OS 알림으로 알려요. 내용은 알림에 넣지 않아요.">
               <ToggleControl label="앱 밖 알림" checked={s.notifyOutside} onChange={(v) => onChange({ notifyOutside: v })} />
             </CardRow>
-            <CardRow icon="volume" title="효과음" description="메시지·말랑공·커졌다 작아지기 소리예요.">
-              <ToggleControl label="효과음" checked={s.soundOn} onChange={(v) => onChange({ soundOn: v })} />
+            <CardRow icon="volume" title="말풍선 소리" description="말풍선이 뜰 때 짧은 소리가 나요.">
+              <ToggleControl label="말풍선 소리" checked={s.soundOn} onChange={(v) => onChange({ soundOn: v })} />
             </CardRow>
-            <CardRow icon="sliders" title="볼륨" stacked>
+            <CardRow icon="sliders" title="소리 크기" stacked>
               <RangeControl
-                label="볼륨"
+                label="소리 크기"
                 value={s.soundVolume}
                 min={0}
                 max={1}
@@ -1131,11 +1294,12 @@ export function SettingsPanel(props: Props) {
                 onChange={(v) => onChange({ soundVolume: v })}
               />
             </CardRow>
-            <CardRow icon="chat" title="말풍선 소리 들어보기" description="새 메시지가 올 때 나는 소리예요.">
+            <CardRow icon="chat" title="소리 들어보기" description="현재 크기로 수신음을 미리 들어요.">
               <button type="button" onClick={() => playSound('receive', true, s.soundVolume)}>
-                들어보기
+                소리 들어보기
               </button>
             </CardRow>
+            <h3 className="settings-subhead">데스크톱 전용</h3>
             <CardRow icon="ball" title="던지기 소리 들어보기" description="말랑공을 던질 때 나는 소리예요.">
               <button type="button" onClick={() => playSound('throw', true, s.soundVolume)}>
                 들어보기
@@ -1169,29 +1333,49 @@ export function SettingsPanel(props: Props) {
 
         {category === 'info' && (
           <>
+            <h3 className="settings-subhead">버전</h3>
             <CardRow
               icon="leaf"
               title={`UnM v${pkg.version}`}
-              description="화면 가장자리 캐릭터 메신저. 혼자가 아니라, 옆자리에서 함께해요."
+              description={
+                updateState === 'available'
+                  ? `새 버전 v${latestVersion}이 있어요. 앱 안에서 자동 업데이트되거나, 다운로드 페이지에서 받을 수 있어요.`
+                  : updateState === 'latest'
+                    ? '최신 버전이에요.'
+                    : updateState === 'fail'
+                      ? '업데이트 확인에 실패했어요. 연결을 확인해 주세요.'
+                      : '화면 가장자리 캐릭터 메신저. 혼자가 아니라, 옆자리에서 함께해요.'
+              }
             >
-              <button type="button" onClick={() => openExternal(`${WEB_BASE}/download`)}>
-                새 버전 받기
-              </button>
+              <div className="row">
+                <button
+                  type="button"
+                  disabled={updateState === 'checking'}
+                  onClick={() => void checkUpdate()}
+                >
+                  {updateState === 'checking' ? '확인 중…' : '업데이트 확인'}
+                </button>
+                <button type="button" onClick={() => openExternal(`${WEB_BASE}/download`)}>
+                  앱 다운로드 페이지
+                </button>
+              </div>
             </CardRow>
+            <h3 className="settings-subhead">연결 상태</h3>
             <CardRow
               icon="presence"
               iconClassName={`health-${health}`}
               title={
                 health === 'ok'
-                  ? '서버에 연결됐어요'
+                  ? '온라인'
                   : health === 'fail'
-                    ? '서버에 연결되지 않았어요'
+                    ? '오프라인'
                     : '연결 확인 중이에요'
               }
-              description="그룹·로그인 서버 상태예요. 기록은 이 기기에도 남아요."
+              description={`${loggedIn ? '로그인됨' : '로그인 안 됨'} · 그룹·로그인 서버 상태예요. 기록은 이 기기에도 남아요.`}
             >
               <button type="button" onClick={checkHealth}>다시 확인</button>
             </CardRow>
+            <h3 className="settings-subhead">약관</h3>
             <CardRow icon="file" title="개인정보처리방침" description="어떤 정보를 어떻게 다루는지 적어 뒀어요.">
               <button type="button" onClick={() => openExternal(`${WEB_BASE}/privacy.html`)}>
                 보기 <LineIcon name="external" size={13} />
@@ -1202,10 +1386,16 @@ export function SettingsPanel(props: Props) {
                 보기 <LineIcon name="external" size={13} />
               </button>
             </CardRow>
+            <p className="note">
+              파일 첨부는 사진·영상·PDF·txt 2MB까지예요. 19세 이상 전용 ·
+              의료 서비스를 대신하지 않아요 · 금연상담 1544-9030
+            </p>
           </>
         )}
 
-        {category === 'account' && <AccountSection />}
+        {category === 'account' && (
+          <AccountSection backupCode={backupCode} onRestore={onRestoreRecord} />
+        )}
 
       </div>
     </div>

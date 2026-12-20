@@ -7,8 +7,8 @@ export type WalkerMode = 'walk' | 'pause' | 'doze' | 'sleep';
 
 /** 캐릭터 한 명이 차지하는 가로 슬롯 너비(px). 이름표·말풍선이 이 안에 중심을 맞춘다. */
 export const WALKER_SLOT = 88;
-/** 띠 양끝 여백. 말풍선이 화면 밖으로 잘리지 않게 둔다. */
-export const WALKER_MARGIN = 12;
+/** 띠 양끝 여백. 캐릭터가 화면 끝에 딱 붙도록 최소만 둔다(Sidey처럼). */
+export const WALKER_MARGIN = 2;
 
 export interface WalkerState {
   /** 슬롯 왼쪽 끝의 x 좌표(px) */
@@ -63,7 +63,7 @@ export function initialWalkers(count: number, width: number): WalkerState[] {
       x,
       dir,
       targetX: clampX(x + dir * width * 0.45, width),
-      speed: 30 + ((i * 7) % 16), // 30~45px/s, 캐릭터마다 조금씩 다르게
+      speed: 18 + ((i * 5) % 10), // 18~27px/s, 느긋하게
       pauseUntil: 0,
       moving: false,
       settleX: null,

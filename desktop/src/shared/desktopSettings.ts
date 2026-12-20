@@ -30,8 +30,8 @@ export type CharacterKind =
   | 'jelly'
   | 'cottoncandy';
 export type BubbleTheme = 'cream' | 'mint' | 'sky' | 'rose' | 'ink';
-/** 패널 테마. 기본은 밝게(light)이고 설정에서 밝게/어둡게만 고른다 */
-export type ThemeMode = 'light' | 'dark';
+/** 패널 테마. 모바일과 같은 밝게/어둡게/시스템. 기본은 밝게(light) */
+export type ThemeMode = 'light' | 'dark' | 'system';
 export type StageEdge = 'bottom' | 'top';
 /** 수동으로 고른 상태 값. 유효 상태 결정은 shared/presence.ts 참고 */
 export type ManualPresence = PresenceState;
@@ -39,8 +39,8 @@ export type ManualPresence = PresenceState;
 export const CHARACTER_KINDS: { id: CharacterKind; label: string }[] = [
   { id: 'cushion', label: '방석' },
   { id: 'tteok', label: '떡' },
-  { id: 'sprout', label: '새싹' },
   { id: 'cloud', label: '구름' },
+  { id: 'sprout', label: '새싹' },
   { id: 'bun', label: '찐빵' },
   { id: 'pudding', label: '푸딩' },
   { id: 'potato', label: '감자' },
@@ -56,9 +56,8 @@ export const CHARACTER_KINDS: { id: CharacterKind; label: string }[] = [
 ];
 
 export const CHARACTER_COLORS = [
-  '#F3E5C8', '#C9D8B6', '#BFD3DD', '#EBC7A8',
-  '#DCCBE8', '#F2C9C4', '#B8C9E8', '#D9D2C4',
-  '#fcd878', '#9fd8c9', '#f6a08c', '#d9b48f',
+  '#fdeeda', '#96d09b', '#afd0ee', '#fab9be', '#cdbce8',
+  '#f9c89b', '#fcd878', '#9fd8c9', '#f6a08c', '#d9b48f',
 ];
 
 export const BUBBLE_THEMES: { id: BubbleTheme; label: string }[] = [
@@ -69,7 +68,7 @@ export const BUBBLE_THEMES: { id: BubbleTheme; label: string }[] = [
   { id: 'ink', label: '먹색' },
 ];
 
-export const STATUS_EMOJIS = ['🌿', '☕', '🎧', '📚', '🌙', '🔥', '💪', '🍚', '🚶', '😴'];
+export const STATUS_EMOJIS = ['🌿', '☕', '🎧', '💻', '🌙', '🍚', '🚶', '💪', '📚', '😴'];
 
 export interface FriendGroup {
   id: string;
@@ -97,7 +96,7 @@ export interface DesktopSettings {
   reduceMotion: boolean;
   /** 0~1 */
   soundVolume: number;
-  /** 캐릭터 크기. 픽셀 정수 배율로 양자화한다(1=56px, 1.5=84px, 2=112px) */
+  /** 캐릭터 크기 배율. 모바일과 같은 0.6~1.6(60~160%), 기본 1(100%) */
   charSize: number;
   showNameplate: boolean;
   /** 말풍선 기본 표시 시간(초) 3~12. 실제 시간은 글자 수에 비례해 늘어난다 */
@@ -108,7 +107,7 @@ export interface DesktopSettings {
   bubbleOpacity: number;
   bubbleTheme: BubbleTheme;
   stageEdge: StageEdge;
-  /** 캐릭터 투명도 0.4~1 */
+  /** 캐릭터 불투명도 0.5~1(모바일과 같은 50~100%) */
   charOpacity: number;
   alwaysOnTop: boolean;
   launchAtLogin: boolean;
@@ -118,7 +117,7 @@ export interface DesktopSettings {
   quiet: boolean;
   /** 가림 모드: 개수 행·발자국·개수 칩을 숨기고 페이스메이커도 기본으로 숨긴다 */
   conceal: boolean;
-  /** 테마 선택(밝게/어둡게). 기본은 밝게다 */
+  /** 테마 선택(밝게/어둡게/시스템). 기본은 밝게다 */
   themeMode: ThemeMode;
   /** 구버전 호환용 파생값(themeMode==='dark'). 새 코드는 themeMode를 쓴다 */
   darkMode: boolean;
@@ -142,7 +141,7 @@ export const DEFAULT_GROUPS: FriendGroup[] = [
 
 export function defaultDesktopSettings(): DesktopSettings {
   return {
-    statusMessage: '옆자리 지키는 중',
+    statusMessage: '옆자리를 지키는 중',
     statusEmoji: '🌿',
     characterKind: 'cushion',
     customCharacter: null,
@@ -150,10 +149,10 @@ export function defaultDesktopSettings(): DesktopSettings {
     musicTitle: '',
     musicUrl: '',
     soundOn: true,
-    notifyOutside: true,
+    notifyOutside: false,
     textScale: 1,
     reduceMotion: false,
-    soundVolume: 0.5,
+    soundVolume: 0.6,
     charSize: 1,
     showNameplate: true,
     bubbleSeconds: 6,
@@ -188,6 +187,15 @@ function oneOf<T extends string>(v: unknown, allowed: readonly T[], fallback: T)
   return typeof v === 'string' && (allowed as readonly string[]).includes(v)
     ? (v as T)
     : fallback;
+}
+
+/** 자동 자리비움은 모바일과 같은 안 함/1/3/5/10분만 쓴다(구버전 값은 가까운 값으로) */
+function snapAwayMinutes(v: unknown, fallback: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+  const options = [0, 1, 3, 5, 10];
+  return options.reduce((best, o) =>
+    Math.abs(o - v) < Math.abs(best - v) ? o : best,
+  );
 }
 
 function bool(v: unknown, fallback: boolean): boolean {
@@ -234,20 +242,16 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     typeof r.activeGroupId === 'string' && groups.some((g) => g.id === r.activeGroupId)
       ? r.activeGroupId
       : groups[0].id;
-  // 밝게/어둡게만 남긴다. 구버전 'system'은 기본인 밝게로 옮기고,
-  // themeMode가 없는 더 오래된 값은 기존 darkMode 선택을 이어받는다.
+  // 모바일과 같은 밝게/어둡게/시스템. themeMode가 없는 구버전 값은
+  // 기존 darkMode 선택을 이어받는다.
   const themeMode = oneOf(
     r.themeMode,
-    ['light', 'dark'],
-    r.themeMode === 'system'
-      ? 'light'
-      : bool(r.darkMode, false)
-        ? 'dark'
-        : 'light',
+    ['light', 'dark', 'system'],
+    bool(r.darkMode, false) ? 'dark' : 'light',
   );
 
   return {
-    statusMessage: str(r.statusMessage, d.statusMessage, 40),
+    statusMessage: str(r.statusMessage, d.statusMessage, 30),
     statusEmoji: str(r.statusEmoji, d.statusEmoji, 4) || d.statusEmoji,
     characterKind: oneOf(
       r.characterKind,
@@ -256,7 +260,7 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     ),
     customCharacter: normalizeAppliedCustomCharacter(r.customCharacter),
     musicSharing: bool(r.musicSharing, d.musicSharing),
-    musicTitle: str(r.musicTitle, d.musicTitle, 60),
+    musicTitle: str(r.musicTitle, d.musicTitle, 40),
     musicUrl: str(r.musicUrl, d.musicUrl, 500),
     soundOn: bool(r.soundOn, d.soundOn),
     notifyOutside: bool(r.notifyOutside, d.notifyOutside),
@@ -265,17 +269,17 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
       : 1,
     reduceMotion: bool(r.reduceMotion, d.reduceMotion),
     soundVolume: clampNum(r.soundVolume, 0, 1, d.soundVolume),
-    charSize: clampNum(r.charSize, 1, 2, d.charSize),
+    charSize: clampNum(r.charSize, 0.6, 1.6, d.charSize),
     showNameplate: bool(r.showNameplate, d.showNameplate),
     bubbleSeconds: clampNum(r.bubbleSeconds, 3, 12, d.bubbleSeconds),
-    bubbleSize: clampNum(r.bubbleSize, 0.85, 1.3, d.bubbleSize),
+    bubbleSize: clampNum(r.bubbleSize, 0.85, 1.25, d.bubbleSize),
     bubbleOpacity: clampNum(r.bubbleOpacity, 0.55, 1, d.bubbleOpacity),
     bubbleTheme: oneOf(r.bubbleTheme, ['cream', 'mint', 'sky', 'rose', 'ink'], d.bubbleTheme),
     stageEdge: oneOf(r.stageEdge, ['bottom', 'top'], d.stageEdge),
-    charOpacity: clampNum(r.charOpacity, 0.4, 1, d.charOpacity),
+    charOpacity: clampNum(r.charOpacity, 0.5, 1, d.charOpacity),
     alwaysOnTop: bool(r.alwaysOnTop, d.alwaysOnTop),
     launchAtLogin: bool(r.launchAtLogin, d.launchAtLogin),
-    awayMinutes: clampNum(r.awayMinutes, 0, 60, d.awayMinutes),
+    awayMinutes: snapAwayMinutes(r.awayMinutes, d.awayMinutes),
     quiet: bool(r.quiet, d.quiet),
     conceal: bool(r.conceal, d.conceal),
     themeMode,
@@ -314,7 +318,11 @@ export function stageMemberIds(
   return members.slice(0, 6);
 }
 
-/** 실제 적용 테마. 선택값이 곧 적용값이다(기본 밝게). */
-export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
+/** 실제 적용 테마. 시스템이면 OS 설정을 따른다(모바일과 같다). */
+export function resolveTheme(
+  mode: ThemeMode,
+  systemDark = false,
+): 'light' | 'dark' {
+  if (mode === 'system') return systemDark ? 'dark' : 'light';
   return mode;
 }

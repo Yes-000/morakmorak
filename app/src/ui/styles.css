@@ -279,7 +279,7 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 }
 
 .actor {
-  position: absolute; bottom: 4px; transform: translateX(-50%);
+  position: absolute; bottom: 0; transform: translateX(-50%);
   background: none; border: 0; padding: 0;
   display: flex; flex-direction: column; align-items: center;
   -webkit-tap-highlight-color: transparent;
@@ -292,7 +292,12 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 .actor .actor-flip, .actor .actor-plates { pointer-events: auto; }
 .actor .stage-bubble { pointer-events: none; }
 .actor .stage-bubble.bubble-file { pointer-events: auto; }
-.actor-offline { opacity: 0.62; filter: saturate(0.55); }
+/* 상태 구분: 활동중은 또렷하게, 자리비움은 중간, 오프라인은 흐리게 */
+.actor-online .actor-flip { filter: none; }
+.actor-away .actor-flip { filter: saturate(0.6) opacity(0.78); }
+.actor-offline .actor-flip { filter: grayscale(0.75) saturate(0.35) opacity(0.48); }
+.actor-away .actor-plates { opacity: 0.82; }
+.actor-offline .actor-plates { opacity: 0.55; }
 .actor-flip { display: block; transition: transform 0.25s ease; }
 .actor-hop { display: block; }
 .actor-hop.hop { animation: actor-hop 0.45s ease; }
@@ -322,7 +327,7 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 /* 말풍선: 작은 흰색 둥근 말풍선 + 꼬리 (Sidey식) */
 .stage-bubble {
   /* --bubble-lift: 다른 말풍선과 가까울 때 위로 비켜주는 높이 (Stage 루프가 정한다) */
-  position: absolute; bottom: calc(100% + 6px + var(--bubble-lift, 0px)); left: 50%; z-index: 8;
+  position: absolute; bottom: calc(100% + var(--plate-reserve, 38px) + var(--bubble-lift, 0px)); left: 50%; z-index: 8;
   transition: bottom 0.25s ease;
   transform: translateX(calc(-50% + var(--bubble-shift, 0px)));
   width: max-content; max-width: 168px; text-align: center;
@@ -380,13 +385,52 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
   100% { opacity: 0; transform: translate(5px, -11px) scale(1.1); }
 }
 
-.soft-ball {
-  position: absolute; bottom: 88px; z-index: 9;
-  width: 16px; height: 16px;
-  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%209%209%22%20shape-rendering%3D%22crispEdges%22%3E%3Crect%20x%3D%222%22%20y%3D%220%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%221%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%221%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23FFFDF8%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%222%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23FFFDF8%22%2F%3E%3Crect%20x%3D%223%22%20y%3D%223%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%224%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%225%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%226%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%226%22%20y%3D%226%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%227%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%227%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%228%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
+.snow-ball {
+  position: absolute; z-index: 10;
+  width: 18px; height: 18px;
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2011%2010%22%20shape-rendering%3D%22crispEdges%22%3E%3Crect%20x%3D%224%22%20y%3D%220%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%221%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%221%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%221%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%229%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%223%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%223%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%223%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%223%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%224%22%20width%3D%227%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%224%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%225%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%226%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C7D9EA%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%225%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%226%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C7D9EA%22%2F%3E%3Crect%20x%3D%226%22%20y%3D%226%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%229%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%227%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C7D9EA%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%227%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%229%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%228%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%223%22%20y%3D%228%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C7D9EA%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%228%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23D9E6F2%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%228%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%229%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%238FA8BD%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
   image-rendering: pixelated;
-  filter: drop-shadow(0 3px 3px rgba(120, 66, 52, 0.35));
+  filter: drop-shadow(0 3px 3px rgba(90, 120, 150, 0.4));
   pointer-events: none;
+  will-change: transform;
+}
+
+/* 눈덩이 임팩트: 맞은 자리에서 별이 튀고 충격 링이 퍼진다 */
+.ball-impact {
+  position: absolute; z-index: 11; width: 0; height: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.ball-impact::after {
+  content: ''; position: absolute; left: -6px; top: -6px;
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid rgba(255, 207, 77, 0.9);
+  animation: impact-ring 0.5s ease-out forwards;
+}
+.ball-impact i {
+  position: absolute; left: -6px; top: -6px;
+  width: 12px; height: 12px;
+  background: #ffcf4d;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  animation: impact-star 0.52s cubic-bezier(0.2, 0.8, 0.4, 1) forwards;
+}
+.ball-impact i:nth-child(1) { --impact-x: 0px; --impact-y: -30px; }
+.ball-impact i:nth-child(2) { --impact-x: 26px; --impact-y: -16px; animation-delay: 0.02s; }
+.ball-impact i:nth-child(3) { --impact-x: 28px; --impact-y: 12px; animation-delay: 0.04s; }
+.ball-impact i:nth-child(4) { --impact-x: 0px; --impact-y: 30px; animation-delay: 0.02s; }
+.ball-impact i:nth-child(5) { --impact-x: -28px; --impact-y: 12px; animation-delay: 0.04s; }
+.ball-impact i:nth-child(6) { --impact-x: -26px; --impact-y: -16px; animation-delay: 0.02s; }
+@keyframes impact-star {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4) rotate(0deg); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--impact-x), var(--impact-y)) scale(1.05) rotate(120deg); }
+}
+@keyframes impact-ring {
+  0% { opacity: 0.95; transform: scale(0.5); }
+  100% { opacity: 0; transform: scale(3.4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ball-impact i, .ball-impact::after { animation-duration: 0.01s; }
 }
 
 @keyframes menu-in { from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.94); } }
@@ -620,33 +664,17 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 .card .hint { text-align: left; }
 .card > .segmented { width: 100%; align-self: stretch; }
 
-/* 캐릭터 위치(상단/좌측/우측 가장자리): 말풍선이 화면 안쪽을 향한다 */
-.stage-scene[data-edge="top"] .stage-bubble {
-  bottom: auto; top: calc(100% + 6px + var(--bubble-lift, 0px));
+/* 이름표·활동·말풍선은 캐릭터 위에 뜨고, 화면 위쪽 가장자리에서는
+   아래로 뒤집혀 잘리지 않는다(data-plate-side는 Stage 루프가 정한다). */
+.actor[data-plate-side="below"] .stage-bubble {
+  bottom: auto; top: calc(100% + var(--plate-reserve, 38px) + var(--bubble-lift, 0px));
   transition: top 0.25s ease;
 }
-.stage-scene[data-edge="top"] .stage-bubble::after {
+.actor[data-plate-side="below"] .stage-bubble::after {
   top: auto; bottom: calc(100% - 1px);
   border-top-color: transparent; border-bottom-color: var(--bubble-bg);
 }
-.stage-scene[data-edge="left"] .stage-bubble {
-  bottom: auto; left: calc(100% + 6px); top: 50%;
-  transform: translateY(calc(-50% - var(--bubble-lift, 0px)));
-}
-.stage-scene[data-edge="left"] .stage-bubble::after {
-  top: 50%; left: auto; right: calc(100% - 1px);
-  transform: translateY(-50%);
-  border-top-color: transparent; border-right-color: var(--bubble-bg);
-}
-.stage-scene[data-edge="right"] .stage-bubble {
-  bottom: auto; left: auto; right: calc(100% + 6px); top: 50%;
-  transform: translateY(calc(-50% - var(--bubble-lift, 0px)));
-}
-.stage-scene[data-edge="right"] .stage-bubble::after {
-  top: 50%; left: calc(100% - 1px);
-  transform: translateY(-50%);
-  border-top-color: transparent; border-left-color: var(--bubble-bg);
-}
+.actor[data-plate-side="below"] .stage-bubble.bubble-activity::after { display: none; }
 
 /* 설정 탭·대화 기록·친구 상호작용 */
 .settings-tabs {
@@ -879,10 +907,26 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
   cursor: pointer; font: inherit;
 }
 .actor-plates {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  transform: translateX(var(--plate-shift, 0px));
+  /* 이름표는 캐릭터 몸통과 겹치지 않게 캐릭터 위에 뜬다.
+     개수 칩이 있으면 이름표 위에 쌓인다(column-reverse). */
+  position: absolute; bottom: calc(100% + 4px); left: 50%; z-index: 8;
+  display: flex; flex-direction: column-reverse; align-items: center; gap: 3px;
+  width: max-content; max-width: calc(100vw - 12px);
+  transform: translateX(calc(-50% + var(--plate-shift, 0px)));
 }
-.actor-plates .stage-nameplate { transform: none; }
+.actor[data-plate-side="below"] .actor-plates {
+  bottom: auto; top: calc(100% + 4px);
+  flex-direction: column;
+}
+.actor-plates .stage-nameplate { transform: none; margin-top: 0; }
+.pacemaker .pacemaker-plate {
+  position: absolute; bottom: calc(100% + 4px); left: 50%; z-index: 8;
+  margin-top: 0; white-space: nowrap;
+  transform: translateX(calc(-50% + var(--plate-shift, 0px)));
+}
+.pacemaker[data-plate-side="below"] .pacemaker-plate {
+  bottom: auto; top: calc(100% + 4px);
+}
 .count-chip {
   font-size: 10.5px; font-weight: 800; color: var(--primary);
   background: var(--primary-soft); border: 1px solid var(--line);
@@ -2797,7 +2841,7 @@ details.advanced > summary {
 .group-code-row { align-self: flex-start; max-width: 100%; }
 .group-visible-row { align-self: flex-start; max-width: 100%; }
 .attach-menu, .sticker-row { align-self: flex-start; max-width: 100%; }
-.snapshot-options, .actor-plates { gap: 8px; }
+.snapshot-options { gap: 8px; }
 .hero-actor { gap: 8px; }
 .editor-preview-item { gap: 8px; }
 .social-login-item { gap: 8px; }

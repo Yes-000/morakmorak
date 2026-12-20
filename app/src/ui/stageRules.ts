@@ -162,6 +162,104 @@ export function attachmentPreviewKind(mimeType: string): AttachmentPreviewKind {
   return 'file';
 }
 
+/* ── 무대 배치: 가장자리 밀착·자유 이동·이름표 방향 ─────────────── */
+
+/**
+ * 가장자리를 따라가는 축에서 캐릭터 중심이 갈 수 있는 범위(%).
+ * 보이지 않는 벽 없이 몸통이 화면 끝에 딱 붙는 지점까지 허용한다.
+ * 이름표·말풍선 잘림은 plate/bubble shift와 방향 전환이 맡으므로
+ * 여기서 여유를 더 빼지 않는다(잘림 방지 최소 클램프).
+ */
+export function axisBoundsPct(
+  axisPx: number,
+  charPx: number,
+): { min: number; max: number } {
+  if (!Number.isFinite(axisPx) || axisPx <= 0) return { min: 0, max: 100 };
+  const halfPct = Math.min(50, (Math.max(0, charPx) / 2 / axisPx) * 100);
+  return { min: halfPct, max: 100 - halfPct };
+}
+
+/**
+ * 가장자리에서 안쪽으로 띄운 거리(laneOffset px)의 범위.
+ * 0이면 선택한 가장자리에 딱 붙고, max면 반대쪽 가장자리에 딱 붙는다.
+ * 화면 어디든 놓을 수 있게 그 사이 전부를 허용한다.
+ */
+export function laneBoundsPx(
+  perpPx: number,
+  charPx: number,
+): { min: number; max: number } {
+  const max = Number.isFinite(perpPx) ? Math.max(0, perpPx - Math.max(0, charPx)) : 0;
+  return { min: 0, max };
+}
+
+/** 범위 안으로 클램프하고, 끝 근처(threshold 이내)면 끝에 딱 붙인다. */
+export function snapClamp(
+  value: number,
+  min: number,
+  max: number,
+  snapThreshold: number,
+): number {
+  const clamped = Math.min(max, Math.max(min, value));
+  if (clamped - min <= snapThreshold) return min;
+  if (max - clamped <= snapThreshold) return max;
+  return clamped;
+}
+
+export type PlateSide = 'above' | 'below';
+
+/**
+ * 이름표·활동·말풍선을 캐릭터 위/아래 중 어디에 띄울지.
+ * 기본은 위, 화면 위쪽 공간이 모자라면 아래로 뒤집는다.
+ * 드래그 중 경계에서 깜빡이지 않게 이전 방향에 히스테리시스를 둔다.
+ */
+export function plateSide(
+  spaceAbovePx: number,
+  neededPx: number,
+  prev: PlateSide = 'above',
+): PlateSide {
+  const hysteresis = 10;
+  if (prev === 'below') return spaceAbovePx >= neededPx + hysteresis ? 'above' : 'below';
+  return spaceAbovePx < neededPx ? 'below' : 'above';
+}
+
+/* ── 눈덩이 던지기 궤적 ─────────────────────────────────────────── */
+
+export interface BallFlight {
+  /** 비행 시간(ms). 거리에 비례한다. */
+  durationMs: number;
+  /** 포물선 정점 높이(px). 거리에 비례한다. */
+  apexPx: number;
+  /** 비행 중 회전 각도(deg, 부호=방향). */
+  spinDeg: number;
+}
+
+/** 거리 비례 비행 시간·정점 높이·회전. 가까우면 낮고 짧게, 멀면 높고 길게. */
+export function ballFlight(dxPx: number, dyPx: number): BallFlight {
+  const dist = Math.hypot(dxPx, dyPx);
+  const durationMs = Math.round(Math.min(980, Math.max(430, 400 + dist * 1.25)));
+  const apexPx = Math.round(Math.min(150, Math.max(34, 30 + dist * 0.34)));
+  const dir = dxPx !== 0 ? Math.sign(dxPx) : dyPx >= 0 ? 1 : -1;
+  const spinDeg = Math.round(dir * Math.min(540, Math.max(170, dist * 1.35)));
+  return { durationMs, apexPx, spinDeg };
+}
+
+/**
+ * 포물선 위 t(0..1) 지점의 오프셋. 가로는 등속, 세로는 중력 포물선이라
+ * 정점에서 느려지고 떨어질 때 빨라지는 자연스러운 궤적이 된다.
+ */
+export function ballPointAt(
+  dxPx: number,
+  dyPx: number,
+  apexPx: number,
+  t: number,
+): { x: number; y: number } {
+  const clamped = Math.min(1, Math.max(0, t));
+  return {
+    x: dxPx * clamped,
+    y: dyPx * clamped - 4 * apexPx * clamped * (1 - clamped),
+  };
+}
+
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${bytes}B`;

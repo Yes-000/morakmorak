@@ -370,6 +370,29 @@ export async function joinServerGroup(code: string): Promise<ServerGroup> {
   return group;
 }
 
+/** 그룹 이름 변경(방장만): PATCH /groups/:id {name}. 응답 그룹이 없으면 null */
+export async function renameServerGroup(
+  id: string,
+  name: string,
+): Promise<ServerGroup | null> {
+  const r = await call(`/groups/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: { name },
+  });
+  return parseServerGroup(r.group);
+}
+
+/** 멤버 내보내기(방장만): DELETE /groups/:id/members/:userId */
+export async function removeServerGroupMember(
+  id: string,
+  userId: string,
+): Promise<void> {
+  await call(
+    `/groups/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' },
+  );
+}
+
 /** 그룹 삭제(방장만): DELETE /groups/:id */
 export async function deleteServerGroup(id: string): Promise<void> {
   await call(`/groups/${encodeURIComponent(id)}`, { method: 'DELETE' });

@@ -785,7 +785,12 @@ export function Stage({
       setDraggingId(id);
       const max = Math.max(WALKER_MARGIN, latest.current.width - WALKER_MARGIN - WALKER_SLOT);
       curX = Math.min(max, Math.max(WALKER_MARGIN, walkerX + dx));
-      curY = Math.min(0, Math.max(-96, startYOffset + dy));
+      // 보이지 않는 벽 없이 화면 전체를 자유롭게. 이름표·말풍선이 잘리지
+      // 않을 만큼만(위아래 200px) 남기고, 끝에 닿으면 가장자리에 딱 붙는다.
+      const yRange = Math.max(0, window.innerHeight - 200);
+      curY = latest.current.edge === 'top'
+        ? Math.min(yRange, Math.max(0, startYOffset + dy))
+        : Math.min(0, Math.max(-yRange, startYOffset + dy));
       // 드래그 이동은 DOM 직접 조작으로만 반영하고 상태 동기화는 놓을 때 한다.
       updateYOffsets((prev) => ({ ...prev, [id]: curY }), false);
       updateWalkers(
@@ -864,6 +869,8 @@ export function Stage({
             {
               left: ball.fromX,
               '--dx': `${ball.dx}px`,
+              '--arc': `${-Math.min(150, 46 + Math.abs(ball.dx) * 0.22)}px`,
+              '--dur': `${Math.min(1.05, 0.55 + Math.abs(ball.dx) / 1400)}s`,
             } as React.CSSProperties
           }
           aria-hidden="true"

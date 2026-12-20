@@ -4,8 +4,8 @@
 // 에디터·공유판(CustomCharacterStudio)이다.
 //
 // 프로필 탭 안쪽 설정 카테고리도 웹 설정과 같은 순서·이름이다:
-// 내 프로필/그룹/기록/일반/표시/화면 배치/소리/바로 가기 키/계정/정보
-// (바로 가기 키만 데스크톱 전용). 항목 배치도 웹과 같다: 캐릭터
+// 내 프로필/그룹/기록/일반/표시/화면 배치/소리/계정/정보.
+// 데스크톱 전용 바로 가기 키는 모바일 항목 뒤(맨 끝)에 둔다. 항목 배치도 웹과 같다: 캐릭터
 // 종류·색·크기·투명도·이름표·김은 내 프로필, 말풍선은 표시, 캐릭터
 // 위치·모니터는 화면 배치, 소리는 소리, 단축키·제스처는 바로 가기 키,
 // 버전·연결·약관은 정보. 없는 기능(선물/상점/의자/오브젝트/배경)은
@@ -62,9 +62,9 @@ const SETTINGS_CATEGORIES: SettingsCategoryDef[] = [
   { id: 'display', label: '표시', icon: 'monitor', description: '채팅 말풍선이 보이는 방식을 정해요.' },
   { id: 'layout', label: '화면 배치', icon: 'layout', description: '캐릭터들이 어느 가장자리에 설지 정해요.' },
   { id: 'sound', label: '소리', icon: 'volume', description: '말풍선 소리와 크기를 정해요.' },
-  { id: 'shortcuts', label: '바로 가기 키', icon: 'keyboard', description: '단축키와 캐릭터 제스처를 확인해요.' },
   { id: 'account', label: '계정', icon: 'key', description: '로그인과 친구 공유, 데이터 관리를 해요.' },
   { id: 'info', label: '정보', icon: 'info', description: '버전과 연결 상태, 약관을 확인해요.' },
+  { id: 'shortcuts', label: '바로 가기 키', icon: 'keyboard', description: '단축키와 캐릭터 제스처를 확인해요.' },
 ];
 
 /** 패널(도크 포함) 탭 순서. 모드와 무관하게 홈/그룹/캐릭터/기록/프로필이다. */

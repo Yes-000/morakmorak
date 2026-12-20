@@ -41,11 +41,11 @@ describe('설정 카테고리 (웹 설정과 같은 순서·이름)', () => {
     const categories = settingsCategories();
     expect(categories.map((c) => c.id)).toEqual([
       'profile', 'groups', 'records', 'general', 'display',
-      'layout', 'sound', 'shortcuts', 'account', 'info',
+      'layout', 'sound', 'account', 'info', 'shortcuts',
     ]);
     expect(categories.map((c) => c.label)).toEqual([
       '내 프로필', '그룹', '기록', '일반', '표시',
-      '화면 배치', '소리', '바로 가기 키', '계정', '정보',
+      '화면 배치', '소리', '계정', '정보', '바로 가기 키',
     ]);
     // 없는 기능(선물/상점/의자/오브젝트/배경)은 카테고리로 만들지 않는다
     for (const c of categories) {

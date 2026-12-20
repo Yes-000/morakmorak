@@ -138,7 +138,7 @@ export function Character({
   onDoubleClick,
   onPointerDown,
 }: Props) {
-  const scale = mini ? 2 * displayScale : size >= 1.75 ? 4 : size >= 1.2 ? 3 : 2;
+  const scale = mini ? 2 * displayScale : size >= 1.45 ? 4 : size >= 1.15 ? 3 : 2;
 
   // 걷기 2프레임: 발 교대 + 몸통 바운스를 같은 박자로 맞춘다.
   const [walkFrame, setWalkFrame] = useState<0 | 1>(0);
@@ -245,6 +245,25 @@ export function Character({
           ) : null}
         </span>
       )}
+      {!mini && activityPill && (
+        <span className={`activity-pill activity-pill-${bubbleAlign}`} role="status">
+          {activityPill}
+        </span>
+      )}
+      {!mini && showNameplate && (
+        <span
+          className={`nameplate${pacemaker ? ' nameplate-pacemaker' : ''}`}
+          {...(pacemaker
+            ? { role: 'button' as const, tabIndex: 0, 'aria-label': `${name} 페이스 보기` }
+            : {})}
+        >
+          {!pacemaker && <span className={`dot dot-${presence}`} aria-hidden="true" />}
+          {!pacemaker && statusEmoji ? <span className="name-emoji">{statusEmoji}</span> : null}
+          {name}
+          {isMe && !pacemaker && <span className="nameplate-me">· 나</span>}
+          {tag && <span className="role-tag">{tag}</span>}
+        </span>
+      )}
       <span
         className="char-body"
         style={{
@@ -297,24 +316,8 @@ export function Character({
           Zzz
         </span>
       )}
-      {!mini && activityPill && (
-        <span className={`activity-pill activity-pill-${bubbleAlign}`} role="status">
-          {activityPill}
-        </span>
-      )}
-      {!mini && showNameplate && (
-        <span
-          className={`nameplate${pacemaker ? ' nameplate-pacemaker' : ''}`}
-          {...(pacemaker
-            ? { role: 'button' as const, tabIndex: 0, 'aria-label': `${name} 페이스 보기` }
-            : {})}
-        >
-          {!pacemaker && <span className={`dot dot-${presence}`} aria-hidden="true" />}
-          {!pacemaker && statusEmoji ? <span className="name-emoji">{statusEmoji}</span> : null}
-          {name}
-          {isMe && !pacemaker && <span className="nameplate-me">· 나</span>}
-          {tag && <span className="role-tag">{tag}</span>}
-        </span>
+      {hit && !mini && (
+        <span className="hit-burst" aria-hidden="true"><i>✦</i><i>✦</i><i>✦</i><i>✦</i></span>
       )}
       {!mini && countChip && <span className="count-chip">{countChip}</span>}
     </div>

@@ -37,9 +37,9 @@ const TURN_TRIGGER_EXTRA = 16;
 /** 분리 속도 감쇠 시상수(ms) */
 const SEP_DAMP_TAU_MS = 140;
 
-/** Character.tsx와 같은 정수 배율 양자화: 기본 2배, 크게(charSize>=1.2) 3배, 아주 크게(>=1.75) 4배 */
+/** Character.tsx와 같은 정수 배율 양자화: 기본 2배, 크게(charSize>=1.15) 3배, 아주 크게(>=1.45) 4배 */
 export function spriteScale(charSize = 1): number {
-  return charSize >= 1.75 ? 4 : charSize >= 1.2 ? 3 : 2;
+  return charSize >= 1.45 ? 4 : charSize >= 1.15 ? 3 : 2;
 }
 
 export function bodyWidth(charSize = 1): number {

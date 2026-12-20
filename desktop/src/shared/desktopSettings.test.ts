@@ -24,7 +24,7 @@ describe('데스크톱 설정 정규화', () => {
       stageEdge: 'left',
       darkMode: 'yes',
     });
-    expect(s.charSize).toBe(2); // 아주 크게(112px)까지 허용
+    expect(s.charSize).toBe(1.6); // 모바일과 같은 60~160%
     expect(s.bubbleOpacity).toBe(0.55);
     expect(s.soundVolume).toBe(0);
     expect(s.characterKind).toBe('cushion');
@@ -34,10 +34,10 @@ describe('데스크톱 설정 정규화', () => {
 
   it('캐릭터 종류 16종과 새 색상 4종을 제공하고 저장값을 유지한다', () => {
     expect(CHARACTER_KINDS.map((k) => k.id)).toEqual([
-      'cushion', 'tteok', 'sprout', 'cloud', 'bun', 'pudding', 'potato', 'chestnut', 'fishbread', 'hotteok', 'yakgwa', 'macaron', 'donut', 'cupcake', 'jelly', 'cottoncandy',
+      'cushion', 'tteok', 'cloud', 'sprout', 'bun', 'pudding', 'potato', 'chestnut', 'fishbread', 'hotteok', 'yakgwa', 'macaron', 'donut', 'cupcake', 'jelly', 'cottoncandy',
     ]);
     expect(CHARACTER_KINDS.map((k) => k.label)).toEqual([
-      '방석', '떡', '새싹', '구름', '찐빵', '푸딩', '감자', '밤', '붕어빵', '호떡', '약과', '마카롱', '도넛', '컵케이크', '젤리', '솜사탕',
+      '방석', '떡', '구름', '새싹', '찐빵', '푸딩', '감자', '밤', '붕어빵', '호떡', '약과', '마카롱', '도넛', '컵케이크', '젤리', '솜사탕',
     ]);
     for (const c of ['#fcd878', '#9fd8c9', '#f6a08c', '#d9b48f']) {
       expect(CHARACTER_COLORS).toContain(c);
@@ -111,10 +111,10 @@ describe('상태 자동/수동 설정', () => {
 });
 
 describe('캐릭터 크기 범위', () => {
-  it('보통 1 · 크게 1.5 · 아주 크게 2를 그대로 유지하고 아래쪽은 1로 보정한다', () => {
+  it('모바일과 같은 60~160% 범위로 보정한다', () => {
     expect(normalizeDesktopSettings({ charSize: 1.5 }).charSize).toBe(1.5);
-    expect(normalizeDesktopSettings({ charSize: 2 }).charSize).toBe(2);
-    expect(normalizeDesktopSettings({ charSize: 0.5 }).charSize).toBe(1);
+    expect(normalizeDesktopSettings({ charSize: 2 }).charSize).toBe(1.6);
+    expect(normalizeDesktopSettings({ charSize: 0.5 }).charSize).toBe(0.6);
   });
 });
 
@@ -126,7 +126,7 @@ describe('가림 모드', () => {
   });
 });
 
-describe('테마(밝게/어둡게)와 머리 위 김', () => {
+describe('테마(밝게/어둡게/시스템)와 머리 위 김', () => {
   it('새 설치 기본값은 밝게, 김 표시 켜짐이다', () => {
     const d = defaultDesktopSettings();
     expect(d.themeMode).toBe('light');
@@ -134,12 +134,12 @@ describe('테마(밝게/어둡게)와 머리 위 김', () => {
     expect(d.showSteam).toBe(true);
   });
 
-  it('밝게/어둡게 선택을 유지하고 구버전 system은 밝게로 옮긴다', () => {
+  it('밝게/어둡게/시스템 선택을 모바일과 같이 유지한다', () => {
     expect(normalizeDesktopSettings({ themeMode: 'dark' }).themeMode).toBe('dark');
     expect(normalizeDesktopSettings({ themeMode: 'dark' }).darkMode).toBe(true);
     expect(normalizeDesktopSettings({ themeMode: 'light' }).themeMode).toBe('light');
     expect(normalizeDesktopSettings({ themeMode: 'system', darkMode: true }).themeMode)
-      .toBe('light');
+      .toBe('system');
     expect(normalizeDesktopSettings({ themeMode: 'neon' }).themeMode).toBe('light');
   });
 

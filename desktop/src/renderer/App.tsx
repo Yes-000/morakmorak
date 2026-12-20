@@ -403,6 +403,10 @@ export function App() {
   const [projectile, setProjectile] = useState<ProjectileSignal | null>(null);
   const projectileSeq = useRef(0);
   const [historyOpen, setHistoryOpen] = useState(params.get('history') === '1');
+  // 한마디(채팅 입력)는 평소 숨기고 내 캐릭터 클릭으로만 연다.
+  const [chatOpen, setChatOpen] = useState(params.get('history') === '1');
+  // 하단 메뉴는 설정 버튼 하나만 떠 있고, 누르면 5개 메뉴가 펼쳐진다(토글).
+  const [dockExpanded, setDockExpanded] = useState(false);
   const [chatPopoverOpen, setChatPopoverOpen] = useState(false);
   const [chatFocused, setChatFocused] = useState(false);
   // 상태 자동 판정: 이 창 상호작용 + 시스템 전체 무입력(powerMonitor) 중 최근 활동 기준.
@@ -628,7 +632,24 @@ export function App() {
         if (!o) setTab(defaultPanelTab(modeRef.current));
         return !o;
       });
-    const onHistory = () => setHistoryOpen((o) => !o);
+    const onHistory = () => {
+      setHistoryOpen((o) => {
+        if (!o) setChatOpen(true);
+        return !o;
+      });
+    };
+    const onFocusChat = () => {
+      setChatOpen((o) => {
+        if (!o) {
+          // ChatBar가 마운트된 뒤 포커스 요청을 다시 보낸다.
+          window.setTimeout(
+            () => window.dispatchEvent(new Event('morak:focus-chat')),
+            50,
+          );
+        }
+        return true;
+      });
+    };
     const onGroup = (e: Event) => {
       const index = (e as CustomEvent<number>).detail;
       setUi((prev) => {
@@ -644,11 +665,13 @@ export function App() {
     };
     window.addEventListener('morak:toggle-panel', onToggle);
     window.addEventListener('morak:toggle-history', onHistory);
+    window.addEventListener('morak:focus-chat', onFocusChat);
     window.addEventListener('morak:switch-group', onGroup);
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('morak:toggle-panel', onToggle);
       window.removeEventListener('morak:toggle-history', onHistory);
+      window.removeEventListener('morak:focus-chat', onFocusChat);
       window.removeEventListener('morak:switch-group', onGroup);
       window.removeEventListener('keydown', onKey);
     };
@@ -822,8 +845,20 @@ export function App() {
     }
   }, []);
 
-  // 테마: 기본 밝게, 설정에서 밝게/어둡게만 고른다(OS 설정은 따르지 않는다).
-  const resolvedTheme = resolveTheme(ui.themeMode);
+  // 테마: 모바일과 같은 밝게/어둡게/시스템. 기본 밝게.
+  const [systemDark, setSystemDark] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+  const resolvedTheme = resolveTheme(ui.themeMode, systemDark);
 
   // 활동 공유 서버 동기화(2단계): 상위 기본 꺼짐, 세부 눈 토글 기본
   // 켜짐. 상위를 켠 경우에만 문구를 보내고, 세부는 눈이 뜬 경우에만
@@ -1531,7 +1566,18 @@ export function App() {
             return !open;
           });
         } else {
-          window.dispatchEvent(new Event('morak:focus-chat'));
+          // 한마디는 내 캐릭터 클릭으로 열고, 다시 클릭하면 숨긴다.
+          setChatOpen((open) => {
+            if (!open) {
+              window.setTimeout(
+                () => window.dispatchEvent(new Event('morak:focus-chat')),
+                50,
+              );
+            } else {
+              setHistoryOpen(false);
+            }
+            return !open;
+          });
         }
       }, SINGLE_CLICK_WINDOW_MS);
     },
@@ -1772,7 +1818,7 @@ export function App() {
   const average = recordedAverage(data.days, now);
 
   // 기록 본문: 기록 탭과 설정 기록 카테고리가 같은 화면을 쓴다(기능 중복·삭제 없음).
-  const recordsContent = (
+  const quitRecordsContent = (
     <div className="section records-content">
       {quitActive ? (
         <>
@@ -1835,6 +1881,64 @@ export function App() {
             ))}
           </ul>
 
+          <h2>개수 막대</h2>
+          <div className="segmented bars-range" role="group" aria-label="막대 기간">
+            {([7, 30] as const).map((range) => (
+              <button
+                key={range}
+                type="button"
+                className={barsRange === range ? 'active' : ''}
+                aria-pressed={barsRange === range}
+                onClick={() => setBarsRange(range)}
+              >
+                {range}일
+              </button>
+            ))}
+          </div>
+          <div
+            className="bars"
+            role="img"
+            aria-label={`최근 ${barsRange}일 개수 막대. 빈칸은 미기록, 바닥 점은 기록된 0개비`}
+          >
+            {bars.map((day) => (
+              <span key={day.key} className="bar-slot" title={`${day.key} ${day.count === null ? '기록 없음' : `${day.count}개비`}`}>
+                {day.count === null ? null : day.count === 0 ? (
+                  <span className="bar-zero" />
+                ) : (
+                  <span
+                    className="bar"
+                    style={{ height: `${Math.max(8, (day.count / barMax) * 100)}%` }}
+                  />
+                )}
+              </span>
+            ))}
+          </div>
+          <p className="note">
+            {average === null
+              ? '기록한 날이 아직 없어요.'
+              : `기록한 날 평균 ${average.toFixed(1)}개비 (미기록일은 빼고, 진행 중인 오늘도 빼요)`}
+          </p>
+
+          <h2>공유</h2>
+          <label className="check toggle-row">
+            <span className="toggle-text">
+              친구에게 오늘 개수 보이기
+              <small>
+                기본 비공개. 켜면 이름표 아래 숫자 하나만 보여요. 시각·간격·페이스는
+                공개되지 않고, 서버가 생기기 전에는 실친구에게 보이지 않아요
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={data.shareCount}
+              onChange={(e) =>
+                setData((d) => ({ ...d, shareCount: e.target.checked }))
+              }
+            />
+          </label>
+
+          <h2>데스크톱 전용</h2>
           <h2>14일 재생</h2>
           <p className="note">
             {replaySource === 'sample'
@@ -1944,71 +2048,24 @@ export function App() {
             />
           </div>
 
-          <h2>개수 막대</h2>
-          <div className="segmented bars-range" role="group" aria-label="막대 기간">
-            {([7, 30] as const).map((range) => (
-              <button
-                key={range}
-                type="button"
-                className={barsRange === range ? 'active' : ''}
-                aria-pressed={barsRange === range}
-                onClick={() => setBarsRange(range)}
-              >
-                {range}일
-              </button>
-            ))}
-          </div>
-          <div
-            className="bars"
-            role="img"
-            aria-label={`최근 ${barsRange}일 개수 막대. 빈칸은 미기록, 바닥 점은 기록된 0개비`}
-          >
-            {bars.map((day) => (
-              <span key={day.key} className="bar-slot" title={`${day.key} ${day.count === null ? '기록 없음' : `${day.count}개비`}`}>
-                {day.count === null ? null : day.count === 0 ? (
-                  <span className="bar-zero" />
-                ) : (
-                  <span
-                    className="bar"
-                    style={{ height: `${Math.max(8, (day.count / barMax) * 100)}%` }}
-                  />
-                )}
-              </span>
-            ))}
-          </div>
-          <p className="note">
-            {average === null
-              ? '기록한 날이 아직 없어요.'
-              : `기록한 날 평균 ${average.toFixed(1)}개비 (미기록일은 빼고, 진행 중인 오늘도 빼요)`}
-          </p>
-
-          <h2>공유</h2>
-          <label className="check toggle-row">
-            <span className="toggle-text">
-              친구에게 오늘 개수 보이기
-              <small>
-                기본 비공개. 켜면 이름표 아래 숫자 하나만 보여요. 시각·간격·페이스는
-                공개되지 않고, 서버가 생기기 전에는 실친구에게 보이지 않아요
-              </small>
-            </span>
-            <input
-              type="checkbox"
-              className="switch"
-              checked={data.shareCount}
-              onChange={(e) =>
-                setData((d) => ({ ...d, shareCount: e.target.checked }))
-              }
-            />
-          </label>
         </>
       ) : null}
-
+    </div>
+  );
+  const chatEntryContent = (
+    <div className="section records-content">
       <h2>최근 채팅 기록</h2>
       <p className="note">
         무대 채팅은 이 기기에만 3일 보관돼요. 지금 {chatHistory.length}개가 있어요.
       </p>
       <div className="row">
-        <button type="button" onClick={() => setHistoryOpen(true)}>
+        <button
+          type="button"
+          onClick={() => {
+            setChatOpen(true);
+            setHistoryOpen(true);
+          }}
+        >
           기록 열기
         </button>
         <button type="button" onClick={() => setChatHistory([])}>
@@ -2016,7 +2073,11 @@ export function App() {
         </button>
       </div>
 
-      <h2>데이터 내보내기</h2>
+    </div>
+  );
+  const dataRecordsContent = (
+    <div className="section records-content">
+      <h2>내보내기 / 가져오기</h2>
       <p className="note">
         {Object.keys(data.days).length > 0
           ? '프로필·친구와 감연 기록이 담긴 코드예요. 복사해서 다른 기기의 가져오기에 붙여넣으세요. 기록 시각은 이 코드를 받은 사람에게도 보이니 믿을 수 있는 곳에만 건네세요.'
@@ -2034,25 +2095,24 @@ export function App() {
             )
           }
         >
-          코드 복사
+          내보내기 코드 복사
         </button>
         {copyFeedback && <span className="note">{copyFeedback}</span>}
       </div>
 
-      <h2>데이터 가져오기</h2>
       <label className="field">
         <span>가져올 코드</span>
         <textarea
           className="code-box"
           value={importInput}
           rows={3}
-          placeholder="MORAK2.… 코드를 붙여넣으세요"
+          placeholder="MORAK2.… 코드를 붙여넣으세요 (구 코드도 돼요)"
           onChange={(e) => setImportInput(e.target.value)}
         />
       </label>
       <div className="row">
         <button type="button" onClick={doImport}>
-          가져오기
+          코드로 가져오기
         </button>
       </div>
       {importFeedback && <p className="note">{importFeedback}</p>}
@@ -2067,7 +2127,7 @@ export function App() {
               className="danger-text"
               onClick={() => setDeleteArmed(true)}
             >
-              감연 기록 전체 삭제
+              기록 전체 삭제
             </button>
           </div>
         ) : (
@@ -2078,7 +2138,7 @@ export function App() {
             </p>
             <div className="row">
               <button type="button" className="danger-text" onClick={deleteAllRecords}>
-                정말 삭제하기
+                정말 지우기
               </button>
               <button type="button" onClick={() => setDeleteArmed(false)}>
                 취소
@@ -2088,9 +2148,26 @@ export function App() {
         )}
         </>
       )}
-      {quitActive && <p className="note">{ONBOARDING_COPY.notice}</p>}
+      <p className="note">
+        19세 이상 전용 · 의료 서비스를 대신하지 않아요 · 금연상담 1544-9030
+      </p>
     </div>
   );
+  const recordsContent = (
+    <>
+      {quitRecordsContent}
+      {chatEntryContent}
+      {dataRecordsContent}
+    </>
+  );
+  // 한마디를 열어 둔 채 포커스가 빠지고 팝오버·기록도 닫혀 있으면
+  // 잠시 뒤 자동으로 숨긴다(다른 글쓰기를 막지 않기 위함).
+  useEffect(() => {
+    if (!chatOpen || chatFocused || chatPopoverOpen || historyOpen) return;
+    const timer = window.setTimeout(() => setChatOpen(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [chatOpen, chatFocused, chatPopoverOpen, historyOpen]);
+
   const chatBar = (
       <ChatBar
         residentsOnly={!hasRegistered}
@@ -2676,7 +2753,15 @@ export function App() {
                     setData((d) => ({ ...d, pacemakerInConceal: v }))
                   }
                   initialCategory={settingsCategoryFromParam(params.get('settings'))}
-                  recordContent={recordsContent}
+                  recordContent={quitRecordsContent}
+                  recordDataContent={dataRecordsContent}
+                  backupCode={exportCode}
+                  onRestoreRecord={(code) => {
+                    const imported = decodeExport(code);
+                    if (!imported) return false;
+                    setData((d) => mergeImport(d, imported).data);
+                    return true;
+                  }}
                   serverGroups={serverGroups}
                   serverGroupsState={serverGroupsState}
                   serverGroupId={serverGroupId}
@@ -2751,28 +2836,49 @@ export function App() {
       />
 
       <nav className="dock" data-interactive="true" aria-label="패널 열기">
-        {panelTabsForMode(effectiveMode).map(({ id: dockTab, label, icon }) => (
-          <button
-            key={dockTab}
-            type="button"
-            className={panelOpen && tab === dockTab ? 'dock-btn active' : 'dock-btn'}
-            title={label}
-            aria-label={`${label} 패널 ${panelOpen && tab === dockTab ? '닫기' : '열기'}`}
-            aria-pressed={panelOpen && tab === dockTab}
-            onClick={() => {
-              if (panelOpen && tab === dockTab && !onboardingStep) {
-                setPanelOpen(false);
-              } else {
-                setTab(dockTab);
-                setPanelOpen(true);
-                setMiniOpen(false);
-              }
-            }}
-          >
-            <LineIcon name={icon} size={16} />
-            <span className="dock-label">{label}</span>
-          </button>
-        ))}
+        {(dockExpanded || panelOpen) &&
+          panelTabsForMode(effectiveMode).map(({ id: dockTab, label, icon }) => (
+            <button
+              key={dockTab}
+              type="button"
+              className={panelOpen && tab === dockTab ? 'dock-btn active' : 'dock-btn'}
+              title={label}
+              aria-label={`${label} 패널 ${panelOpen && tab === dockTab ? '닫기' : '열기'}`}
+              aria-pressed={panelOpen && tab === dockTab}
+              onClick={() => {
+                if (panelOpen && tab === dockTab && !onboardingStep) {
+                  setPanelOpen(false);
+                } else {
+                  setTab(dockTab);
+                  setPanelOpen(true);
+                  setMiniOpen(false);
+                }
+              }}
+            >
+              <LineIcon name={icon} size={16} />
+              <span className="dock-label">{label}</span>
+            </button>
+          ))}
+        <button
+          type="button"
+          className={dockExpanded || panelOpen ? 'dock-btn active' : 'dock-btn'}
+          title="설정"
+          aria-label={
+            dockExpanded || panelOpen ? '메뉴 접기' : '설정 메뉴 펼치기'
+          }
+          aria-expanded={dockExpanded || panelOpen}
+          onClick={() => {
+            if (dockExpanded || panelOpen) {
+              setDockExpanded(false);
+              setPanelOpen(false);
+            } else {
+              setDockExpanded(true);
+            }
+          }}
+        >
+          <LineIcon name="settings" size={16} />
+          <span className="dock-label">설정</span>
+        </button>
       </nav>
 
       {miniOpen && showQuit && (
@@ -2810,7 +2916,7 @@ export function App() {
         </section>
       )}
 
-      {!(miniOpen && showQuit) && chatBar}
+      {!(miniOpen && showQuit) && chatOpen && chatBar}
     </div>
   );
 }

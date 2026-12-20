@@ -1,14 +1,17 @@
 // 서버 그룹 관리: 만들기·그룹코드 가입·나가기·삭제·화면 표시·그룹코드를
 // 데스크톱 창 안에서 끝낸다(웹으로 보내지 않는다). 그룹 탭과 설정 그룹
-// 카테고리가 같은 컴포넌트를 쓴다. 만들기와 그룹코드 가입 폼은 접힘/
-// 드롭다운 안에 넣지 않고 그룹 화면 맨 위에 항상 보이게 둔다.
+// 카테고리가 같은 컴포넌트를 쓴다. 항목·이름·순서·표시는 모바일 웹
+// 그룹 설정(app/src/ui/Groups.tsx)과 통일한다: 새로고침 → 정원·표시 현황
+// → 만들기/가입 한 카드 → 그룹 카드(⋯ 메뉴·멤버·그룹코드·표시 토글·나가기).
+// 데스크톱 전용 "이 그룹으로 보내기"만 카드 하단 액션 영역에 덧붙인다.
 //
-// 낙관적 업데이트: 만들기/나가기/삭제/표시 토글은 화면에 먼저 반영하고
-// 실패하면 되돌린다. 만들기는 멱등 키(clientRequestId)와 중복 클릭 방지로
-// 여러 번 눌러도 그룹이 하나만 생긴다.
+// 낙관적 업데이트: 만들기/나가기/삭제/표시 토글/이름 변경/내보내기는
+// 화면에 먼저 반영하고 실패하면 되돌린다. 만들기는 멱등 키
+// (clientRequestId)와 중복 클릭 방지로 여러 번 눌러도 그룹이 하나만 생긴다.
 // 그룹코드는 그룹마다 고정된 평문으로 그룹 목록 응답(group.inviteCode)에
-// 실려 온다(만료·재발급·폐기 없음). 카드에는 중간을 가린 마스킹(AB**YZ)과
-// 옆의 복사 버튼만 보여주고, 코드는 이 기기에 따로 보관하지 않는다.
+// 실려 온다(만료·재발급·폐기 없음). 카드에는 앞2자·뒤2자만 보이는
+// 마스킹(AB**-****-**YZ)과 옆의 복사 버튼만 보여주고, 코드는 이 기기에
+// 따로 보관하지 않는다.
 import { useEffect, useRef, useState } from 'react';
 import { Character, CustomPixelArt } from './Character';
 import {
@@ -24,8 +27,11 @@ import {
   joinServerGroup,
   leaveServerGroup,
   openExternal,
+  removeServerGroupMember,
+  renameServerGroup,
   setServerGroupVisibility,
   type ServerGroup,
+  type ServerGroupMember,
 } from './serverApi';
 import {
   GROUP_CAPACITY,
@@ -54,7 +60,7 @@ export function GroupStartGuide(props: { loggedIn: boolean }) {
     },
     {
       title: '그룹코드 보내기',
-      body: '그룹을 만들면 그룹코드가 나와요. 복사해 친구에게 보내면, 친구가 코드를 입력해 가입하고 무대에서 함께 앉아요.',
+      body: '그룹을 만들면 고정 그룹코드가 카드에 나와요. 복사해서 친구에게 보내면, 친구가 코드를 입력해 가입하고 무대에서 함께 앉아요.',
       done: false,
     },
   ];
@@ -152,7 +158,14 @@ function newRequestId(): string {
   }
 }
 
-type ConfirmKind = 'leave' | 'delete';
+type ConfirmKind = 'leave' | 'delete' | 'kick';
+
+interface ConfirmState {
+  groupId: string;
+  kind: ConfirmKind;
+  /** kick일 때 내보낼 멤버 */
+  member?: ServerGroupMember;
+}
 
 export function ServerGroups({
   groups,
@@ -170,13 +183,18 @@ export function ServerGroups({
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
   const [message, setMessage] = useState('');
-  const [confirm, setConfirm] = useState<{ groupId: string; kind: ConfirmKind } | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [me, setMe] = useState(loadMyUser);
   // 같은 이름으로 재시도하면 같은 멱등 키를 써서 중복 생성을 막는다
   const createKeyRef = useRef<{ name: string; key: string } | null>(null);
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
+
+  const visibleCount = groups.filter((g) => g.visible).length;
+  const myId = myUserId || me?.id || '';
 
   useEffect(() => {
     const sync = () => setMe(loadMyUser());
@@ -193,6 +211,24 @@ export function ServerGroups({
     }
   }, []);
 
+  // ⋯ 메뉴: 바깥을 누르거나 Escape를 누르면 닫는다(모바일과 동일).
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.group-menu-wrap')) setOpenMenuId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openMenuId]);
+
   const replaceGroup = (id: string, next: ServerGroup | null) => {
     const list = groupsRef.current;
     onGroupsChange(
@@ -202,9 +238,21 @@ export function ServerGroups({
     );
   };
 
+  /** 맥락별 오류 문구(모바일과 동일): 가입 코드/그룹 이름 오류를 좁혀 알린다. */
+  const errorText = (e: unknown, context?: 'create' | 'join' | 'rename') => {
+    const code = (e as Error).message;
+    if (context === 'join' && (code === 'not_found' || code === 'invalid_input')) {
+      return '그룹코드를 확인해 주세요.';
+    }
+    if ((context === 'create' || context === 'rename') && code === 'invalid_input') {
+      return '그룹 이름을 확인해 주세요.';
+    }
+    return groupErrorMessage(code);
+  };
+
   const create = async () => {
     const name = createName.trim();
-    if (!name || creating) return;
+    if (!name || creating || joining) return;
     if (createKeyRef.current?.name !== name) {
       createKeyRef.current = { name, key: newRequestId() };
     }
@@ -231,22 +279,19 @@ export function ServerGroups({
     };
     setCreating(true);
     setMessage('');
+    setCreateName('');
     onGroupsChange([...groupsRef.current, temp]);
     try {
       const group = await createServerGroup(name, key);
       createKeyRef.current = null;
       const list = groupsRef.current.filter((g) => g.id !== tempId && g.id !== group.id);
       onGroupsChange([...list, group]);
-      setMessage(
-        group.inviteCode
-          ? '그룹을 만들었어요. 카드의 그룹코드 옆 복사 버튼으로 코드를 복사해 친구에게 보내 주세요.'
-          : '그룹을 만들었어요. 그룹코드는 새로고침하면 카드에 보여요.',
-      );
+      setMessage('그룹을 만들었어요. 카드의 그룹코드를 복사해 친구에게 보내 주세요.');
       onSelect(group.id);
-      setCreateName('');
     } catch (e) {
       replaceGroup(tempId, null);
-      setMessage(groupErrorMessage((e as Error).message));
+      setCreateName(name);
+      setMessage(errorText(e, 'create'));
     } finally {
       setCreating(false);
     }
@@ -254,7 +299,7 @@ export function ServerGroups({
 
   const join = async () => {
     const code = joinCode.trim();
-    if (!code || joining) return;
+    if (!code || joining || creating) return;
     if (!isGroupCodeFormat(code)) {
       setMessage('그룹코드는 영문·숫자 12자예요. 받은 코드를 그대로 붙여넣어 주세요.');
       return;
@@ -267,21 +312,127 @@ export function ServerGroups({
       onGroupsChange([...list, group]);
       onSelect(group.id);
       setJoinCode('');
-      setMessage(`‘${group.name}’ 그룹에 참여했어요.`);
+      setMessage('그룹에 가입했어요. 표시를 켜면 무대에서 만나요.');
     } catch (e) {
-      setMessage(groupErrorMessage((e as Error).message));
+      setMessage(errorText(e, 'join'));
     } finally {
       setJoining(false);
     }
   };
 
+  /** ⋯ 메뉴 "그룹코드 복사·공유": 전체 코드+가입 안내를 공유하거나 복사로 폴백. */
+  const shareGroupCode = async (group: ServerGroup) => {
+    if (!group.inviteCode) return;
+    const code = formatGroupCode(group.inviteCode);
+    const text =
+      `UnM '${group.name}' 그룹코드: ${code}\n` +
+      'UnM에서 로그인한 뒤 그룹 화면의 "그룹코드로 가입하기"에 이 코드를 입력해 주세요. ' +
+      '가입하면 옆자리 무대에서 함께 앉을 수 있어요.';
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: 'UnM 그룹코드', text });
+        return;
+      } catch {
+        /* 공유를 취소했거나 실패하면 복사로 넘긴다 */
+      }
+    }
+    setMessage(
+      (await copyText(text))
+        ? '그룹코드와 가입 안내를 복사했어요.'
+        : '복사가 안 됐어요. 잠시 뒤에 다시 해 주세요.',
+    );
+  };
+
+  /** 카드 행 복사 버튼: 마스킹 표기와 무관하게 전체 고정 코드를 복사한다. */
+  const copyGroupCode = async (group: ServerGroup) => {
+    if (!group.inviteCode) return;
+    setMessage(
+      (await copyText(formatGroupCode(group.inviteCode)))
+        ? '그룹코드를 복사했어요.'
+        : '복사가 안 됐어요. 잠시 뒤에 다시 해 주세요.',
+    );
+  };
+
   const toggleVisible = async (group: ServerGroup, visible: boolean) => {
+    if (
+      visible &&
+      groupsRef.current.filter((g) => g.visible && g.id !== group.id).length >=
+        GROUP_VISIBLE_LIMIT
+    ) {
+      setMessage(
+        `표시 그룹은 최대 ${GROUP_VISIBLE_LIMIT}개예요. 다른 그룹 표시를 먼저 꺼 주세요.`,
+      );
+      return;
+    }
     replaceGroup(group.id, { ...group, visible });
     try {
       await setServerGroupVisibility(group.id, visible);
+      setMessage(
+        visible
+          ? `'${group.name}' 멤버를 무대에 표시해요.`
+          : `'${group.name}' 표시를 껐어요.`,
+      );
     } catch (e) {
       replaceGroup(group.id, group);
-      setMessage(groupErrorMessage((e as Error).message));
+      setMessage(errorText(e));
+    }
+  };
+
+  const rename = async (group: ServerGroup) => {
+    const newName = renaming?.name.trim() ?? '';
+    if (!newName || busyGroupId) return;
+    const oldName = group.name;
+    setBusyGroupId(group.id);
+    setRenaming(null);
+    replaceGroup(group.id, { ...group, name: newName });
+    try {
+      const renamed = await renameServerGroup(group.id, newName);
+      if (renamed) {
+        // 응답 그룹으로 교체하되 표시 상태·코드는 응답이 비면 기존 값을 지킨다.
+        const current = groupsRef.current.find((g) => g.id === group.id);
+        replaceGroup(group.id, {
+          ...renamed,
+          visible: current?.visible ?? renamed.visible,
+          inviteCode: renamed.inviteCode ?? current?.inviteCode ?? null,
+        });
+      }
+      setMessage('그룹 이름을 바꿨어요.');
+    } catch (e) {
+      const current = groupsRef.current.find((g) => g.id === group.id);
+      if (current) replaceGroup(group.id, { ...current, name: oldName });
+      setRenaming({ id: group.id, name: newName });
+      setMessage(errorText(e, 'rename'));
+    } finally {
+      setBusyGroupId(null);
+    }
+  };
+
+  const kickMember = async (group: ServerGroup, member: ServerGroupMember) => {
+    const index = group.members.findIndex((m) => m.id === member.id);
+    setConfirm(null);
+    setBusyGroupId(group.id);
+    replaceGroup(group.id, {
+      ...group,
+      members: group.members.filter((m) => m.id !== member.id),
+      memberCount: Math.max(0, group.memberCount - 1),
+    });
+    try {
+      await removeServerGroupMember(group.id, member.id);
+      setMessage(`${member.name}님을 내보냈어요.`);
+    } catch (e) {
+      const current = groupsRef.current.find((g) => g.id === group.id);
+      if (current && !current.members.some((m) => m.id === member.id)) {
+        const members = [...current.members];
+        members.splice(Math.max(0, index), 0, member);
+        replaceGroup(group.id, {
+          ...current,
+          members,
+          memberCount: current.memberCount + 1,
+        });
+      }
+      setMessage(errorText(e));
+    } finally {
+      setBusyGroupId(null);
     }
   };
 
@@ -298,7 +449,7 @@ export function ServerGroups({
       const list = [...groupsRef.current];
       list.splice(Math.max(0, index), 0, group);
       onGroupsChange(list);
-      setMessage(groupErrorMessage((e as Error).message));
+      setMessage(errorText(e));
     } finally {
       setBusyGroupId(null);
     }
@@ -309,32 +460,21 @@ export function ServerGroups({
       <div className="card-row">
         <span className="card-row-icon" aria-hidden="true"><LineIcon name="users" size={21} /></span>
         <div className="card-row-body">
-          <strong>로그인하면 그룹을 만들 수 있어요</strong>
-          <p>그룹 만들기·그룹코드 가입·멤버 확인을 이 창에서 바로 해요.</p>
+          <p>
+            로그인하면 실제 친구와 그룹을 만들어 무대에서 공 던지기·커지기·채팅·파일을
+            주고받을 수 있어요. 그룹은 정원 {GROUP_CAPACITY}명이라 본인 외
+            최대 4명까지 초대할 수 있고, 무대에 표시하는 그룹은 최대{' '}
+            {GROUP_VISIBLE_LIMIT}개예요.
+          </p>
           <GroupStartGuide loggedIn={false} />
+          <p>로그인 없이도 주민 모임과 기록은 그대로 쓸 수 있어요.</p>
           <div className="row">
             <button type="button" className="primary-inline" onClick={onNeedLogin}>
-              로그인하러 가기
+              로그인
             </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (state === 'loading' && groups.length === 0) {
-    return <p className="note">그룹을 불러오는 중이에요…</p>;
-  }
-
-  if (state === 'error' && groups.length === 0) {
-    return (
-      <div className="card-row">
-        <span className="card-row-icon" aria-hidden="true"><LineIcon name="users" size={21} /></span>
-        <div className="card-row-body">
-          <strong>그룹을 불러오지 못했어요</strong>
-          <p>연결을 확인하고 다시 불러와 주세요.</p>
-          <div className="row">
-            <button type="button" onClick={onRefresh}>다시 불러오기</button>
+            <button type="button" onClick={onNeedLogin}>
+              회원가입
+            </button>
           </div>
         </div>
       </div>
@@ -343,24 +483,35 @@ export function ServerGroups({
 
   return (
     <div className="server-groups">
+      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 0 }}>
+        <button
+          type="button"
+          className="icon-text-btn"
+          disabled={state === 'loading'}
+          onClick={onRefresh}
+        >
+          <LineIcon name="refresh" size={15} /> 새로고침
+        </button>
+      </div>
       <p className="note group-rules">
-        정원 {GROUP_CAPACITY}명 · 화면 표시는 최대 {GROUP_VISIBLE_LIMIT}개까지예요. 보낼 그룹을
-        고르면 파일 첨부와 내 캐릭터 커졌다 작아지기가 그 그룹으로 전송돼요.
+        그룹 정원 {GROUP_CAPACITY}명(본인 외 초대 최대 4명) · 무대 표시{' '}
+        {visibleCount}/{GROUP_VISIBLE_LIMIT}개. 표시를 켠 그룹 멤버가 옆자리
+        무대에 실제 캐릭터로 서요. 보낼 그룹을 고르면 파일 첨부와 내 캐릭터
+        커졌다 작아지기가 그 그룹으로 전송돼요.
       </p>
 
-      {joining && <p className="note">그룹코드로 가입하는 중이에요…</p>}
-
       <div className="card-row">
-        <span className="card-row-icon" aria-hidden="true"><LineIcon name="plus" size={21} /></span>
         <div className="card-row-body">
-          <strong>그룹 만들기</strong>
-          <p>만들면 고정 그룹코드가 카드에 바로 나와요. 코드 옆 복사 버튼으로 복사해 친구에게 보내면, 친구가 코드를 입력해 가입해요.</p>
+          <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <LineIcon name="plus" size={15} /> 그룹 만들기
+          </strong>
           <div className="row group-form-row">
             <input
               value={createName}
               maxLength={30}
-              placeholder="그룹 이름"
+              placeholder="예: 점심 옆자리"
               aria-label="새 그룹 이름"
+              disabled={creating}
               onChange={(e) => setCreateName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) void create();
@@ -369,25 +520,28 @@ export function ServerGroups({
             <button
               type="button"
               className="primary-inline"
-              disabled={creating || !createName.trim()}
+              disabled={creating || joining || !createName.trim()}
+              aria-busy={creating}
               onClick={() => void create()}
             >
-              {creating ? '만드는 중…' : '그룹 만들기'}
+              {creating ? '그룹 만드는 중…' : '그룹 만들기'}
             </button>
           </div>
-        </div>
-      </div>
-
-      <div className="card-row">
-        <span className="card-row-icon" aria-hidden="true"><LineIcon name="key" size={21} /></span>
-        <div className="card-row-body">
-          <strong>그룹코드로 참여</strong>
-          <p>친구에게 받은 그룹코드를 입력하면 바로 참여해요.</p>
+          <strong
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              marginTop: 14,
+            }}
+          >
+            <LineIcon name="key" size={15} /> 그룹코드로 가입하기
+          </strong>
           <div className="row group-form-row">
             <input
               value={joinCode}
-              maxLength={20}
-              placeholder="XXXX-XXXX-XXXX"
+              maxLength={40}
+              placeholder="예: ABCD-EFGH-JKLM"
               aria-label="그룹코드"
               autoCapitalize="characters"
               onChange={(e) => setJoinCode(e.target.value)}
@@ -397,11 +551,10 @@ export function ServerGroups({
             />
             <button
               type="button"
-              className="primary-inline"
-              disabled={joining || !joinCode.trim()}
+              disabled={creating || joining || !joinCode.trim()}
               onClick={() => void join()}
             >
-              {joining ? '참여하는 중…' : '참여하기'}
+              그룹코드로 가입
             </button>
           </div>
         </div>
@@ -413,9 +566,22 @@ export function ServerGroups({
         </p>
       )}
 
-      {groups.length === 0 && !creating ? (
+      {state === 'error' && groups.length === 0 ? (
+        <div className="card-row">
+          <span className="card-row-icon" aria-hidden="true"><LineIcon name="users" size={21} /></span>
+          <div className="card-row-body">
+            <strong>그룹을 불러오지 못했어요</strong>
+            <p>연결을 확인하고 다시 불러와 주세요.</p>
+            <div className="row">
+              <button type="button" onClick={onRefresh}>다시 불러오기</button>
+            </div>
+          </div>
+        </div>
+      ) : state === 'loading' && groups.length === 0 ? (
+        <p className="note">그룹을 불러오는 중이에요…</p>
+      ) : groups.length === 0 && !creating ? (
         <>
-          <p className="note">아직 그룹이 없어요. 아래 순서로 시작해 보세요.</p>
+          <p className="note">아직 실제 친구 그룹이 없어요. 아래 순서로 시작해 보세요.</p>
           <GroupStartGuide loggedIn />
         </>
       ) : (
@@ -424,69 +590,156 @@ export function ServerGroups({
             const isTemp = group.id.startsWith('temp-');
             const isOwner = group.role === 'owner';
             const busy = busyGroupId === group.id || isTemp;
+            const memberCount = Math.max(group.memberCount || 0, group.members.length);
+            const capacity = group.capacity || GROUP_CAPACITY;
+            const slots = capacity - memberCount;
+            const menuOpen = openMenuId === group.id;
+            const closeMenu = () => setOpenMenuId(null);
+            const sortedMembers = [...group.members].sort((x, y) =>
+              x.id === myId ? -1 : y.id === myId ? 1 : 0,
+            );
             return (
-              <li key={group.id} className="group-card">
+              <li key={group.id} className="group-card" aria-busy={isTemp}>
                 <div className="group-card-head">
                   <div className="group-card-title">
-                    <strong>{group.name}</strong>
+                    <strong>
+                      {group.name}{' '}
+                      {isTemp ? (
+                        <span className="member-tag">만드는 중…</span>
+                      ) : isOwner ? (
+                        <span className="member-tag">방장</span>
+                      ) : null}
+                    </strong>
                     <span>
-                      {group.memberCount}/{group.capacity}명
-                      {isOwner ? ' · 방장' : ''}
-                      {isTemp ? ' · 만드는 중…' : ''}
+                      {memberCount}/{capacity}명
+                      {slots > 0 ? ` · ${slots}자리 남았어요` : ' · 정원이 찼어요'}
                     </span>
                   </div>
-                  <label className="check toggle-row group-visible-toggle">
-                    <span className="toggle-text">
-                      화면 표시
-                      <small>{group.visible ? '무대에 보여요' : '무대에서 숨겨요'}</small>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={group.visible}
-                      disabled={busy}
-                      aria-label={`${group.name} 화면 표시`}
-                      onChange={(e) => void toggleVisible(group, e.target.checked)}
-                    />
-                  </label>
-                </div>
-
-                <div className="group-code-row">
-                  <span className="group-code-label">그룹코드</span>
-                  {group.inviteCode ? (
-                    <>
-                      <code className="group-code">{maskGroupCode(group.inviteCode)}</code>
-                      <button
-                        type="button"
-                        className="group-code-copy"
-                        aria-label={`${group.name} 그룹코드 복사`}
-                        onClick={async () =>
-                          setMessage(
-                            (await copyText(formatGroupCode(group.inviteCode!)))
-                              ? '그룹코드를 복사했어요. 친구에게 붙여넣어 보내 주세요.'
-                              : '복사가 안 됐어요. 잠시 뒤에 다시 해 주세요.',
-                          )
-                        }
+                  <div
+                    className="group-menu-wrap"
+                    style={{ position: 'relative', flex: 'none' }}
+                  >
+                    <button
+                      type="button"
+                      className="group-menu-btn group-code-copy"
+                      aria-label={`${group.name} 그룹 메뉴`}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      disabled={isTemp}
+                      style={{ fontSize: 18, lineHeight: 1, padding: '4px 12px' }}
+                      onClick={() => setOpenMenuId(menuOpen ? null : group.id)}
+                    >
+                      ⋯
+                    </button>
+                    {menuOpen && (
+                      <div
+                        className="group-menu group-card-actions"
+                        role="menu"
+                        aria-label={`${group.name} 액션`}
+                        style={{
+                          position: 'absolute',
+                          right: 0,
+                          top: 'calc(100% + 6px)',
+                          zIndex: 30,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'stretch',
+                          gap: 4,
+                          marginTop: 0,
+                          minWidth: 190,
+                          padding: 8,
+                          background: 'var(--card-bg)',
+                          border: '1px solid var(--card-border)',
+                          borderRadius: 14,
+                          boxShadow: 'var(--card-shadow)',
+                        }}
                       >
-                        복사
-                      </button>
-                    </>
-                  ) : (
-                    <span className="group-code-unknown">
-                      {isTemp
-                        ? '그룹을 만드는 중이에요…'
-                        : '그룹코드를 불러오지 못했어요. 새로고침해 주세요.'}
-                    </span>
-                  )}
+                        {group.inviteCode && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="group-menu-item"
+                            style={{ textAlign: 'left' }}
+                            onClick={() => {
+                              closeMenu();
+                              void shareGroupCode(group);
+                            }}
+                          >
+                            그룹코드 복사·공유
+                          </button>
+                        )}
+                        {isOwner && (
+                          <>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="group-menu-item"
+                              disabled={busy}
+                              style={{ textAlign: 'left' }}
+                              onClick={() => {
+                                closeMenu();
+                                setRenaming({ id: group.id, name: group.name });
+                              }}
+                            >
+                              이름 변경
+                            </button>
+                            {group.members
+                              .filter((member) => member.id && member.id !== myId)
+                              .map((member) => (
+                                <button
+                                  key={member.id}
+                                  type="button"
+                                  role="menuitem"
+                                  className="group-menu-item danger-text"
+                                  disabled={busy}
+                                  style={{ textAlign: 'left' }}
+                                  onClick={() => {
+                                    closeMenu();
+                                    setConfirm({ groupId: group.id, kind: 'kick', member });
+                                  }}
+                                >
+                                  {member.name} 내보내기
+                                </button>
+                              ))}
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="group-menu-item"
+                          disabled={busy}
+                          style={{ textAlign: 'left' }}
+                          onClick={() => {
+                            closeMenu();
+                            setConfirm({ groupId: group.id, kind: 'leave' });
+                          }}
+                        >
+                          그룹 나가기
+                        </button>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="group-menu-item danger-text"
+                            disabled={busy}
+                            style={{ textAlign: 'left' }}
+                            onClick={() => {
+                              closeMenu();
+                              setConfirm({ groupId: group.id, kind: 'delete' });
+                            }}
+                          >
+                            그룹 삭제
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {group.members.length > 0 && (
+                {sortedMembers.length > 0 ? (
                   <ul className="group-member-list" aria-label={`${group.name} 멤버`}>
-                    {group.members.map((m) => {
-                      const isMe = Boolean(
-                        (myUserId && m.id === myUserId) ||
-                          (me && m.id && m.id === me.id),
-                      );
+                    {sortedMembers.map((m) => {
+                      const isMe = Boolean(myId && m.id === myId);
                       const custom =
                         m.customCharacter ?? (isMe ? myCharacter?.custom : null);
                       const presence =
@@ -558,7 +811,99 @@ export function ServerGroups({
                       );
                     })}
                   </ul>
+                ) : (
+                  <p className="note">멤버 정보를 불러오는 중이에요.</p>
                 )}
+
+                {isOwner && renaming?.id === group.id && (
+                  <>
+                    <div className="row group-form-row">
+                      <input
+                        value={renaming.name}
+                        maxLength={30}
+                        aria-label="그룹 이름"
+                        autoFocus
+                        onChange={(e) =>
+                          setRenaming({ id: group.id, name: e.target.value })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            void rename(group);
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="row">
+                      <button
+                        type="button"
+                        disabled={busy || !renaming.name.trim()}
+                        onClick={() => void rename(group)}
+                      >
+                        이름 저장
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => setRenaming(null)}>
+                        취소
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                <div className="group-code-row">
+                  <span
+                    className="group-code-label"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <LineIcon name="key" size={15} /> 그룹코드
+                  </span>
+                  {group.inviteCode ? (
+                    <code
+                      className="group-code"
+                      aria-label="그룹코드 (일부 가림)"
+                    >
+                      {maskGroupCode(formatGroupCode(group.inviteCode))}
+                    </code>
+                  ) : (
+                    <span className="group-code-unknown">
+                      {isTemp ? '**-****-**' : '불러오는 중…'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="group-code-copy"
+                    disabled={!group.inviteCode}
+                    aria-label={`${group.name} 그룹코드 복사`}
+                    onClick={() => void copyGroupCode(group)}
+                  >
+                    복사
+                  </button>
+                </div>
+
+                <div
+                  className="row group-card-actions"
+                  style={{ justifyContent: 'space-between' }}
+                >
+                  <label className="check toggle-row group-visible-toggle" style={{ marginLeft: 0 }}>
+                    <span className="toggle-text">화면에 표시</span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={group.visible}
+                      disabled={busy}
+                      aria-label={`${group.name} 화면 표시`}
+                      onChange={(e) => void toggleVisible(group, e.target.checked)}
+                    />
+                  </label>
+                  {!isTemp && (
+                    <button
+                      type="button"
+                      className="danger-text"
+                      disabled={busy}
+                      onClick={() => setConfirm({ groupId: group.id, kind: 'leave' })}
+                    >
+                      나가기
+                    </button>
+                  )}
+                </div>
 
                 <div className="row group-card-actions">
                   {selectedId === group.id ? (
@@ -568,43 +913,40 @@ export function ServerGroups({
                       이 그룹으로 보내기
                     </button>
                   )}
-                  {!isTemp && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setConfirm({ groupId: group.id, kind: 'leave' })}
-                    >
-                      나가기
-                    </button>
-                  )}
-                  {isOwner && !isTemp && (
-                    <button
-                      type="button"
-                      className="danger-text"
-                      disabled={busy}
-                      onClick={() => setConfirm({ groupId: group.id, kind: 'delete' })}
-                    >
-                      그룹 삭제
-                    </button>
-                  )}
                 </div>
 
                 {confirm?.groupId === group.id && (
                   <div className="group-confirm" role="alertdialog" aria-label="확인">
                     <p>
                       {confirm.kind === 'delete'
-                        ? `‘${group.name}’ 그룹을 삭제할까요? 멤버 전원이 나가게 되고 되돌릴 수 없어요.`
-                        : isOwner
-                          ? '방장이 나가면 다음 멤버에게 방장이 넘어가요. 혼자면 그룹이 삭제돼요. 나갈까요?'
-                          : `‘${group.name}’ 그룹에서 나갈까요?`}
+                        ? `'${group.name}' 그룹을 삭제할까요? 멤버 전원이 그룹에서 빠져요. 되돌릴 수 없어요.`
+                        : confirm.kind === 'kick'
+                          ? `${confirm.member?.name}님을 '${group.name}' 그룹에서 내보낼까요?`
+                          : isOwner
+                            ? memberCount > 1
+                              ? `'${group.name}' 그룹에서 나갈까요? 가장 오래된 멤버가 새 방장이 돼요.`
+                              : `'${group.name}' 그룹에서 나가면 혼자라 그룹이 삭제돼요. 나갈까요?`
+                            : `'${group.name}' 그룹에서 나갈까요?`}
                     </p>
                     <div className="row">
                       <button
                         type="button"
-                        className={confirm.kind === 'delete' ? 'danger-text' : 'primary-inline'}
-                        onClick={() => void removeGroup(group, confirm.kind)}
+                        className={
+                          confirm.kind === 'leave' ? 'primary-inline' : 'danger-text'
+                        }
+                        onClick={() => {
+                          if (confirm.kind === 'kick' && confirm.member) {
+                            void kickMember(group, confirm.member);
+                          } else if (confirm.kind !== 'kick') {
+                            void removeGroup(group, confirm.kind);
+                          }
+                        }}
                       >
-                        {confirm.kind === 'delete' ? '정말 삭제' : '나가기'}
+                        {confirm.kind === 'delete'
+                          ? '정말 삭제'
+                          : confirm.kind === 'kick'
+                            ? '내보내기'
+                            : '나가기'}
                       </button>
                       <button type="button" onClick={() => setConfirm(null)}>
                         취소
@@ -617,12 +959,6 @@ export function ServerGroups({
           })}
         </ul>
       )}
-
-      <div className="row">
-        <button type="button" className="icon-text-btn" onClick={onRefresh}>
-          <LineIcon name="refresh" size={15} /> 새로고침
-        </button>
-      </div>
     </div>
   );
 }

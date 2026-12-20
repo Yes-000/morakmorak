@@ -18,13 +18,24 @@ export function isGroupCodeFormat(code: string): boolean {
 }
 
 /**
- * 그룹코드 마스킹: 앞 2자와 뒤 2자만 보이고 중간은 **로 가린다.
- * 예: ABCD-EFGH-1234 → AB**34
+ * 그룹코드 마스킹 표기(모바일 groupLogic.maskGroupCode와 동일).
+ * 처음 두 글자와 마지막 두 글자만 남기고 중간은 *로 가리며,
+ * 구분자(-)는 그대로 둔다(예: AB**-****-**YZ).
+ * 옆 사람이 화면을 봐도 코드 전체가 드러나지 않게 하기 위함이다.
+ * 복사 버튼은 마스킹과 무관하게 전체 코드를 복사한다.
  */
 export function maskGroupCode(code: string): string {
-  const normalized = normalizeGroupCode(code);
-  if (normalized.length < 5) return '**';
-  return `${normalized.slice(0, 2)}**${normalized.slice(-2)}`;
+  const chars = [...code.trim()];
+  if (chars.length === 0) return '**-****-**';
+  const total = chars.filter((c) => c !== '-').length;
+  let seen = 0;
+  return chars
+    .map((c) => {
+      if (c === '-') return '-';
+      seen += 1;
+      return seen <= 2 || seen > total - 2 ? c : '*';
+    })
+    .join('');
 }
 
 /** 그룹코드를 4자씩 끊어 읽기 좋게 만든다(복사용). */

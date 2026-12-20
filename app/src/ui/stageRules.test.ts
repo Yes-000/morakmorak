@@ -4,7 +4,13 @@ import {
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_PHOTO_ACCEPT,
   attachmentPreviewKind,
+  axisBoundsPct,
+  ballFlight,
+  ballPointAt,
   formatFileSize,
+  laneBoundsPx,
+  plateSide,
+  snapClamp,
   tapDecision,
   validateAttachment,
   validateNickname,
@@ -121,5 +127,59 @@ describe('첨부 파일 사전 검증', () => {
     expect(formatFileSize(512)).toBe('512B');
     expect(formatFileSize(2048)).toBe('2KB');
     expect(formatFileSize(1536 * 1024)).toBe('1.5MB');
+  });
+});
+
+describe('무대 배치 (가장자리 밀착·자유 이동)', () => {
+  it('축 범위는 몸통이 끝에 딱 붙는 지점까지다(보이지 않는 벽 없음)', () => {
+    // 폭 400px, 캐릭터 56px: 중심 28px(7%)~372px(93%)
+    expect(axisBoundsPct(400, 56).min).toBeCloseTo(7);
+    expect(axisBoundsPct(400, 56).max).toBeCloseTo(93);
+    expect(axisBoundsPct(0, 56)).toEqual({ min: 0, max: 100 });
+  });
+
+  it('레인 범위는 양쪽 가장자리에 딱 붙는 지점까지 전부 허용한다', () => {
+    expect(laneBoundsPx(640, 52)).toEqual({ min: 0, max: 588 });
+    expect(laneBoundsPx(40, 52)).toEqual({ min: 0, max: 0 });
+  });
+
+  it('끝 근처에 놓으면 끝에 딱 붙고, 그 외에는 자유롭다', () => {
+    expect(snapClamp(8.5, 7, 93, 2.5)).toBe(7);
+    expect(snapClamp(91, 7, 93, 2.5)).toBe(93);
+    expect(snapClamp(50, 7, 93, 2.5)).toBe(50);
+    expect(snapClamp(-20, 7, 93, 2.5)).toBe(7);
+    expect(snapClamp(120, 7, 93, 2.5)).toBe(93);
+  });
+});
+
+describe('이름표·말풍선 방향 (기본 위, 위쪽 가장자리면 아래)', () => {
+  it('위 공간이 충분하면 위, 모자라면 아래로 뒤집는다', () => {
+    expect(plateSide(200, 110)).toBe('above');
+    expect(plateSide(40, 110)).toBe('below');
+    expect(plateSide(0, 34)).toBe('below');
+  });
+
+  it('경계에서는 히스테리시스로 깜빡이지 않는다', () => {
+    expect(plateSide(115, 110, 'below')).toBe('below');
+    expect(plateSide(125, 110, 'below')).toBe('above');
+  });
+});
+
+describe('눈덩이 궤적 (거리 비례 높이·시간·회전)', () => {
+  it('멀수록 높고 오래 날고 더 돈다', () => {
+    const near = ballFlight(60, 0);
+    const far = ballFlight(320, 0);
+    expect(far.durationMs).toBeGreaterThan(near.durationMs);
+    expect(far.apexPx).toBeGreaterThan(near.apexPx);
+    expect(Math.abs(far.spinDeg)).toBeGreaterThan(Math.abs(near.spinDeg));
+    expect(ballFlight(-200, 0).spinDeg).toBeLessThan(0);
+  });
+
+  it('포물선: 시작·끝은 양쪽 캐릭터, 중간이 정점이다', () => {
+    expect(ballPointAt(200, 40, 80, 0)).toEqual({ x: 0, y: 0 });
+    expect(ballPointAt(200, 40, 80, 1)).toEqual({ x: 200, y: 40 });
+    const mid = ballPointAt(200, 40, 80, 0.5);
+    expect(mid.x).toBe(100);
+    expect(mid.y).toBe(20 - 80);
   });
 });

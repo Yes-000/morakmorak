@@ -444,30 +444,33 @@ kbd {
 }
 .root[data-edge='top'] .stage { bottom: auto; top: 0; }
 .walker {
-  /* 입력 알약·도크 위 레인을 걷는다. 알약 뒤로 숨지 않으면서 하단 가장자리에 붙는다 */
-  position: absolute; left: 0; bottom: 50px; width: 88px;
+  /* 이름표까지 화면 하단 가장자리에 딱 붙는다(Sidey처럼). 입력·도크는 그 위에 뜬다 */
+  position: absolute; left: 0; bottom: 2px; width: 88px;
   will-change: transform;
   pointer-events: none;
 }
-.root[data-edge='top'] .walker { bottom: auto; top: 5px; }
+.root[data-edge='top'] .walker { bottom: auto; top: 2px; }
 .walker.dragging { z-index: 5; }
 .walker.dragging .character { cursor: grabbing; }
 .projectile {
-  position: absolute; bottom: 104px; line-height: 0;
+  position: absolute; bottom: 56px; line-height: 0;
   transform: translateX(-50%);
-  animation: throw-arc .68s cubic-bezier(.3, .6, .6, 1) forwards;
+  animation: throw-arc var(--dur, .72s) cubic-bezier(.25, .55, .45, 1) forwards;
   pointer-events: none; z-index: 6;
 }
 .projectile-ball {
   display: block; width: 10px; height: 10px;
-  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%209%209%22%20shape-rendering%3D%22crispEdges%22%3E%3Crect%20x%3D%222%22%20y%3D%220%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%221%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%221%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23FFFDF8%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%222%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23FFFDF8%22%2F%3E%3Crect%20x%3D%223%22%20y%3D%223%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%224%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%225%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%226%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%226%22%20y%3D%226%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%227%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23E8836B%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%227%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23C96A52%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%228%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%209%209%22%20shape-rendering%3D%22crispEdges%22%3E%3Crect%20x%3D%222%22%20y%3D%220%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%221%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%221%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%222%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23FFFDF8%22%2F%3E%3Crect%20x%3D%224%22%20y%3D%222%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%222%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23FFFDF8%22%2F%3E%3Crect%20x%3D%223%22%20y%3D%223%22%20width%3D%224%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23B9C9D6%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%223%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%224%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23B9C9D6%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%224%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%225%22%20width%3D%226%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%23B9C9D6%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%220%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%226%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%226%22%20y%3D%226%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23B9C9D6%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%226%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%221%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%227%22%20width%3D%223%22%20height%3D%221%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%225%22%20y%3D%227%22%20width%3D%222%22%20height%3D%221%22%20fill%3D%22%23B9C9D6%22%2F%3E%3Crect%20x%3D%227%22%20y%3D%227%22%20width%3D%221%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3Crect%20x%3D%222%22%20y%3D%228%22%20width%3D%225%22%20height%3D%221%22%20fill%3D%22%2340322C%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
   image-rendering: pixelated;
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .25));
 }
 @keyframes throw-arc {
-  0% { transform: translate(-50%, 0) rotate(0deg); }
-  50% { transform: translate(calc(-50% + var(--dx) / 2), -52px) rotate(180deg); }
-  100% { transform: translate(calc(-50% + var(--dx)), 4px) rotate(360deg); }
+  0% { transform: translate(-50%, 0) rotate(0deg) scale(1); }
+  25% { transform: translate(calc(-50% + var(--dx) * .25), calc(var(--arc, -70px) * .75)) rotate(120deg) scale(1.05); }
+  50% { transform: translate(calc(-50% + var(--dx) / 2), var(--arc, -70px)) rotate(240deg) scale(1.1); }
+  75% { transform: translate(calc(-50% + var(--dx) * .75), calc(var(--arc, -70px) * .75)) rotate(360deg) scale(1.05); }
+  92% { transform: translate(calc(-50% + var(--dx)), -4px) rotate(440deg) scale(.92, .8); }
+  100% { transform: translate(calc(-50% + var(--dx)), 2px) rotate(480deg) scale(1); }
 }
 
 /* 캐릭터: 터치/클릭 영역은 본체(.char-body)만이다. 말풍선 슬롯·
@@ -578,7 +581,7 @@ kbd {
   pointer-events: none;
   display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4.5px;
   background: rgba(28, 26, 24, .72); border-radius: 14px;
-  padding: 2.5px 8.5px; font-size: 11px; font-weight: 600; margin-top: 1px;
+  padding: 2.5px 8.5px; font-size: 11px; font-weight: 600; margin-bottom: 2px;
   max-width: 100%; color: #fff; text-align: center; line-height: 1.4;
   word-break: keep-all; overflow-wrap: anywhere;
   box-shadow: 0 2px 8px rgba(30, 28, 25, .25);
@@ -629,7 +632,7 @@ kbd {
 
 /* 도크: 홈·그룹·캐릭터·기록·프로필(아이콘+짧은 라벨)은 눌렀을 때만 패널로 열린다 */
 .dock {
-  position: absolute; right: 12px; bottom: 9px; z-index: 11;
+  position: absolute; right: 12px; bottom: 124px; z-index: 11;
   display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
   max-width: calc(100vw - 24px);
 }
@@ -653,7 +656,7 @@ kbd {
 
 /* ---------- 채팅 입력 알약 ---------- */
 .chat-wrap {
-  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: 124px; transform: translateX(-50%);
   width: min(460px, calc(100vw - 220px));
   z-index: 10;
 }
@@ -935,7 +938,7 @@ kbd {
 
 /* ---------- 감연: 미니 패널·카운터·발자국·기록 ---------- */
 .mini-panel {
-  position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: 124px; transform: translateX(-50%);
   width: min(460px, calc(100vw - 220px));
   z-index: 10;
   background: var(--panel-bg); border: 1px solid var(--card-border); border-radius: 22px;
@@ -1444,8 +1447,7 @@ kbd {
 /* ---------- 이름표·활동 알약 ---------- */
 .nameplate-me { color: #e6dcf5; font-weight: 700; }
 .activity-pill {
-  pointer-events: none; position: absolute; left: 50%; bottom: 25px; z-index: 4;
-  transform: translateX(-50%);
+  pointer-events: none; position: relative; z-index: 4; margin-bottom: 2px;
   width: max-content; max-width: min(260px, calc(100vw - 24px));
   background: rgba(28, 26, 24, .82); color: #fff;
   border-radius: 14px; padding: 4px 11px; text-align: center;
@@ -1455,9 +1457,9 @@ kbd {
   backdrop-filter: blur(4px);
   animation: bubble-in 160ms ease-out;
 }
-.root[data-edge='top'] .activity-pill { bottom: auto; top: 25px; }
-.activity-pill-left { left: 0; transform: none; }
-.activity-pill-right { left: auto; right: 0; transform: none; }
+.root[data-edge='top'] .activity-pill { margin-bottom: 0; margin-top: 2px; }
+.activity-pill-left { align-self: flex-start; }
+.activity-pill-right { align-self: flex-end; }
 
 /* ---------- 채팅창 드래그·전송 확인 ---------- */
 .chat-wrap.chat-dragged { bottom: auto; transform: none; }
@@ -1742,3 +1744,17 @@ html[data-motion='reduce'] *::after {
     outline: 3px solid Highlight;
   }
 }
+
+/* 상태 구분: 오프라인은 흐리고 채도 낮게, 자리비움은 중간 */
+.character.presence-offline .char-body { filter: grayscale(.75) opacity(.45); }
+.character.presence-offline .nameplate { opacity: .55; }
+.character.presence-away .char-body { filter: saturate(.65) opacity(.78); }
+.character.presence-away .nameplate { opacity: .8; }
+/* 맞았을 때 별 임팩트 */
+.hit-burst { position: absolute; top: 30px; left: 50%; z-index: 6; pointer-events: none; animation: hit-burst .55s ease-out forwards; }
+.hit-burst i { position: absolute; font-style: normal; font-size: 13px; color: #f5b942; text-shadow: 0 1px 3px rgba(30,28,25,.5); }
+.hit-burst i:nth-child(1) { transform: translate(-22px,-14px); }
+.hit-burst i:nth-child(2) { transform: translate(10px,-20px); font-size: 16px; }
+.hit-burst i:nth-child(3) { transform: translate(20px,2px); }
+.hit-burst i:nth-child(4) { transform: translate(-26px,4px); font-size: 10px; }
+@keyframes hit-burst { 0% { opacity: 0; scale: .5; } 25% { opacity: 1; scale: 1.15; } 100% { opacity: 0; scale: 1.35; translate: 0 -8px; } }

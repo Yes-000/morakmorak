@@ -1,9 +1,9 @@
 {
-  "version": "0.14.22",
+  "version": "0.14.23",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "0610ce8e031f14c71a911b4994ae9d194b9e0f1c5a33cf0ceece81ee8f74b690",
-  "size": 747804,
+  "sha256": "a34e6a7a887089897f11d9f4b8b91e987c8fc1ab5435e027630eaef5e358b53d",
+  "size": 769924,
   "electronVersion": "39.8.10",
-  "notes": "로그인 방식 표시, 밝게/어둡게 테마, 고정 그룹코드",
-  "signature": "LvZ3TRTc9BKLwA8RQXY1EZwYGhu72XQPdVFw2Df8fSeiE4FgJZapNccZZiphtP6pOyUTbOnkyiyCIfaUkjsqBw=="
+  "notes": "설정을 핸드폰 앱과 통일하고, 한마디·메뉴 표시와 캐릭터 움직임·눈덩이 던지기를 다듬었어요.",
+  "signature": "kt7cGYjOsDwy1EOFcVH1n410dXBNzTfbnQFUwervD7V32cp9ZIFY/XWbTSW53LlLhmM/i+KB94TYCinmZbg4Cg=="
 }

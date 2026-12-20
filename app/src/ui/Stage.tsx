@@ -31,7 +31,14 @@
 // 그림자다: 같은 가장자리·같은 방향, 내 위치에서 개수 차×너비만큼 앞
 // (상한 4너비, 동률/앞섬이면 나란히). 독립 보행이 아니며 충돌 회피에서
 // 나와는 예외, 친구보다 아래 레이어, 몸통은 터치 통과·이름표만 탭/호버.
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent,
+} from 'react';
 import {
   bubbleDurationMs,
   bubbleLifts,
@@ -97,8 +104,15 @@ import {
   TAP_WINDOW_MS,
   ATTACHMENT_FILE_ACCEPT,
   ATTACHMENT_PHOTO_ACCEPT,
+  axisBoundsPct,
+  ballFlight,
+  ballPointAt,
+  laneBoundsPx,
+  plateSide,
+  snapClamp,
   tapDecision,
   validateAttachment,
+  type PlateSide,
 } from './stageRules';
 import { FileBubble, StageFileBubble } from './FileBubble';
 import { LineIcon } from './LineIcon';
@@ -120,6 +134,7 @@ import {
   type ChatEntry,
   type Prefs,
   type Presence,
+  type StagePosition,
   type Resident,
 } from './prefs';
 
@@ -256,8 +271,26 @@ function savePanelPos(pos: PanelPos) {
 // 마지막 위치를 모듈에 보관한다(위치 버튼으로 모일 때 걷는 모습이 보인다).
 const lastPosCache = new Map<string, { x: number; lane: number }>();
 
-const MIN_X = 11;
-const MAX_X = 86;
+// 이동 범위: 보이지 않는 벽 없이 몸통이 화면 끝에 딱 붙는 지점까지
+// (axisBoundsPct/laneBoundsPx). 이름표·말풍선 잘림은 shift와
+// 위/아래 방향 전환(plateSide)이 막으므로 범위를 더 좁히지 않는다.
+
+/** 실제 렌더링되는 캐릭터 폭(px). Character의 정수 배율과 맞춘다. */
+function charWidthPx(scale: number): number {
+  return 28 * Math.max(1, Math.round(2 * scale));
+}
+/** 실제 렌더링되는 캐릭터 높이(px, 26행 픽셀맵). */
+function charHeightPx(scale: number): number {
+  return 26 * Math.max(1, Math.round(2 * scale));
+}
+/** 가장자리를 따라가는 축 방향의 캐릭터 치수(좌/우 가장자리면 높이). */
+function axisCharPx(scale: number, edge: StagePosition): number {
+  return edge === 'left' || edge === 'right' ? charHeightPx(scale) : charWidthPx(scale);
+}
+/** 가장자리와 수직인 축 방향의 캐릭터 치수(좌/우 가장자리면 너비). */
+function laneCharPx(scale: number, edge: StagePosition): number {
+  return edge === 'left' || edge === 'right' ? charWidthPx(scale) : charHeightPx(scale);
+}
 const STICKER_REPLIES = ['🫶', '🌿 옆자리 지킬게요', '☕ 한 모금 어때요?'];
 
 function rand(min: number, max: number) {
@@ -362,10 +395,10 @@ export function Stage(props: StageProps) {
 
   // 전원 같은 바닥선에 선다 (Sidey처럼 하단 가장자리 한 줄).
   const tableau: { x: number; dir: 1 | -1; mode: Mode; speed: number; lane: number }[] = [
-    { x: 54, dir: 1, mode: 'walk', speed: 3.0, lane: 4 },
-    { x: 72, dir: 1, mode: 'doze', speed: 2.7, lane: 4 },
-    { x: 86, dir: -1, mode: 'sleep', speed: 2.5, lane: 4 },
-    { x: 55, dir: 1, mode: 'idle', speed: 2.9, lane: 4 },
+    { x: 54, dir: 1, mode: 'walk', speed: 1.8, lane: 0 },
+    { x: 72, dir: 1, mode: 'doze', speed: 1.62, lane: 0 },
+    { x: 86, dir: -1, mode: 'sleep', speed: 1.5, lane: 0 },
+    { x: 55, dir: 1, mode: 'idle', speed: 1.74, lane: 0 },
   ];
 
   // 내 미리보기 = 상대 시점 그대로. 서버에 저장된 문구(다른 기기
@@ -426,8 +459,8 @@ export function Stage(props: StageProps) {
           : props.effectivePresence === 'away'
             ? 'doze'
             : 'walk',
-      speed: 3.4,
-      lane: 4,
+      speed: 2.04,
+      lane: 0,
     },
     // 표시 켠 그룹의 실제 멤버가 보이면 테스트용 상주 주민은 숨긴다.
     ...((props.realMembers?.length ?? 0) > 0 ? [] : props.members).map((f, i): ActorDef => {
@@ -452,7 +485,7 @@ export function Stage(props: StageProps) {
         chats: f.chats,
         statusEmoji: f.statusEmoji,
         // 날짜 seed 배치: 그날의 자리가 조금씩 다르다(수집 요소 아님).
-        startX: Math.min(MAX_X, Math.max(MIN_X, t.x + dailySpotOffset(todayDateKey, f.name))),
+        startX: Math.min(96, Math.max(4, t.x + dailySpotOffset(todayDateKey, f.name))),
         startDir: t.dir,
         startMode:
           f.presence === 'offline' || routine === 'sleep'
@@ -497,8 +530,8 @@ export function Stage(props: StageProps) {
             : i % 2 === 0
               ? 'walk'
               : 'idle',
-      speed: 2.8,
-      lane: 4,
+      speed: 1.68,
+      lane: 0,
     })),
   ];
 
@@ -545,12 +578,12 @@ export function Stage(props: StageProps) {
     const placed: CollisionBody[] = [];
     let pinsChanged = false;
     runtimeRef.current.forEach((actor, i) => {
-      const halfWidth = (defs[i].baseSize * prefs.characterScale) / 2;
-      const halfHeight = defs[i].baseSize * prefs.characterScale * 0.375;
+      const halfWidth = axisCharPx(prefs.characterScale, prefs.stagePosition) / 2;
+      const halfHeight = axisCharPx(prefs.characterScale, prefs.stagePosition) * 0.375;
       const spot = findNearestFreeSpot(
         { x: (actor.x / 100) * estWidth, y: actor.laneOffset, halfWidth, halfHeight },
         placed,
-        { minX: (MIN_X / 100) * estWidth, maxX: (MAX_X / 100) * estWidth, minY: 0, maxY: 400 },
+        { minX: halfWidth, maxX: estWidth - halfWidth, minY: 0, maxY: 400 },
       );
       actor.x = (spot.x / estWidth) * 100;
       actor.laneOffset = spot.y;
@@ -683,6 +716,12 @@ export function Stage(props: StageProps) {
     key: number;
     /** 주민이 받아 되던지는 공인지(되던진 공은 다시 되던지지 않는다). */
     returning?: boolean;
+  } | null>(null);
+  /** 눈덩이가 맞은 자리의 별 임팩트. 잠깐 떴다 사라진다. */
+  const [impact, setImpact] = useState<{
+    key: number;
+    x: number;
+    lane: number;
   } | null>(null);
   // 수신 이벤트는 한 번에 하나씩 순서대로 재생한다.
   const incomingQueueRef = useRef<IncomingStageEvent[]>([]);
@@ -1023,6 +1062,14 @@ export function Stage(props: StageProps) {
    */
   function ballLanded(to: number, returning = false) {
     setBall(null);
+    const hit = runtimeRef.current![to];
+    if (hit) {
+      const key = Date.now();
+      setImpact({ key, x: hit.x, lane: hit.laneOffset });
+      later(() => {
+        setImpact((cur) => (cur?.key === key ? null : cur));
+      }, 560);
+    }
     if (to !== 0 && defs[to]?.resident) bumpAffinity('ball');
     const actor = runtimeRef.current![to];
     if (!actor) return;
@@ -1094,16 +1141,20 @@ export function Stage(props: StageProps) {
     }, ms);
   }
 
-  function tapActor(i: number, e?: { clientY: number; currentTarget: HTMLElement }) {
+  function tapActor(
+    i: number,
+    e?: { clientY: number; currentTarget: HTMLElement; target?: EventTarget | null },
+  ) {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       return;
     }
-    // 이름표(아래쪽 띠) 탭은 활동 보기다. 모바일에서 hover 대신 쓴다.
-    // 공 던지기/패널 열기와 겹치지 않게 이름표 영역만 따로 판정한다.
+    // 이름표(캐릭터 위, 위쪽 가장자리에서는 아래) 탭은 활동 보기다.
+    // 모바일에서 hover 대신 쓴다. 공 던지기/패널 열기와 겹치지 않게
+    // 이름표 요소 자체를 눌렀을 때만 따로 판정한다.
     if (i !== 0 && e && prefs.showNameplate) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      if (e.clientY > rect.bottom - 30) {
+      const target = e.target as HTMLElement | null | undefined;
+      if (target?.closest?.('.actor-plates')) {
         cancelPendingTap();
         showActivity(i);
         return;
@@ -1367,17 +1418,21 @@ export function Stage(props: StageProps) {
           const width = stageWidthPx();
           const charPx = 56 * liveRef.current.prefs.characterScale;
           const offsetPct = ((charPx + 14) / width) * 100;
+          const axis = axisBoundsPct(
+            width,
+            axisCharPx(liveRef.current.prefs.characterScale, liveRef.current.prefs.stagePosition),
+          );
           let targetX = me.x - me.dir * offsetPct;
-          if (targetX < MIN_X + 2 || targetX > MAX_X - 2) targetX = me.x + me.dir * offsetPct;
-          targetX = Math.min(MAX_X, Math.max(MIN_X, targetX));
+          if (targetX < axis.min + 2 || targetX > axis.max - 2) targetX = me.x + me.dir * offsetPct;
+          targetX = Math.min(axis.max, Math.max(axis.min, targetX));
           const homeX = friend.x;
           const homeLane = friend.laneOffset;
           friend.modeUntil = performance.now() + 9000;
-          slideToSpot(i, { x: targetX, y: me.laneOffset }, width);
+          slideToSpot(i, { x: (targetX / 100) * width, y: me.laneOffset }, width);
           schedule(() => {
             if (cancelled) return;
             if (!friend.pinned && !friend.dragging) {
-              slideToSpot(i, { x: homeX, y: homeLane }, stageWidthPx());
+              slideToSpot(i, { x: (homeX / 100) * stageWidthPx(), y: homeLane }, stageWidthPx());
             }
           }, 5200);
         }
@@ -1452,17 +1507,26 @@ export function Stage(props: StageProps) {
     return stageRef.current?.clientWidth ?? Math.min(window.innerWidth, 480) - 32;
   }
 
-  function boundsFor(width: number, floorOnly = false): CollisionBounds {
+  /** 가장자리와 수직인 축의 길이(px). */
+  function stagePerpPx(): number {
     const edge = liveRef.current.prefs.stagePosition;
-    const perp =
-      edge === 'left' || edge === 'right'
-        ? (stageRef.current?.clientWidth ?? 390)
-        : (stageRef.current?.clientHeight ?? 640);
+    if (edge === 'left' || edge === 'right') {
+      return stageRef.current?.clientWidth ?? 390;
+    }
+    return stageRef.current?.clientHeight ?? 640;
+  }
+
+  function boundsFor(width: number, floorOnly = false): CollisionBounds {
+    const scale = liveRef.current.prefs.characterScale;
+    const edge = liveRef.current.prefs.stagePosition;
+    const half = axisCharPx(scale, edge) / 2;
+    // 보이지 않는 벽 없음: 몸통이 양쪽 끝에 딱 붙는 지점까지, 레인은
+    // 반대쪽 가장자리에 딱 붙는 지점까지 전부 허용한다.
     return {
-      minX: (MIN_X / 100) * width,
-      maxX: (MAX_X / 100) * width,
+      minX: half,
+      maxX: Math.max(half, width - half),
       minY: 0,
-      maxY: floorOnly ? 0 : Math.max(120, perp - 140),
+      maxY: floorOnly ? 0 : laneBoundsPx(stagePerpPx(), laneCharPx(scale, edge)).max,
     };
   }
 
@@ -1472,7 +1536,7 @@ export function Stage(props: StageProps) {
     width: number,
     scale: number,
   ): CollisionBody {
-    const size = def.baseSize * scale;
+    const size = axisCharPx(scale, liveRef.current.prefs.stagePosition);
     const walking =
       actor.mode === 'walk' && !actor.pinned && !actor.dragging && !actor.slide;
     return {
@@ -1552,10 +1616,14 @@ export function Stage(props: StageProps) {
     savePins({});
     const width = stageWidthPx();
     const actors = runtimeRef.current!;
+    const axis = axisBoundsPct(
+      width,
+      axisCharPx(liveRef.current.prefs.characterScale, liveRef.current.prefs.stagePosition),
+    );
     const slots = gatherSlots(
       actors.map((a) => a.x),
-      MIN_X,
-      MAX_X,
+      axis.min,
+      axis.max,
     );
     actors.forEach((actor, i) => {
       const slot = slots[i];
@@ -1707,12 +1775,16 @@ export function Stage(props: StageProps) {
         edge === 'left' || edge === 'right'
           ? ((e.clientY - rect.top) / rect.height) * 100
           : ((e.clientX - rect.left) / rect.width) * 100;
-      const laneMax =
-        edge === 'left' || edge === 'right'
-          ? Math.max(120, rect.width - 140)
-          : Math.max(150, rect.height - 140);
-      actor.x = Math.min(MAX_X, Math.max(MIN_X, axisPos));
-      actor.laneOffset = Math.min(laneMax, Math.max(-6, press.startLane + laneDelta));
+      // 클램프는 잘림 방지 최소만: 몸통이 끝에 딱 붙는 지점까지 가고,
+      // 이름표·말풍선은 shift와 위/아래 전환으로 잘리지 않는다.
+      // 끝 근처(10px 이내)에 놓으면 끝에 딱 붙는다.
+      const scale = liveRef.current.prefs.characterScale;
+      const axisLen = edge === 'left' || edge === 'right' ? rect.height : rect.width;
+      const perpLen = edge === 'left' || edge === 'right' ? rect.width : rect.height;
+      const axis = axisBoundsPct(axisLen, axisCharPx(scale, edge));
+      const lane = laneBoundsPx(perpLen, laneCharPx(scale, edge));
+      actor.x = snapClamp(axisPos, axis.min, axis.max, (10 / axisLen) * 100);
+      actor.laneOffset = snapClamp(press.startLane + laneDelta, lane.min, lane.max, 10);
       actor.dir = axisDelta >= 0 ? 1 : -1;
       if (Math.hypot(e.clientX - press.stillX, e.clientY - press.stillY) > 14) {
         press.stillX = e.clientX;
@@ -1832,6 +1904,8 @@ export function Stage(props: StageProps) {
       const stageWidth = stageWidthPx();
       const scale = p.characterScale;
       const bounds = boundsFor(stageWidth);
+      const axis = axisBoundsPct(stageWidth, axisCharPx(scale, p.stagePosition));
+      const laneMax = laneBoundsPx(stagePerpPx(), laneCharPx(scale, p.stagePosition)).max;
       // 이름표 간격: 이름표가 켜져 있으면 그 너비만큼, 꺼져 있으면 몸통+여유.
       const softDistance = p.showNameplate && !reduced ? 82 : 56 * scale + 20;
 
@@ -1887,6 +1961,11 @@ export function Stage(props: StageProps) {
         }
         const others = bodiesBefore.filter((_, j) => j !== i && !actors[j].dragging);
 
+        if (!actor.dragging) {
+          // 화면 크기 변화·구 저장 위치도 밀착 범위 안으로 맞춘다.
+          actor.x = Math.min(axis.max, Math.max(axis.min, actor.x));
+          actor.laneOffset = Math.min(laneMax, Math.max(0, actor.laneOffset));
+        }
         if (actor.dragging) {
           // 드래그 중에는 손가락이 위치를 정하고, 다른 캐릭터와의
           // 겹침 판단에서는 제외한다(들어 올린 상태). 놓는 순간
@@ -1936,8 +2015,8 @@ export function Stage(props: StageProps) {
               let target = actor.x;
               for (let attempt = 0; attempt < 4; attempt++) {
                 const candidate = Math.min(
-                  MAX_X,
-                  Math.max(MIN_X, actor.anchorX + rand(-9, 9)),
+                  axis.max,
+                  Math.max(axis.min, actor.anchorX + rand(-9, 9)),
                 );
                 const candidateBody: CollisionBody = {
                   ...bodiesBefore[i],
@@ -1967,9 +2046,9 @@ export function Stage(props: StageProps) {
                 if (decision.action === 'turn') actor.turnCooldownUntil = now + 900;
                 actor.freePauseUntil = now + rand(1.2, 2.4) * 1000;
                 actor.freeTargetX = Math.min(
-                  MAX_X,
+                  axis.max,
                   Math.max(
-                    MIN_X,
+                    axis.min,
                     actor.anchorX + (actor.x >= actor.anchorX ? -rand(4, 9) : rand(4, 9)),
                   ),
                 );
@@ -1978,6 +2057,7 @@ export function Stage(props: StageProps) {
             }
             actor.laneOffset +=
               (actor.anchorLane + Math.sin(now / 900 + i) * 3 - actor.laneOffset) * dt * 2;
+            actor.laneOffset = Math.min(laneMax, Math.max(0, actor.laneOffset));
           } else {
             actor.mode = 'idle';
           }
@@ -2018,11 +2098,11 @@ export function Stage(props: StageProps) {
             } else {
               actor.x += actor.dir * def.speed * speedFactor * decision.speedScale * dt;
             }
-            if (actor.x <= MIN_X) {
-              actor.x = MIN_X;
+            if (actor.x <= axis.min) {
+              actor.x = axis.min;
               actor.dir = 1;
-            } else if (actor.x >= MAX_X) {
-              actor.x = MAX_X;
+            } else if (actor.x >= axis.max) {
+              actor.x = axis.max;
               actor.dir = -1;
             }
           }
@@ -2084,8 +2164,8 @@ export function Stage(props: StageProps) {
       );
       solidIndexes.forEach((actorIndex, k) => {
         actors[actorIndex].x = Math.min(
-          MAX_X,
-          Math.max(MIN_X, (separated[k].x / stageWidth) * 100),
+          axis.max,
+          Math.max(axis.min, (separated[k].x / stageWidth) * 100),
         );
       });
 
@@ -2183,29 +2263,53 @@ export function Stage(props: StageProps) {
             node.style.transform = 'translateX(-50%)';
           }
           node.style.zIndex = actor.dragging ? '9' : actor.bubble ? '6' : def.resident ? '2' : '3';
-          const centerPx = (actor.x / 100) * stageWidth;
+          // 이름표·활동·말풍선은 캐릭터 위에 뜨고, 화면 위쪽 공간이
+          // 모자라면 아래로 뒤집혀 잘리지 않는다(드래그 중에도 동일).
+          const stageW = stageRef.current?.clientWidth ?? stageWidth;
+          const stageH = stageRef.current?.clientHeight ?? stageWidth;
+          const charW = charWidthPx(scale);
+          const charH = charHeightPx(scale);
+          const centerXPx =
+            edge === 'left'
+              ? lanePx + charW / 2
+              : edge === 'right'
+                ? stageW - lanePx - charW / 2
+                : (actor.x / 100) * stageW;
+          const spaceAbovePx =
+            edge === 'bottom'
+              ? stageH - lanePx - charH
+              : edge === 'top'
+                ? lanePx
+                : (actor.x / 100) * stageH - charH / 2;
+          const plateNeeded =
+            p.showNameplate || def.countChip ? (def.countChip ? 56 : 36) : 0;
+          const bubbleNeeded = actor.bubble
+            ? (actor.bubble.kind === 'photo' || actor.bubble.kind === 'file'
+                ? 150
+                : actor.bubble.kind === 'sticker'
+                  ? 76
+                  : 122) + (lifts[i] ?? 0)
+            : 0;
+          const prevSide: PlateSide =
+            node.dataset.plateSide === 'below' ? 'below' : 'above';
+          node.dataset.plateSide = plateSide(
+            spaceAbovePx,
+            plateNeeded + bubbleNeeded,
+            prevSide,
+          );
+          // 말풍선·이름표는 가로로만 밀어 잘림을 막는다(캐릭터는 끝에
+          // 딱 붙은 채로 둘 수 있다).
           const halfBubble = 94;
-          const shift =
-            edge === 'left' || edge === 'right'
-              ? 0
-              : Math.max(
-                  8 - (centerPx - halfBubble),
-                  Math.min(0, stageWidth - 8 - (centerPx + halfBubble)),
-                );
+          const shift = Math.max(
+            8 - (centerXPx - halfBubble),
+            Math.min(0, stageW - 8 - (centerXPx + halfBubble)),
+          );
           node.style.setProperty('--bubble-shift', `${shift}px`);
           node.style.setProperty('--bubble-lift', `${lifts[i] ?? 0}px`);
-          // 긴 닉네임 이름표도 무대 안에 머물게 실제 폭 추정으로 민다.
-          // 좌·우 가장자리에서는 이름표 중심이 레인 위치만큼 안쪽이다.
           const halfPlate = estimatePlateHalfWidth(def, i === 0);
-          const plateCenterPx =
-            edge === 'left'
-              ? lanePx + halfPlate
-              : edge === 'right'
-                ? stageWidth - lanePx - halfPlate
-                : centerPx;
           const plateShift = Math.max(
-            6 - (plateCenterPx - halfPlate),
-            Math.min(0, stageWidth - 6 - (plateCenterPx + halfPlate)),
+            6 - (centerXPx - halfPlate),
+            Math.min(0, stageW - 6 - (centerXPx + halfPlate)),
           );
           node.style.setProperty('--plate-shift', `${plateShift}px`);
         }
@@ -2228,8 +2332,8 @@ export function Stage(props: StageProps) {
             : quit.pace.placement;
         const offsetPct = ((placement.aheadWidths * charPx) / stageWidth) * 100;
         // 가장자리 끝에 닿으면 거리를 압축한다(화면 밖으로 나가지 않음).
-        const targetX = Math.min(MAX_X, Math.max(MIN_X, me.x + me.dir * offsetPct));
-        const targetLane = me.laneOffset + placement.sideWidths * charPx;
+        const targetX = Math.min(axis.max, Math.max(axis.min, me.x + me.dir * offsetPct));
+        const targetLane = Math.min(laneMax, Math.max(0, me.laneOffset + placement.sideWidths * charPx));
         if (!paceRt.initialized) {
           paceRt.x = targetX;
           paceRt.lane = targetLane;
@@ -2285,7 +2389,7 @@ export function Stage(props: StageProps) {
         const node = paceNodeRef.current;
         if (node) {
           const edge = p.stagePosition;
-          const lanePx = 4 + paceRt.lane;
+          const lanePx = paceRt.lane;
           node.style.left = '';
           node.style.right = '';
           node.style.top = '';
@@ -2307,27 +2411,40 @@ export function Stage(props: StageProps) {
             node.style.bottom = `${lanePx}px`;
             node.style.transform = 'translateX(-50%)';
           }
-          const centerPx = (paceRt.x / 100) * stageWidth;
-          const halfPlate = 44;
-          const plateCenterPx =
+          const stageW = stageRef.current?.clientWidth ?? stageWidth;
+          const stageH = stageRef.current?.clientHeight ?? stageWidth;
+          const charW = charWidthPx(scale);
+          const charH = charHeightPx(scale);
+          const centerXPx =
             edge === 'left'
-              ? lanePx + halfPlate
+              ? lanePx + charW / 2
               : edge === 'right'
-                ? stageWidth - lanePx - halfPlate
-                : centerPx;
+                ? stageW - lanePx - charW / 2
+                : (paceRt.x / 100) * stageW;
+          const spaceAbovePx =
+            edge === 'bottom'
+              ? stageH - lanePx - charH
+              : edge === 'top'
+                ? lanePx
+                : (paceRt.x / 100) * stageH - charH / 2;
+          const prevSide: PlateSide =
+            node.dataset.plateSide === 'below' ? 'below' : 'above';
+          node.dataset.plateSide = plateSide(
+            spaceAbovePx,
+            36 + (node.dataset.bubbleOpen ? 88 : 0),
+            prevSide,
+          );
+          const halfPlate = 44;
           const plateShift = Math.max(
-            6 - (plateCenterPx - halfPlate),
-            Math.min(0, stageWidth - 6 - (plateCenterPx + halfPlate)),
+            6 - (centerXPx - halfPlate),
+            Math.min(0, stageW - 6 - (centerXPx + halfPlate)),
           );
           node.style.setProperty('--plate-shift', `${plateShift}px`);
           const halfBubble = 94;
-          const bubbleShift =
-            edge === 'left' || edge === 'right'
-              ? 0
-              : Math.max(
-                  8 - (centerPx - halfBubble),
-                  Math.min(0, stageWidth - 8 - (centerPx + halfBubble)),
-                );
+          const bubbleShift = Math.max(
+            8 - (centerXPx - halfBubble),
+            Math.min(0, stageW - 8 - (centerXPx + halfBubble)),
+          );
           node.style.setProperty('--bubble-shift', `${bubbleShift}px`);
         }
         const paceKey = `${paceRt.mode}|${paceRt.dir}`;
@@ -2464,12 +2581,16 @@ export function Stage(props: StageProps) {
           <div
             ref={paceNodeRef}
             className="actor pacemaker"
-            style={{
-              left: '16%',
-              bottom: 4,
-              zIndex: 1,
-              opacity: prefs.stageOpacity < 1 ? prefs.stageOpacity : undefined,
-            }}
+            data-bubble-open={paceBubbleOpen || undefined}
+            style={
+              {
+                left: '16%',
+                bottom: 0,
+                zIndex: 1,
+                opacity: prefs.stageOpacity < 1 ? prefs.stageOpacity : undefined,
+                '--plate-reserve': '36px',
+              } as React.CSSProperties
+            }
           >
             {paceBubbleOpen && (
               <span className="stage-bubble bubble-chat">
@@ -2509,13 +2630,37 @@ export function Stage(props: StageProps) {
         {ball && (
           <Ball
             key={ball.key}
-            fromX={runtimeRef.current![ball.from].x}
-            toX={runtimeRef.current![ball.to].x}
+            from={{
+              x: runtimeRef.current![ball.from].x,
+              lane: runtimeRef.current![ball.from].laneOffset,
+            }}
+            to={{
+              x: runtimeRef.current![ball.to].x,
+              lane: runtimeRef.current![ball.to].laneOffset,
+            }}
+            edge={prefs.stagePosition}
+            scale={prefs.characterScale}
             stageRef={stageRef}
             onLanded={() =>
               ballLanded(ball.to, ball.returning)
             }
           />
+        )}
+
+        {impact && (
+          <span
+            key={impact.key}
+            className="ball-impact"
+            aria-hidden="true"
+            style={impactStyle(impact, prefs.stagePosition, prefs.characterScale)}
+          >
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
         )}
 
         {defs.map((def, i) => {
@@ -2537,7 +2682,7 @@ export function Stage(props: StageProps) {
           // 가장자리 뒤에서 빼꼼 내다보는 모습이 된다.
           const actorX = runtimeRef.current![i]?.x ?? def.startX;
           const peeking =
-            view.signature === 'hide' && (actorX < MIN_X + 6 || actorX > MAX_X - 6);
+            view.signature === 'hide' && (actorX < 13 || actorX > 87);
           return (
             <button
               key={def.id}
@@ -2545,15 +2690,22 @@ export function Stage(props: StageProps) {
               ref={(el) => {
                 nodeRefs.current[i] = el;
               }}
-              className={`actor${def.resident ? ' actor-resident' : def.real ? ' actor-real' : ' actor-me'}${
-                view.presence === 'offline' ? ' actor-offline' : ''
-              }`}
-              style={{
-                left: `${def.startX}%`,
-                bottom: def.lane,
-                zIndex: def.resident ? 2 : 3,
-                opacity: prefs.stageOpacity < 1 ? prefs.stageOpacity : undefined,
-              }}
+              className={`actor${def.resident ? ' actor-resident' : def.real ? ' actor-real' : ' actor-me'} actor-${view.presence}`}
+              style={
+                {
+                  left: `${def.startX}%`,
+                  bottom: def.lane,
+                  zIndex: def.resident ? 2 : 3,
+                  opacity: prefs.stageOpacity < 1 ? prefs.stageOpacity : undefined,
+                  // 말풍선은 이름표(있으면 개수 칩까지) 위에 뜬다.
+                  '--plate-reserve':
+                    prefs.showNameplate || def.countChip
+                      ? def.countChip
+                        ? '58px'
+                        : '38px'
+                      : '8px',
+                } as React.CSSProperties
+              }
               aria-label={
                 def.real
                   ? `${def.name} (실제 친구, ${def.groupName} 그룹, ${PRESENCE_LABEL[view.presence]}), 눌러서 말랑공 던지기, 이름표 눌러서 활동 보기, 길게 눌러서 내 화면에 고정하거나 해제하기`
@@ -2949,47 +3101,104 @@ export function Stage(props: StageProps) {
   );
 }
 
-/** 말랑공: 포물선으로 날아가 맞는다. */
+/** 무대 좌표(x %, lane px)를 무대 안 중심점 px로 바꾼다. */
+function stagePointPx(
+  pos: { x: number; lane: number },
+  edge: StagePosition,
+  stageW: number,
+  stageH: number,
+  scale: number,
+): { x: number; y: number } {
+  const charW = charWidthPx(scale);
+  const charH = charHeightPx(scale);
+  switch (edge) {
+    case 'top':
+      return { x: (pos.x / 100) * stageW, y: pos.lane + charH * 0.55 };
+    case 'left':
+      return { x: pos.lane + charW / 2, y: (pos.x / 100) * stageH };
+    case 'right':
+      return { x: stageW - pos.lane - charW / 2, y: (pos.x / 100) * stageH };
+    default:
+      return { x: (pos.x / 100) * stageW, y: stageH - pos.lane - charH * 0.55 };
+  }
+}
+
+/** 맞은 자리 별 임팩트의 위치(캐릭터 몸통 중심). */
+function impactStyle(
+  impact: { x: number; lane: number },
+  edge: StagePosition,
+  scale: number,
+): React.CSSProperties {
+  const charW = charWidthPx(scale);
+  const charH = charHeightPx(scale);
+  switch (edge) {
+    case 'top':
+      return { left: `${impact.x}%`, top: impact.lane + charH * 0.55 };
+    case 'left':
+      return { left: impact.lane + charW / 2, top: `${impact.x}%` };
+    case 'right':
+      return { right: impact.lane + charW / 2, top: `${impact.x}%` };
+    default:
+      return { left: `${impact.x}%`, bottom: impact.lane + charH * 0.45 };
+  }
+}
+
+/**
+ * 하얀 눈덩이: 거리 비례 높이·시간의 포물선으로 날아가며 회전하고,
+ * 맞으면 별 임팩트(ballLanded 쪽)와 함께 찌그러진다.
+ */
 function Ball(props: {
-  fromX: number;
-  toX: number;
+  from: { x: number; lane: number };
+  to: { x: number; lane: number };
+  edge: StagePosition;
+  scale: number;
   stageRef: React.RefObject<HTMLDivElement | null>;
   onLanded: () => void;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const landedRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     const stage = props.stageRef.current;
-    if (!el || !stage) return;
-    const w = stage.clientWidth;
-    const fromPx = (props.fromX / 100) * w;
-    const toPx = (props.toX / 100) * w;
-    const dx = toPx - fromPx;
-    const anim = el.animate(
-      [
-        { transform: 'translate(0, 0) scale(1)' },
-        { transform: `translate(${dx * 0.5}px, -118px) scale(1.08)`, offset: 0.52 },
-        { transform: `translate(${dx}px, -6px) scale(0.92, 0.78)`, offset: 0.92 },
-        { transform: `translate(${dx}px, 0) scale(1)` },
-      ],
-      { duration: 680, easing: 'cubic-bezier(.3,.6,.4,1)' },
-    );
-    anim.onfinish = () => {
+    const land = () => {
       if (!landedRef.current) {
         landedRef.current = true;
         props.onLanded();
       }
     };
+    if (!el || !stage) {
+      land();
+      return;
+    }
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    const from = stagePointPx(props.from, props.edge, w, h, props.scale);
+    const to = stagePointPx(props.to, props.edge, w, h, props.scale);
+    el.style.left = `${from.x - 9}px`;
+    el.style.top = `${from.y - 9}px`;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const flight = ballFlight(dx, dy);
+    const durationMs = reduced ? 180 : flight.durationMs;
+    const apexPx = reduced ? 0 : flight.apexPx;
+    const spinDeg = reduced ? 0 : flight.spinDeg;
+    // 포물선을 잘게 샘플링해 가로는 등속, 세로는 중력 궤적이 되게 한다.
+    const steps = 16;
+    const frames: Keyframe[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const point = ballPointAt(dx, dy, apexPx, t);
+      const squash = t === 1 ? ' scale(1.25, 0.7)' : ` scale(${1 + Math.sin(t * Math.PI) * 0.07})`;
+      frames.push({
+        transform: `translate(${point.x}px, ${point.y}px) rotate(${spinDeg * t}deg)${squash}`,
+        offset: t,
+      });
+    }
+    const anim = el.animate(frames, { duration: durationMs, easing: 'linear' });
+    anim.onfinish = land;
     return () => anim.cancel();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return (
-    <span
-      ref={ref}
-      className="soft-ball"
-      style={{ left: `calc(${props.fromX}% - 8px)` }}
-      aria-hidden="true"
-    />
-  );
+  return <span ref={ref} className="snow-ball" aria-hidden="true" />;
 }

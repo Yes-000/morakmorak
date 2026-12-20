@@ -1,25 +1,41 @@
-// 데스크톱 계정 카테고리(설정 패널 안): 이메일 로그인/가입/비밀번호 찾기,
-// 공식 형태의 카카오·Google 버튼, 내 데이터 내보내기(GET /me/export),
-// 계정 삭제(DELETE /me). 로그인·로그아웃은 외부 앱/웹으로 보내지 않고
-// 패널 안에서 끝낸다. 소셜 로그인은 앱 안 로그인 창(메인 프로세스)에서
-// 진행하고 1회용 코드를 받아 POST /auth/exchange로 세션과 바꾼다.
-// 로그인 화면은 아이디(이메일)+비밀번호만, 닉네임은 회원가입 때만 받는다.
-// 로그아웃 버튼은 프로필 카드 안에 두고, 계정 삭제 카드는 맨 아래에 둔다.
-// 비로그인 상태에서는 로그인·회원가입 버튼을 위와 맨 밑에 보여준다.
-// 로그인 상태(토큰 있음)에서는 로그인·회원가입·소셜 버튼을
-// 어디에도 남기지 않고, 서버가 알려준 로그인 방식(user.authProvider)을
-// '카카오로 로그인'/'Google로 로그인'/'이메일로 로그인'으로 보여준다.
-// 그룹 관리는 웹으로 보내지 않고 그룹 카테고리에서
-// 끝낸다. 토큰은 safeStorage(OS 키체인/DPAPI)에 암호화 보관한다.
-// 카드 행 아이콘은 선 아이콘(LineIcon)이고, 카카오·구글은 브랜드 로고라 원색을 유지한다.
-import { useEffect, useRef, useState } from 'react';
+// 데스크톱 계정 카테고리(설정 패널 안). 항목·이름·순서는 모바일 웹
+// 계정 설정(app/src/ui/Account.tsx)과 통일한다. 서버는 같은 서버라
+// 엔드포인트도 모바일 api.ts와 같은 것을 쓴다.
+//
+// 비로그인: 안내 → 로그인/회원가입 탭 → (회원가입만 닉네임)
+// 아이디 (이메일) → 비밀번호 (8자 이상) → 로그인/회원가입 버튼 →
+// (회원가입 안내) → 카카오 로그인 / Google 계정으로 로그인 →
+// 비밀번호 찾기 펼침 → 복구 코드 → 개인정보처리방침·이용약관 →
+// 맨 아래 "계정" 카드의 로그인/회원가입 버튼.
+// 비밀번호 찾기는 데스크톱 방식(메일 링크 붙여넣기)을 유지하되
+// 모바일 항목 순서(아이디 입력 → 재설정 링크 메일로 받기 → 복구 코드 →
+// 새 비밀번호 → 비밀번호 재설정) 안에 메일 링크 칸을 끼워 넣는다.
+//
+// 로그인: 프로필 행(이름 · 이메일 + 로그인 방식 배지 + 로그아웃) →
+// 복구 코드(있을 때) → 친구 요청 수락 → 수락 대기 안내 → 친구별 행
+// (오늘 개수 공유/친구 끊기/신고/차단) → 개수 공유 안내 →
+// 익명 통계 참여 → 내 데이터 내보내기/기록 백업/기록 복원/
+// 이메일 인증 메일 보내기/복구 코드 재발급 → 약관 링크 →
+// 계정 삭제 카드 맨 아래. 관리자 섹션은 데스크톱에 아직 없다.
+//
+// 로그인·로그아웃은 외부 앱/웹으로 보내지 않고 패널 안에서 끝낸다.
+// 소셜 로그인은 앱 안 로그인 창(메인 프로세스)에서 진행하고 1회용
+// 코드를 받아 POST /auth/exchange로 세션과 바꾼다. 로그인 화면은
+// 아이디 (이메일)+비밀번호만, 닉네임은 회원가입 때만 받는다.
+// 로그인 상태(토큰 있음)에서는 로그인·회원가입·소셜 버튼을 어디에도
+// 남기지 않는다. 토큰은 safeStorage(OS 키체인/DPAPI)에 암호화 보관한다.
+// 카드 행 아이콘은 선 아이콘(LineIcon)이고, 카카오·구글은 브랜드
+// 로고라 원색을 유지한다.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   API_BASE,
   AUTH_CHANGED_EVENT,
   USER_KEY,
+  WEB_BASE,
   clearAuthToken,
   isLoggedIn,
   loadToken,
+  openExternal,
   saveAuthToken,
 } from './serverApi';
 import { checkNickname } from '../shared/nickname';
@@ -34,6 +50,17 @@ interface AuthUser {
   friendCode: string;
   /** 서버가 알려주는 로그인 방식. 모르면 null */
   authProvider?: AuthProvider | null;
+  /** 이메일 소유 확인 여부(미확인도 로그인 가능). */
+  emailVerified?: boolean;
+}
+
+/** 모바일 api.ts의 ServerFriend와 같은 모양(GET /friends). */
+interface ServerFriend {
+  id: string;
+  display_name: string;
+  status: 'pending' | 'accepted';
+  direction: 'incoming' | 'outgoing';
+  i_share: number;
 }
 
 /** 로그인 상태 계정 화면에 보여줄 로그인 방식 문구. 모르면 null */
@@ -89,7 +116,7 @@ async function call(
 const MESSAGES: Record<string, string> = {
   invalid_input: '입력값을 확인해 주세요. 비밀번호는 8자 이상이에요.',
   email_taken: '이미 가입된 이메일이에요. 로그인해 주세요.',
-  invalid_credentials: '아이디(이메일)이나 비밀번호가 맞지 않아요.',
+  invalid_credentials: '이메일이나 비밀번호가 맞지 않아요.',
   login_locked: '로그인 시도가 많아 잠시 잠겼어요. 15분 뒤에 다시 해주세요.',
   account_suspended: '정지된 계정이에요.',
   confirm_required: '삭제 확인이 필요해요. 다시 시도해 주세요.',
@@ -98,9 +125,21 @@ const MESSAGES: Record<string, string> = {
   invalid_code: '소셜 로그인 코드가 만료됐어요. 다시 시도해 주세요.',
   provider_not_configured: '아직 준비 중인 로그인 방식이에요.',
   rate_limited: '요청이 많아요. 잠시 뒤에 다시 해주세요.',
+  mail_not_configured: '메일 발송이 아직 준비 중이에요. 복구 코드를 보관해 주세요.',
+  no_email: '이메일 계정이 아니에요.',
+  backup_unreadable: '백업을 읽을 수 없어요. 잠시 뒤에 다시 해 주세요.',
+  blocked: '차단 관계라 할 수 없어요.',
+  not_found: '찾을 수 없어요. 입력한 내용을 확인해 주세요.',
+  unauthorized: '로그인이 필요해요.',
+  sharing_off: '개수 공유를 먼저 켜 주세요.',
+  consent_required: '통계 동의가 필요해요.',
 };
 
-export type AccountAuthMode = 'login' | 'register' | 'forgot';
+function errorText(e: unknown, fallback: string): string {
+  return MESSAGES[(e as Error).message] ?? fallback;
+}
+
+export type AccountAuthMode = 'login' | 'register';
 
 /**
  * 비밀번호 찾기 입력에서 재설정 토큰만 뽑는다.
@@ -145,7 +184,34 @@ function GoogleIcon() {
   );
 }
 
-export function AccountSection() {
+/** 개인정보처리방침·이용약관 링크(외부 브라우저로 연다). */
+function LegalLinks({ withSocialNote = false }: { withSocialNote?: boolean }) {
+  const open = (path: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    openExternal(WEB_BASE + path);
+  };
+  return (
+    <p className="note">
+      {withSocialNote && '소셜 로그인은 닉네임만 받아요. 19세 이상. '}
+      <a href={`${WEB_BASE}/privacy.html`} onClick={open('/privacy.html')}>
+        개인정보처리방침
+      </a>
+      {' · '}
+      <a href={`${WEB_BASE}/terms.html`} onClick={open('/terms.html')}>
+        이용약관
+      </a>
+    </p>
+  );
+}
+
+export interface AccountSectionProps {
+  /** 로컬 기록 내보내기 코드(기록 백업용). 없으면 백업 버튼이 비활성이다. */
+  backupCode?: string;
+  /** 백업 코드 복원. 성공하면 true. 없으면 복원 버튼이 비활성이다. */
+  onRestore?: (code: string) => boolean;
+}
+
+export function AccountSection(props: AccountSectionProps = {}) {
   const [user, setUser] = useState<AuthUser | null>(loadUser);
   // 사용자 캐시가 없어도 토큰이 있으면 로그인 상태다. 그 경우에도
   // 로그인·회원가입·소셜 버튼은 보이지 않는다.
@@ -153,12 +219,15 @@ export function AccountSection() {
   const [providers, setProviders] = useState<{
     kakao: boolean; google: boolean; emailMail: boolean;
   } | null>(null);
-  const [authMode, setAuthMode] = useState<AccountAuthMode>('login');
+  const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
+  const [friends, setFriends] = useState<ServerFriend[]>([]);
+  const [statsConsent, setStatsConsent] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
   const [resetCode, setResetCode] = useState('');
   const [resetTokenInput, setResetTokenInput] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -166,6 +235,13 @@ export function AccountSection() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const refreshFriends = useCallback(async () => {
+    try {
+      const r = await call('/friends');
+      setFriends(Array.isArray(r.friends) ? (r.friends as ServerFriend[]) : []);
+    } catch { /* 오프라인이면 무시 */ }
+  }, []);
 
   useEffect(() => {
     const sync = () => {
@@ -186,8 +262,25 @@ export function AccountSection() {
       .catch(() => setProviders({ kakao: false, google: false, emailMail: false }));
   }, [loggedIn]);
 
-  const openAuthMode = (mode: AccountAuthMode) => {
-    setAuthMode(mode);
+  // 로그인 상태면 친구 목록과 내 정보(이메일 인증 여부 등)를 서버에서 맞춘다.
+  useEffect(() => {
+    if (!loggedIn) return;
+    refreshFriends();
+    call('/me')
+      .then((r) => {
+        if (!r.user || typeof r.user !== 'object') return;
+        const fresh = r.user as AuthUser;
+        localStorage.setItem(USER_KEY, JSON.stringify(fresh));
+        setUser({
+          ...fresh,
+          authProvider: normalizeAuthProvider(fresh.authProvider),
+        });
+      })
+      .catch(() => { /* 오프라인이면 캐시를 그대로 쓴다 */ });
+  }, [loggedIn, refreshFriends]);
+
+  const openAuthForm = (mode: AccountAuthMode) => {
+    setIsRegister(mode === 'register');
     setMessage('');
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -206,13 +299,13 @@ export function AccountSection() {
     setPassword('');
   };
 
-  const auth = async (register: boolean) => {
+  const auth = async () => {
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setMessage('아이디(이메일)를 입력해 주세요.');
+      setMessage('아이디 (이메일)를 입력해 주세요.');
       return;
     }
-    if (register) {
+    if (isRegister) {
       const check = checkNickname(name);
       if (!check.ok) {
         setMessage(check.message);
@@ -228,16 +321,16 @@ export function AccountSection() {
     }
     setBusy(true);
     try {
-      const r = await call(register ? '/auth/register' : '/auth/login',
-        register
+      const r = await call(isRegister ? '/auth/register' : '/auth/login',
+        isRegister
           ? { email: trimmedEmail, password, name: name.trim() }
           : { email: trimmedEmail, password });
       // 가입 직후 한 번만 주는 복구 코드를 반드시 보여준다(잊으면 재설정 불가).
-      if (register && typeof r.recoveryCode === 'string') setRecoveryCode(r.recoveryCode);
+      if (isRegister && typeof r.recoveryCode === 'string') setRecoveryCode(r.recoveryCode);
       await applyAuthResponse(r);
       setMessage('');
     } catch (e) {
-      setMessage(MESSAGES[(e as Error).message] ?? '문제가 생겼어요. 잠시 뒤에 다시 해주세요.');
+      setMessage(errorText(e, '문제가 생겼어요. 잠시 뒤에 다시 해주세요.'));
     } finally {
       setBusy(false);
     }
@@ -271,7 +364,7 @@ export function AccountSection() {
       await applyAuthResponse(r);
       setMessage('');
     } catch (e) {
-      setMessage(MESSAGES[(e as Error).message] ?? '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
+      setMessage(errorText(e, '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.'));
     } finally {
       setBusy(false);
     }
@@ -281,7 +374,7 @@ export function AccountSection() {
   const requestResetMail = async () => {
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setMessage('아이디(이메일)를 먼저 입력해 주세요.');
+      setMessage('아이디 (이메일)를 먼저 입력해 주세요.');
       return;
     }
     setBusy(true);
@@ -289,7 +382,7 @@ export function AccountSection() {
       await call('/auth/password-reset/request', { email: trimmedEmail });
       setMessage('가입된 이메일이면 재설정 링크를 보냈어요. 메일 링크를 아래 칸에 붙여넣어 주세요.');
     } catch (e) {
-      setMessage(MESSAGES[(e as Error).message] ?? '메일을 보내지 못했어요. 잠시 뒤 다시 해주세요.');
+      setMessage(errorText(e, '메일을 보내지 못했어요. 잠시 뒤 다시 해주세요.'));
     } finally {
       setBusy(false);
     }
@@ -310,7 +403,7 @@ export function AccountSection() {
       return;
     }
     if (!mailToken && (!email.trim() || !email.trim().includes('@'))) {
-      setMessage('복구 코드로 재설정하려면 아이디(이메일)도 입력해 주세요.');
+      setMessage('복구 코드로 재설정하려면 아이디 (이메일)도 입력해 주세요.');
       return;
     }
     setBusy(true);
@@ -325,10 +418,11 @@ export function AccountSection() {
       setResetTokenInput('');
       setNewPassword('');
       setPassword('');
-      setAuthMode('login');
+      setIsRegister(false);
+      setResetOpen(false);
       setMessage('비밀번호를 바꿨어요. 새 복구 코드를 보관하고 다시 로그인해 주세요.');
     } catch (e) {
-      setMessage(MESSAGES[(e as Error).message] ?? '재설정에 실패했어요. 다시 해 주세요.');
+      setMessage(errorText(e, '재설정에 실패했어요. 다시 해 주세요.'));
     } finally {
       setBusy(false);
     }
@@ -340,8 +434,10 @@ export function AccountSection() {
     localStorage.removeItem(USER_KEY);
     setUser(null);
     setLoggedIn(false);
+    setFriends([]);
+    setStatsConsent(false);
     setDeleteOpen(false);
-    setAuthMode('login');
+    setIsRegister(false);
     setPassword('');
     setMessage('');
     window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
@@ -354,7 +450,7 @@ export function AccountSection() {
       const text = JSON.stringify(data, null, 2);
       try {
         await navigator.clipboard.writeText(text);
-        setMessage('내 데이터를 클립보드에 복사했어요.');
+        setMessage('내 데이터를 복사했어요.');
       } catch {
         setMessage('복사가 안 됐어요. 잠시 뒤에 다시 해 주세요.');
       }
@@ -377,70 +473,266 @@ export function AccountSection() {
       localStorage.removeItem(USER_KEY);
       setUser(null);
       setLoggedIn(false);
+      setFriends([]);
       setDeleteOpen(false);
       setDeletePassword('');
       setMessage('계정을 삭제했어요. 이 기기의 로컬 기록은 남아요.');
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
     } catch (e) {
-      setMessage(MESSAGES[(e as Error).message] ?? '계정을 삭제하지 못했어요. 다시 해 주세요.');
+      setMessage(errorText(e, '계정을 삭제하지 못했어요. 다시 해 주세요.'));
     } finally {
       setBusy(false);
     }
   };
 
+  const copyRecoveryCode = () => {
+    if (!recoveryCode) return;
+    void navigator.clipboard?.writeText(recoveryCode).catch(() => undefined);
+    setMessage('복구 코드를 복사했어요.');
+  };
+
+  const recoveryCodeNote = recoveryCode && (
+    <p className="note" role="status">
+      복구 코드: <strong>{recoveryCode}</strong>{' '}
+      <button type="button" onClick={copyRecoveryCode}>복사</button>
+      <br />비밀번호를 잊었을 때 필요해요. 안전한 곳에 보관해 주세요.
+    </p>
+  );
+
   if (loggedIn) {
     const providerLabel = authProviderLabel(user?.authProvider);
+    const accepted = friends.filter((f) => f.status === 'accepted');
+    const incoming = friends.filter(
+      (f) => f.status === 'pending' && f.direction === 'incoming',
+    );
+    const outgoing = friends.filter(
+      (f) => f.status === 'pending' && f.direction === 'outgoing',
+    );
     return (
       <div className="account">
-        <div className="card-row">
+        <div className="card-row card-row-stacked">
           <span className="card-row-icon" aria-hidden="true"><LineIcon name="user" size={21} /></span>
           <div className="card-row-body">
-            <strong>{user ? `${user.name} 님` : '로그인 중'}</strong>
-            <p>
-              {providerLabel
-                ? `${providerLabel}${user?.email ? ` · ${user.email}` : ''}`
-                : (user?.email ?? '로그인 중이에요.')}
-              {' · 개수 기록은 기본 비공개예요.'}
+            <div className="row">
+              <strong>
+                {user
+                  ? `${user.name}${user.email ? ` · ${user.email}` : ''}`
+                  : '로그인 중'}
+              </strong>
+              {providerLabel && <span className="note">{providerLabel}</span>}
+              <button
+                type="button"
+                style={{ marginLeft: 'auto' }}
+                title="이 PC에서만 로그아웃해요. 기록은 이 기기에 남아요."
+                onClick={() => void logout()}
+              >
+                로그아웃
+              </button>
+            </div>
+            {recoveryCodeNote}
+            {incoming.map((f) => (
+              <div key={f.id} className="row">
+                <span>{f.display_name} 님이 친구 요청을 보냈어요</span>
+                <button
+                  type="button"
+                  className="primary-inline"
+                  onClick={async () => {
+                    try {
+                      await call(`/friends/${encodeURIComponent(f.id)}/accept`, {});
+                      refreshFriends();
+                    } catch (e) {
+                      setMessage(errorText(e, '수락하지 못했어요. 다시 해 주세요.'));
+                    }
+                  }}
+                >
+                  수락
+                </button>
+              </div>
+            ))}
+            {outgoing.map((f) => (
+              <p key={f.id} className="note">{f.display_name} 님 수락 대기 중</p>
+            ))}
+            {accepted.map((f) => (
+              <div key={f.id} className="row">
+                <span>{f.display_name}</span>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={f.i_share === 1}
+                    onChange={async (e) => {
+                      const enabled = e.target.checked;
+                      try {
+                        // 데스크톱에는 오늘 개수가 없어 uploadCount는 생략한다.
+                        await call('/share', { friendId: f.id, enabled }, 'PUT');
+                        setMessage(enabled
+                          ? `${f.display_name} 님에게 오늘 개수만 보여줘요.`
+                          : '개수 공유를 껐어요. 즉시 차단돼요.');
+                        refreshFriends();
+                      } catch (err) {
+                        setMessage(errorText(err, '개수 공유를 바꾸지 못했어요.'));
+                        refreshFriends();
+                      }
+                    }}
+                  />
+                  {' '}오늘 개수 공유
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await call(`/friends/${encodeURIComponent(f.id)}`, undefined, 'DELETE');
+                      refreshFriends();
+                    } catch (e) {
+                      setMessage(errorText(e, '친구를 끊지 못했어요. 다시 해 주세요.'));
+                    }
+                  }}
+                >
+                  친구 끊기
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const reason = window.prompt('신고 사유를 적어 주세요');
+                    if (!reason) return;
+                    try {
+                      await call('/reports', { targetId: f.id, reason });
+                      setMessage('신고했어요. 72시간 안에 확인할게요.');
+                    } catch (e) {
+                      setMessage(errorText(e, '신고하지 못했어요. 다시 해 주세요.'));
+                    }
+                  }}
+                >
+                  신고
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!window.confirm(`${f.display_name} 님을 차단할까요? 친구 관계와 공유가 끊기고, 주고받은 채팅·파일도 숨겨져요.`)) return;
+                    try {
+                      await call('/blocks', { targetId: f.id });
+                      setMessage('차단했어요.');
+                      refreshFriends();
+                    } catch (e) {
+                      setMessage(errorText(e, '차단하지 못했어요. 다시 해 주세요.'));
+                    }
+                  }}
+                >
+                  차단
+                </button>
+              </div>
+            ))}
+            <p className="note">
+              개수 공유는 친구별로 직접 켠 경우에만, 오늘 개수 숫자만 보여줘요.
+              끄면 즉시 차단돼요. 캐릭터 위치는 서버로 보내지 않아요.
             </p>
-          </div>
-          <div className="card-row-control">
-            <button
-              type="button"
-              title="이 PC에서만 로그아웃해요. 기록은 이 기기에 남아요."
-              onClick={() => void logout()}
-            >
-              로그아웃
-            </button>
+            <div className="row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={statsConsent}
+                  onChange={async (e) => {
+                    const enabled = e.target.checked;
+                    setStatsConsent(enabled);
+                    try {
+                      await call(
+                        '/me/stats-consent',
+                        { enabled, mode: 'messenger' },
+                        'PUT',
+                      );
+                      setMessage(enabled ? '익명 통계에 참여해요.' : '통계 참여를 껐어요.');
+                    } catch (err) {
+                      setStatsConsent(!enabled);
+                      setMessage(errorText(err, '통계 참여를 바꾸지 못했어요.'));
+                    }
+                  }}
+                />
+                {' '}익명 통계 참여 (모드·기능 사용 합계만, 개인 기록은 안 보내요)
+              </label>
+            </div>
+            <div className="row">
+              <button type="button" disabled={busy} onClick={() => void exportData()}>
+                내 데이터 내보내기
+              </button>
+              <button
+                type="button"
+                disabled={busy || !props.backupCode}
+                title={props.backupCode ? undefined : '이 화면에서는 기록 백업을 쓸 수 없어요.'}
+                onClick={async () => {
+                  if (!props.backupCode) return;
+                  try {
+                    await call('/me/backup', { data: props.backupCode }, 'PUT');
+                    setMessage('기록을 백업했어요. 다른 기기에서 복원할 수 있어요.');
+                  } catch (e) {
+                    setMessage(errorText(e, '기록을 백업하지 못했어요. 다시 해 주세요.'));
+                  }
+                }}
+              >
+                기록 백업
+              </button>
+              <button
+                type="button"
+                disabled={busy || !props.onRestore}
+                title={props.onRestore ? undefined : '이 화면에서는 기록 복원을 쓸 수 없어요.'}
+                onClick={async () => {
+                  if (!props.onRestore) return;
+                  try {
+                    const r = await call('/me/backup');
+                    if (typeof r.data !== 'string' || !r.data) {
+                      setMessage('백업이 없어요.');
+                      return;
+                    }
+                    setMessage(props.onRestore(r.data)
+                      ? '백업에서 기록을 복원했어요.'
+                      : '복원에 실패했어요.');
+                  } catch (e) {
+                    setMessage(errorText(e, '기록을 복원하지 못했어요. 다시 해 주세요.'));
+                  }
+                }}
+              >
+                기록 복원
+              </button>
+              {user?.email && !user.emailVerified && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    try {
+                      const r = await call('/auth/email-verification/request', {});
+                      setMessage(r.alreadyVerified
+                        ? '이미 인증된 이메일이에요.'
+                        : '인증 메일을 보냈어요. 메일함에서 링크를 눌러 주세요.');
+                    } catch (e) {
+                      setMessage(errorText(e, '인증 메일을 보내지 못했어요. 다시 해 주세요.'));
+                    }
+                  }}
+                >
+                  이메일 인증 메일 보내기
+                </button>
+              )}
+              {user?.email && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const pw = window.prompt('복구 코드를 새로 발급해요. 옛 코드는 무효가 돼요. 비밀번호를 입력해 주세요.');
+                    if (!pw) return;
+                    try {
+                      const r = await call('/auth/recovery-code', { password: pw });
+                      if (typeof r.recoveryCode === 'string') setRecoveryCode(r.recoveryCode);
+                      setMessage('새 복구 코드를 보관해 주세요.');
+                    } catch (e) {
+                      setMessage(errorText(e, '복구 코드를 발급하지 못했어요. 다시 해 주세요.'));
+                    }
+                  }}
+                >
+                  복구 코드 재발급
+                </button>
+              )}
+            </div>
+            {message && <p className="note" role="status">{message}</p>}
+            <LegalLinks />
           </div>
         </div>
-        {recoveryCode && (
-          <div className="card-row">
-            <span className="card-row-icon" aria-hidden="true"><LineIcon name="key" size={21} /></span>
-            <div className="card-row-body">
-              <strong>복구 코드: {recoveryCode}</strong>
-              <p>비밀번호를 잊었을 때 필요해요. 안전한 곳에 보관해 주세요. 다시 보여주지 않아요.</p>
-            </div>
-            <div className="card-row-control">
-              <button type="button" onClick={() => {
-                void navigator.clipboard?.writeText(recoveryCode).catch(() => undefined);
-                setMessage('복구 코드를 복사했어요.');
-              }}>복사</button>
-            </div>
-          </div>
-        )}
-        <div className="card-row">
-          <span className="card-row-icon" aria-hidden="true"><LineIcon name="download" size={21} /></span>
-          <div className="card-row-body">
-            <strong>내 데이터 내보내기</strong>
-            <p>서버에 있는 내 계정·그룹·공유 정보를 복사해요.</p>
-          </div>
-          <div className="card-row-control">
-            <button type="button" disabled={busy} onClick={() => void exportData()}>
-              내보내기
-            </button>
-          </div>
-        </div>
-        {message && <p className="note" role="status">{message}</p>}
         {/* 계정 삭제는 계정 화면 맨 아래에 둔다 */}
         <div className="card-row">
           <span className="card-row-icon" aria-hidden="true"><LineIcon name="trash" size={21} /></span>
@@ -503,166 +795,167 @@ export function AccountSection() {
     },
   ];
 
-  const modeTitle = authMode === 'register'
-    ? '회원가입'
-    : authMode === 'forgot'
-      ? '비밀번호 찾기'
-      : '로그인';
-  const modeDescription = authMode === 'register'
-    ? '닉네임과 아이디(이메일), 비밀번호로 가입해요.'
-    : authMode === 'forgot'
-      ? '메일 링크나 복구 코드로 새 비밀번호를 정해요.'
-      : '로그인 없이도 그대로 쓸 수 있어요. 로그인하면 그룹을 만들고 친구와 함께 앉을 수 있어요.';
-
   return (
     <div className="account" ref={formRef}>
       <div className="card-row card-row-stacked">
         <span className="card-row-icon" aria-hidden="true"><LineIcon name="key" size={21} /></span>
         <div className="card-row-body">
-          <strong>{modeTitle}</strong>
-          <p>{modeDescription}</p>
-        </div>
-      </div>
-
-      {authMode !== 'forgot' ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void auth(authMode === 'register');
-          }}
-        >
-          <div className="account-form">
-            {/* 닉네임은 회원가입 때만 받는다. 로그인 화면은 아이디+비밀번호만. */}
-            {authMode === 'register' && (
-              <input placeholder="닉네임" value={name} maxLength={20}
-                aria-label="닉네임" autoComplete="nickname"
-                onChange={(e) => setName(e.target.value)} />
-            )}
-            <input placeholder="아이디(이메일)" type="email" value={email}
-              aria-label="아이디(이메일)" autoComplete="email"
-              onChange={(e) => setEmail(e.target.value)} />
-            <input
-              placeholder={authMode === 'register' ? '비밀번호 (8자 이상)' : '비밀번호'}
-              type="password" value={password}
-              aria-label="비밀번호"
-              autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-              onChange={(e) => setPassword(e.target.value)} />
+          <p className="note">로그인 없이도 쓸 수 있어요. 실제 친구와 주고받을 때만 필요해요.</p>
+          <div className="segmented" role="tablist" aria-label="로그인 또는 회원가입">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isRegister}
+              className={!isRegister ? 'active' : undefined}
+              onClick={() => setIsRegister(false)}
+            >
+              로그인
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isRegister}
+              className={isRegister ? 'active' : undefined}
+              onClick={() => setIsRegister(true)}
+            >
+              회원가입
+            </button>
           </div>
-          {authMode === 'register' && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void auth();
+            }}
+          >
+            <div className="account-form">
+              {/* 닉네임은 회원가입 때만 받는다. 로그인 화면은 아이디+비밀번호만. */}
+              {isRegister && (
+                <input placeholder="닉네임" value={name} maxLength={20}
+                  aria-label="닉네임" autoComplete="nickname"
+                  onChange={(e) => setName(e.target.value)} />
+              )}
+              <input placeholder="아이디 (이메일)" type="email" value={email}
+                aria-label="아이디 (이메일)" autoComplete="email"
+                onChange={(e) => setEmail(e.target.value)} />
+              <input
+                placeholder="비밀번호 (8자 이상)"
+                type="password" value={password}
+                aria-label="비밀번호"
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
+                onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <div className="row account-submit-row">
+              <button type="submit" className="primary-inline" disabled={busy}>
+                {isRegister ? '회원가입' : '로그인'}
+              </button>
+            </div>
+          </form>
+          {isRegister && (
             <p className="note">
               {providers?.emailMail
                 ? '가입하면 이메일 인증 메일을 보내요. 비밀번호를 잊으면 메일 링크나 복구 코드로 재설정할 수 있어요.'
                 : '비밀번호 재설정 메일은 아직 준비 중이에요. 가입 직후 보여주는 복구 코드를 꼭 보관해 주세요.'}
             </p>
           )}
-          <div className="row account-submit-row">
-            <button type="submit" className="primary-inline" disabled={busy}>
-              {authMode === 'register' ? '회원가입' : '로그인'}
-            </button>
+          {/* 공식 형태 소셜 버튼: 브랜드 심볼+문구, 이모지 없음.
+              누르면 외부 브라우저가 아니라 앱 안 로그인 창이 열린다. */}
+          <div className="social-login-buttons">
+            {social.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`social-login-btn social-login-${p.id}`}
+                disabled={busy || !p.ready}
+                title={p.ready ? p.label : `${p.label} (준비 중)`}
+                aria-label={p.ready ? p.label : `${p.label} (준비 중)`}
+                onClick={() => void socialLogin(p.id)}
+              >
+                <span className="social-login-icon" aria-hidden="true">{p.icon}</span>
+                <span>{p.ready ? p.label : `${p.label} (준비 중)`}</span>
+              </button>
+            ))}
           </div>
           <div className="row account-mode-links">
-            {authMode === 'login' ? (
-              <>
-                <button type="button" disabled={busy} onClick={() => openAuthMode('forgot')}>
-                  비밀번호 찾기
-                </button>
-                <button type="button" disabled={busy} onClick={() => openAuthMode('register')}>
-                  회원가입
-                </button>
-              </>
-            ) : (
-              <button type="button" disabled={busy} onClick={() => openAuthMode('login')}>
-                이미 계정이 있어요. 로그인
-              </button>
-            )}
-          </div>
-        </form>
-      ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void resetPassword();
-          }}
-        >
-          <div className="account-form">
-            <input placeholder="아이디(이메일)" type="email" value={email}
-              aria-label="아이디(이메일)" autoComplete="email"
-              onChange={(e) => setEmail(e.target.value)} />
-          </div>
-          {providers?.emailMail ? (
-            <div className="row">
-              <button type="button" disabled={busy} onClick={() => void requestResetMail()}>
-                재설정 메일 보내기
-              </button>
-            </div>
-          ) : providers ? (
-            <p className="note">재설정 메일은 아직 준비 중이에요. 복구 코드로 재설정해 주세요.</p>
-          ) : null}
-          <div className="account-form">
-            <input placeholder="메일 링크 또는 토큰 붙여넣기" value={resetTokenInput}
-              aria-label="메일 링크 또는 토큰"
-              onChange={(e) => setResetTokenInput(e.target.value)} />
-            <input placeholder="또는 복구 코드" value={resetCode}
-              aria-label="복구 코드"
-              onChange={(e) => setResetCode(e.target.value)} />
-            <input placeholder="새 비밀번호 (8자 이상)" type="password" value={newPassword}
-              aria-label="새 비밀번호" autoComplete="new-password"
-              onChange={(e) => setNewPassword(e.target.value)} />
-          </div>
-          <div className="row account-submit-row">
-            <button type="submit" className="primary-inline" disabled={busy}>
-              비밀번호 재설정
+            <button
+              type="button"
+              disabled={busy}
+              aria-expanded={resetOpen}
+              onClick={() => setResetOpen(!resetOpen)}
+            >
+              비밀번호 찾기
             </button>
           </div>
-          <div className="row account-mode-links">
-            <button type="button" disabled={busy} onClick={() => openAuthMode('login')}>
-              로그인으로 돌아가기
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* 공식 형태 소셜 버튼: 브랜드 심볼+문구, 이모지 없음.
-          누르면 외부 브라우저가 아니라 앱 안 로그인 창이 열린다. */}
-      <div className="social-login-buttons">
-        {social.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`social-login-btn social-login-${p.id}`}
-            disabled={busy || !p.ready}
-            title={p.ready ? p.label : `${p.label} (준비 중)`}
-            aria-label={p.ready ? p.label : `${p.label} (준비 중)`}
-            onClick={() => void socialLogin(p.id)}
-          >
-            <span className="social-login-icon" aria-hidden="true">{p.icon}</span>
-            <span>{p.ready ? p.label : `${p.label} (준비 중)`}</span>
-          </button>
-        ))}
+          {resetOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void resetPassword();
+              }}
+            >
+              <div className="account-form">
+                <input placeholder="아이디 (이메일)" type="email" value={email}
+                  aria-label="비밀번호 찾기 아이디 (이메일)" autoComplete="email"
+                  onChange={(e) => setEmail(e.target.value)} />
+              </div>
+              {providers?.emailMail ? (
+                <div className="row">
+                  <button type="button" disabled={busy} onClick={() => void requestResetMail()}>
+                    재설정 링크 메일로 받기
+                  </button>
+                </div>
+              ) : providers ? (
+                <p className="note">
+                  메일 발송 연동 전이라 재설정 링크 메일은 아직 보낼 수 없어요.
+                  가입할 때 받은 복구 코드로 아래에서 재설정해 주세요.
+                </p>
+              ) : null}
+              <div className="account-form">
+                {/* 데스크톱은 메일 링크를 붙여넣어 재설정한다(모바일 순서 안). */}
+                <input placeholder="메일 링크 또는 토큰 붙여넣기" value={resetTokenInput}
+                  aria-label="메일 링크 또는 토큰"
+                  onChange={(e) => setResetTokenInput(e.target.value)} />
+                <input placeholder="복구 코드" value={resetCode}
+                  aria-label="복구 코드"
+                  onChange={(e) => setResetCode(e.target.value)} />
+                <input placeholder="새 비밀번호 (8자 이상)" type="password" value={newPassword}
+                  aria-label="새 비밀번호" autoComplete="new-password"
+                  onChange={(e) => setNewPassword(e.target.value)} />
+              </div>
+              <div className="row account-submit-row">
+                <button type="submit" className="primary-inline" disabled={busy}>
+                  비밀번호 재설정
+                </button>
+              </div>
+            </form>
+          )}
+          {recoveryCodeNote}
+          {message && <p className="note" role="status">{message}</p>}
+          <LegalLinks withSocialNote />
+        </div>
       </div>
-      {recoveryCode && (
-        <p className="note" role="status">
-          복구 코드: <strong>{recoveryCode}</strong> — 안전한 곳에 보관해 주세요.
-        </p>
-      )}
-      {message && <p className="note" role="status">{message}</p>}
       {/* 계정 설정 맨 밑에도 로그인/회원가입 진입점을 둔다 */}
-      <div className="row account-bottom-actions">
-        <button
-          type="button"
-          className="primary-inline"
-          disabled={busy}
-          onClick={() => openAuthMode('login')}
-        >
-          로그인
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => openAuthMode('register')}
-        >
-          회원가입
-        </button>
+      <div className="card-row card-row-stacked">
+        <span className="card-row-icon" aria-hidden="true"><LineIcon name="user" size={21} /></span>
+        <div className="card-row-body">
+          <strong>계정</strong>
+          <div className="row account-bottom-actions">
+            <button
+              type="button"
+              className="primary-inline"
+              disabled={busy}
+              onClick={() => openAuthForm('login')}
+            >
+              로그인
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openAuthForm('register')}
+            >
+              회원가입
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

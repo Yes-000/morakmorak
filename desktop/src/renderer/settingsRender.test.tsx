@@ -54,7 +54,7 @@ describe('서버 그룹 카드', () => {
     expect(html).toContain('is-me');
     expect(html).toContain('그룹코드');
     // 고정 코드는 중간 ** 마스킹(AB**YZ 꼴) + 옆 복사 버튼으로만 보인다
-    expect(html).toContain('AB**78');
+    expect(html).toContain('AB**-****-**78');
     expect(html).not.toContain('AB34CD56YZ78');
     expect(html).toContain('group-code-copy');
     expect(html).toContain('그룹코드 복사');
@@ -64,14 +64,14 @@ describe('서버 그룹 카드', () => {
     expect(html).not.toContain('만료');
     // 만들기·그룹코드 가입은 접힘 밖, 그룹 카드보다 위에 항상 보인다
     expect(html.indexOf('그룹 만들기')).toBeLessThan(html.indexOf('group-card'));
-    expect(html.indexOf('그룹코드로 참여')).toBeLessThan(html.indexOf('group-card'));
-    expect(html).toContain('화면 표시');
+    expect(html.indexOf('그룹코드로 가입하기')).toBeLessThan(html.indexOf('group-card'));
+    expect(html).toContain('화면에 표시');
     expect(html).toContain('지은');
     expect(html).toContain('방장');
     expect(html).toContain('나가기');
-    expect(html).toContain('그룹 삭제');
+    expect(html).toContain('그룹 메뉴');
     expect(html).toContain('그룹 만들기');
-    expect(html).toContain('그룹코드로 참여');
+    expect(html).toContain('그룹코드로 가입하기');
     expect(html).not.toContain('웹에서');
   });
 
@@ -87,7 +87,7 @@ describe('서버 그룹 카드', () => {
         onNeedLogin={() => undefined}
       />,
     );
-    expect(html).toContain('로그인하러 가기');
+    expect(html).toContain('로그인'); expect(html).toContain('회원가입');
     expect(html).not.toContain('웹에서');
   });
 });
@@ -227,17 +227,17 @@ describe('감연 캠페인 설정', () => {
     expect(html).toContain('감연 캠페인');
     expect(html).toContain('기본 꺼짐');
     expect(html).not.toContain('감연 방식');
-    expect(html).not.toContain('요즘의 나 이름표 표시');
-    expect(html).not.toContain('줄이는 연습 중이에요');
+    expect(html).not.toContain('요즘의 나 이름표');
+    expect(html).not.toContain('줄이는 연습');
   });
 
   it('켜져 있으면 세부 방식과 페이스메이커 설정이 나타난다', () => {
     const html = renderRecords(true);
     expect(html).toContain('감연 캠페인');
     expect(html).toContain('감연 방식');
-    expect(html).toContain('줄이는 연습 중이에요');
-    expect(html).toContain('끊는 중이에요');
-    expect(html).toContain('요즘의 나 이름표 표시');
+    expect(html).toContain('줄이는 연습');
+    expect(html).toContain('끊는 중');
+    expect(html).toContain('요즘의 나 이름표');
   });
 });
 
@@ -284,8 +284,8 @@ describe('설정 항목 배치', () => {
   it('캐릭터 크기·투명도·이름표는 내 프로필에, 실제 크기 미리보기와 함께 있다', () => {
     const html = renderCategory('profile').replace(/<!-- -->/g, '');
     for (const label of [
-      '캐릭터 크기 · 투명도', '캐릭터 불투명도', '이름표 표시',
-      '머리 위 김', '무대 실제 크기 56px', '캐릭터 탭 열기',
+      '캐릭터 크기', '캐릭터 불투명도', '이름표 표시',
+      '머리 위 김 한 줄', '무대 실제 크기 56px',
     ]) {
       expect(html, label).toContain(label);
     }
@@ -298,7 +298,7 @@ describe('설정 항목 배치', () => {
     const layout = renderCategory('layout');
     expect(layout).toContain('캐릭터 위치');
     expect(layout).toContain('모니터');
-    expect(renderCategory('sound')).toContain('효과음');
+    expect(renderCategory('sound')).toContain('말풍선 소리');
     const shortcuts = renderCategory('shortcuts');
     expect(shortcuts).toContain('제스처');
     expect(renderCategory('info')).toContain('개인정보처리방침');
@@ -308,10 +308,10 @@ describe('설정 항목 배치', () => {
     expect(general).toContain('밝게');
     expect(general).toContain('어둡게');
     expect(general).toContain('기본은 밝게예요');
-    expect(general).not.toContain('>시스템<');
+    expect(general).toContain('>시스템<');
     expect(general).not.toContain('>라이트<');
     expect(general).not.toContain('>다크<');
-    expect(general).not.toContain('캐릭터 크기 · 투명도');
+    expect(general).not.toContain('캐릭터 크기');
     expect(general).not.toContain('개인정보처리방침');
   });
 });

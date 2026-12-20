@@ -77,12 +77,12 @@ describe('간격 기준', () => {
     expect(bodyWidth(1)).toBe(52);
     expect(MIN).toBe(66);
     expect(preferredSeparation(1)).toBe(88);
-    expect(bodyWidth(1.5)).toBe(78);
+    expect(bodyWidth(1.5)).toBe(104);
     expect(spriteScale(2)).toBe(4); // 아주 크게 112px
     expect(bodyWidth(2)).toBe(104);
     expect(minSeparation(2)).toBe(118);
-    expect(minSeparation(1.5)).toBe(92);
-    expect(preferredSeparation(1.5)).toBe(114);
+    expect(minSeparation(1.5)).toBe(118);
+    expect(preferredSeparation(1.5)).toBe(140);
   });
 });
 
@@ -330,7 +330,7 @@ describe('몰린 4명 안정성', () => {
       // 처음 1초는 초기 간격 정리 구간
       expect(minPairDist(frame)).toBeGreaterThanOrEqual(MIN - 0.5);
       for (const w of frame) {
-        expect(w.x).toBeGreaterThanOrEqual(12);
+        expect(w.x).toBeGreaterThanOrEqual(2);
         expect(w.x).toBeLessThanOrEqual(WIDTH - 12 - 88);
       }
     }
