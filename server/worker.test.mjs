@@ -1711,6 +1711,122 @@ test('자체 캐릭터: 등록은 심사 대기 비노출, 관리자 승인 후 
   assert.deepEqual((await res.json()).characters, []);
 });
 
+test('자체 캐릭터 랭킹: 좋아요순 상위 10개까지, 목록 rank 배지는 3위까지만', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  // 등록 일일 한도(작성자당 5개)가 있어 작성자 3명이 나눠 올린다
+  const authors = [];
+  for (let i = 0; i < 3; i += 1) {
+    authors.push((await register(env, `rank-author${i}@example.com`, '작가')).json);
+  }
+  const fan = (await register(env, 'rank-fan@example.com', '팬')).json;
+
+  // 공개 캐릭터 12개 등록·승인(그림이 서로 달라야 하므로 채운 칸 수를 달리한다)
+  const created = [];
+  for (let i = 0; i < 12; i += 1) {
+    const { res, json } = await shareCharacter(
+      env, authors[i % authors.length], pixelCharacter(`순위${i + 1}`, 10 + i));
+    assert.equal(res.status, 201);
+    await approveCharacter(env, admin, json.character.id);
+    created.push(json.character);
+  }
+  // 마지막(12번째) 캐릭터에만 좋아요 1개 → 1위로 올라오고,
+  // 나머지는 동률이라 먼저 등록된 순으로 2위부터 이어진다.
+  let res = await handle(req(`/shared-characters/${created[11].id}/like`, {
+    method: 'POST', token: fan.token, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+
+  res = await handle(req('/shared-characters?sort=latest&limit=30', { token: fan.token }), env);
+  const list = await res.json();
+  // 랭킹은 상위 10개 상한: 12위·11위(순위10·순위11)는 빠진다
+  assert.equal(list.ranking.length, 10);
+  assert.deepEqual(list.ranking.map((c) => [c.rank, c.name]), [
+    [1, '순위12'], [2, '순위1'], [3, '순위2'], [4, '순위3'], [5, '순위4'],
+    [6, '순위5'], [7, '순위6'], [8, '순위7'], [9, '순위8'], [10, '순위9'],
+  ]);
+  assert.equal(list.ranking[0].likeCount, 1);
+  // 목록(characters) rank 배지는 1·2·3위만: 4위(순위3)부터는 null
+  const rankByName = new Map(list.characters.map((c) => [c.name, c.rank]));
+  assert.equal(rankByName.get('순위12'), 1);
+  assert.equal(rankByName.get('순위1'), 2);
+  assert.equal(rankByName.get('순위2'), 3);
+  assert.equal(rankByName.get('순위3'), null);
+  assert.equal(rankByName.get('순위9'), null);
+  assert.equal(list.characters.filter((c) => c.rank != null).length, 3);
+});
+
+test('자체 캐릭터 랭킹 동점: 공유 수 우선, 그다음 먼저 기록에 도달한 순', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'tie-author@example.com', '작가')).json;
+  const fan = (await register(env, 'tie-fan@example.com', '팬')).json;
+  const fan2 = (await register(env, 'tie-fan2@example.com', '팬둘')).json;
+  const fan3 = (await register(env, 'tie-fan3@example.com', '팬셋')).json;
+
+  const chars = {};
+  for (const [key, name, filled] of [['a', '동점갑', 41], ['b', '동점을', 42], ['c', '동점병', 43]]) {
+    const { res, json } = await shareCharacter(env, author, pixelCharacter(name, filled));
+    assert.equal(res.status, 201);
+    await approveCharacter(env, admin, json.character.id);
+    chars[key] = json.character;
+  }
+  const like = async (user, target) => {
+    const res = await handle(req(`/shared-characters/${target.id}/like`, {
+      method: 'POST', token: user.token, body: {},
+    }), env);
+    assert.equal(res.status, 200);
+  };
+  const applyShared = async (user, target) => {
+    const res = await handle(req('/me/character', {
+      method: 'PUT', token: user.token,
+      body: { custom: { source: 'shared', id: target.id } },
+    }), env);
+    assert.equal(res.status, 200);
+  };
+  // 셋 다 좋아요 1개로 동점
+  for (const target of [chars.a, chars.b, chars.c]) await like(fan, target);
+  // 공유 수: 을=2(fan2 적용 + fan3 복사본), 갑=1, 병=1
+  await applyShared(fan2, chars.b);
+  await applyShared(fan2, chars.b); // 같은 사용자 재적용은 중복 카운트 안 함
+  await applyShared(author, chars.b); // 작성자 본인 적용은 제외
+  const copyBody = { ...pixelCharacter('을복사본', 44), sourceSharedCharacterId: chars.b.id };
+  let res = await handle(req('/me/custom-characters', {
+    method: 'POST', token: fan3.token, body: copyBody,
+  }), env);
+  assert.equal(res.status, 201);
+  res = await handle(req('/me/custom-characters', {
+    method: 'POST', token: fan3.token, body: copyBody,
+  }), env);
+  assert.equal((await res.json()).duplicate, true); // 재복사도 중복 카운트 안 함
+  await applyShared(fan2, chars.a);
+  await applyShared(fan3, chars.c);
+
+  // 도달 시각을 고정한다: 갑은 3000, 병은 2000에 현재 기록(좋아요1+공유1)에
+  // 도달 → 병이 앞. 을은 도달이 가장 늦어도 공유 수가 많아 1위.
+  const setEventTimes = (characterId, likeAt, shareAt) => {
+    env._sqlite.prepare(
+      'UPDATE shared_character_likes SET created_at = ? WHERE character_id = ?')
+      .run(likeAt, characterId);
+    env._sqlite.prepare(
+      'UPDATE shared_character_shares SET created_at = ? WHERE character_id = ?')
+      .run(shareAt, characterId);
+  };
+  setEventTimes(chars.a.id, 1000, 3000);
+  setEventTimes(chars.b.id, 1000, 9000);
+  setEventTimes(chars.c.id, 1000, 2000);
+
+  res = await handle(req('/shared-characters?sort=likes', { token: fan.token }), env);
+  const list = await res.json();
+  assert.deepEqual(list.ranking.map((c) => [c.rank, c.name, c.likeCount, c.shareCount]), [
+    [1, '동점을', 1, 2],
+    [2, '동점병', 1, 1],
+    [3, '동점갑', 1, 1],
+  ]);
+  // 좋아요순 목록도 같은 동점 규칙을 따른다
+  assert.deepEqual(list.characters.map((c) => c.name), ['동점을', '동점병', '동점갑']);
+});
+
 test('자체 캐릭터 검증: 크기/팔레트/픽셀/이름 금칙, 개인 사용은 금칙 없음', async () => {
   const env = makeEnv();
   const user = (await register(env, 'a@example.com')).json;

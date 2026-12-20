@@ -124,6 +124,10 @@ internal object CharacterUi {
             this.text = text
             textSize = size
             setTextColor(0xFF6F675E.toInt())
+            // 긴 안내·부제는 말줄임 없이 줄바꿈한다.
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
         }
 
     fun Activity.titleText(text: String, size: Float = 20f): TextView =

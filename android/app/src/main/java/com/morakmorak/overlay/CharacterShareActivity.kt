@@ -23,10 +23,13 @@ import com.morakmorak.overlay.CharacterUi.styleSoft
 import com.morakmorak.overlay.CharacterUi.titleText
 
 /**
- * 캐릭터 공유 화면. [공유] 탭과 [내 캐릭터] 탭으로 나뉜다.
+ * 캐릭터 공유 화면. [공유]·[랭킹]·[내 캐릭터] 탭으로 나뉜다.
  *
- * - 공유: 랭킹 1·2·3위, 최신순/좋아요순 목록, 좋아요·즐겨찾기·신고,
+ * - 공유: 최신순/좋아요순 목록, 좋아요·즐겨찾기·신고,
  *   바로 적용, 수정해서 내 복사본으로 쓰기.
+ * - 랭킹: 좋아요순 상위 10위. 1·2·3위는 강조 카드로,
+ *   4~10위는 목록으로 보여준다(서버가 3위까지만 주면 그만큼만).
+ *   카드 액션은 공유 탭과 같다.
  * - 내 캐릭터: 적용 중 표시와 프리셋 복귀, 내 복사본(적용·수정·삭제),
  *   즐겨찾기(적용·수정 복사본), 내가 공유한 캐릭터의 심사 상태.
  *
@@ -39,6 +42,7 @@ class CharacterShareActivity : Activity() {
     private var sort = "latest"
 
     private lateinit var shareBox: LinearLayout
+    private lateinit var rankingBox: LinearLayout
     private lateinit var myBox: LinearLayout
     private val tabButtons = mutableListOf<Pair<Int, Button>>()
     private val sortButtons = mutableListOf<Pair<String, Button>>()
@@ -50,6 +54,7 @@ class CharacterShareActivity : Activity() {
     private var myCopies: List<MyCustomCharacter> = emptyList()
     private var myShared: List<SharedCharacter> = emptyList()
     private var loadingShare = false
+    private var shareError = false
     private var loadingMy = false
     private val pendingIds = mutableSetOf<String>()
 
@@ -82,8 +87,14 @@ class CharacterShareActivity : Activity() {
             14f,
         ).apply { setPadding(0, dp(4), 0, dp(8)) })
 
+        // 탭 칩은 내용 크기 그대로 흐르게 둔다(균등 분할 금지).
+        // 좁은 화면·큰 글씨에서는 ChipFlowLayout이 다음 줄로 넘긴다.
         val tabRow = ChipFlowLayout(this)
-        listOf(TAB_SHARE to "공유", TAB_MY to "내 캐릭터").forEach { (tab, label) ->
+        listOf(
+            TAB_SHARE to "공유",
+            TAB_RANKING to "랭킹",
+            TAB_MY to "내 캐릭터",
+        ).forEach { (tab, label) ->
             val btn = Button(this).apply {
                 text = label
                 setOnClickListener { selectTab(tab) }
@@ -94,8 +105,10 @@ class CharacterShareActivity : Activity() {
         page.addView(tabRow)
 
         shareBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rankingBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         myBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(shareBox)
+        page.addView(rankingBox)
         page.addView(myBox)
 
         with(UiTheme) { page.allowShadowOverflow() }
@@ -129,6 +142,8 @@ class CharacterShareActivity : Activity() {
         currentTab = tab
         tabButtons.forEach { (key, btn) -> styleChip(btn, key == tab) }
         shareBox.visibility = if (tab == TAB_SHARE) View.VISIBLE else View.GONE
+        rankingBox.visibility =
+            if (tab == TAB_RANKING) View.VISIBLE else View.GONE
         myBox.visibility = if (tab == TAB_MY) View.VISIBLE else View.GONE
         if (tab == TAB_MY) loadMy()
     }
@@ -137,15 +152,15 @@ class CharacterShareActivity : Activity() {
 
     private fun loadShare(reset: Boolean) {
         if (Auth.loadUser(this) == null) {
-            renderShare()
+            renderAll()
             return
         }
         if (loadingShare) return
+        val offset = if (reset) 0 else sharedNextOffset ?: return
         loadingShare = true
-        val offset = if (reset) 0 else sharedNextOffset ?: run {
-            loadingShare = false
-            return
-        }
+        shareError = false
+        // 새로고침 중임을 공유·랭킹 탭 모두에 바로 보여준다.
+        renderAll()
         val sortSnapshot = sort
         Thread {
             try {
@@ -154,17 +169,25 @@ class CharacterShareActivity : Activity() {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     loadingShare = false
-                    if (sortSnapshot != sort) return@runOnUiThread
-                    ranking = rank
+                    if (sortSnapshot != sort) {
+                        // 정렬이 바뀐 사이 도착한 응답은 버리고 다시 받는다.
+                        loadShare(reset = true)
+                        return@runOnUiThread
+                    }
+                    shareError = false
+                    // 랭킹은 좋아요순 상위 10위까지만 쓴다.
+                    // 서버가 아직 3위까지만 줘도 그대로 동작한다.
+                    ranking = rank.distinctBy { it.id }.take(10)
                     sharedList = if (reset) list else sharedList + list
                     sharedNextOffset = next
-                    renderShare()
+                    renderAll()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
                     if (destroyed) return@runOnUiThread
                     loadingShare = false
-                    renderShare(error = true)
+                    shareError = true
+                    renderAll()
                 }
             }
         }.start()
@@ -208,11 +231,13 @@ class CharacterShareActivity : Activity() {
     }
 
     private fun renderAll() {
-        renderShare()
+        renderShare(error = shareError)
+        renderRanking(error = shareError)
         renderMy()
         // 동적으로 다시 그린 카드 그림자도 경계에서 끊기지 않게.
         with(UiTheme) {
             shareBox.allowShadowOverflow()
+            rankingBox.allowShadowOverflow()
             myBox.allowShadowOverflow()
         }
     }
@@ -271,12 +296,6 @@ class CharacterShareActivity : Activity() {
             ))
             return
         }
-        if (ranking.isNotEmpty()) {
-            shareBox.addView(sectionTitle("랭킹"))
-            ranking.forEach { character ->
-                shareBox.addView(sharedCard(character, rankBadge = character.rank))
-            }
-        }
         shareBox.addView(sectionTitle(
             if (sort == "likes") "좋아요순" else "최신순",
         ))
@@ -304,6 +323,85 @@ class CharacterShareActivity : Activity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                 ).apply { setMargins(0, dp(4), 0, dp(8)) },
             )
+        }
+    }
+
+    // ---------- 랭킹 탭 ----------
+
+    private fun renderRanking(error: Boolean = false) {
+        rankingBox.removeAllViews()
+        if (Auth.loadUser(this) == null) {
+            rankingBox.addView(loginNoticeCard())
+            return
+        }
+        rankingBox.addView(mutedText(
+            "좋아요가 많은 캐릭터부터 상위 10위까지 보여줘요.",
+            14f,
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        rankingBox.addView(mutedText(
+            "좋아요가 같으면 공유 수가 많은 순, " +
+                "그것도 같으면 먼저 기록에 도달한 순이에요.",
+            13f,
+        ).apply { setPadding(0, dp(8), 0, dp(4)) })
+        val refreshRow = ChipFlowLayout(this)
+        val refreshBtn = Button(this).apply {
+            text = "새로고침"
+            setOnClickListener { loadShare(reset = true) }
+        }
+        styleSoft(refreshBtn)
+        refreshRow.addView(refreshBtn)
+        rankingBox.addView(refreshRow)
+
+        if (error && ranking.isEmpty()) {
+            rankingBox.addView(mutedText(
+                "랭킹을 불러오지 못했어요. 연결을 확인하고 새로고침해 주세요.",
+                14f,
+            ).apply { setPadding(0, dp(4), 0, dp(12)) })
+            return
+        }
+        if (ranking.isEmpty()) {
+            rankingBox.addView(mutedText(
+                if (loadingShare) "불러오는 중이에요…"
+                else "아직 랭킹에 오른 캐릭터가 없어요. " +
+                    "공유 탭에서 마음에 드는 캐릭터에 좋아요를 눌러 보세요.",
+                14f,
+            ).apply { setPadding(0, dp(4), 0, dp(12)) })
+            return
+        }
+        if (loadingShare) {
+            rankingBox.addView(mutedText(
+                "불러오는 중이에요…",
+                13f,
+            ).apply { setPadding(0, dp(4), 0, 0) })
+        } else if (error) {
+            rankingBox.addView(mutedText(
+                "새로 불러오지 못했어요. 이전 랭킹을 보여주고 있어요.",
+                13f,
+            ).apply { setPadding(0, dp(4), 0, 0) })
+        }
+        // 서버가 rank를 안 실어 보내도 목록 순서가 곧 순위다.
+        rankingBox.addView(sectionTitle("상위 랭킹"))
+        ranking.take(3).forEachIndexed { index, character ->
+            rankingBox.addView(sharedCard(
+                character,
+                rankBadge = character.rank ?: (index + 1),
+                emphasized = true,
+                showShareCount = true,
+                previewPixel = if (index == 0) 4 else 3,
+            ))
+        }
+        val rest = ranking.drop(3)
+        if (rest.isNotEmpty()) {
+            rankingBox.addView(sectionTitle(
+                "4위부터 ${3 + rest.size}위까지",
+            ))
+            rest.forEachIndexed { index, character ->
+                rankingBox.addView(sharedCard(
+                    character,
+                    rankBadge = character.rank ?: (index + 4),
+                    showShareCount = true,
+                ))
+            }
         }
     }
 
@@ -445,7 +543,12 @@ class CharacterShareActivity : Activity() {
         card.addView(mutedText(
             "프로필 탭에서 로그인해 주세요. 도트 그림은 로그인 없이도 그려서 임시 저장할 수 있어요.",
             13f,
-        ).apply { setPadding(0, dp(6), 0, 0) })
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        // 탭 행 아래 첫 카드로 놓일 때도 간격이 8dp 이상 되게 한다.
+        card.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins(0, dp(4), 0, dp(8)) }
         return card
     }
 
@@ -455,13 +558,14 @@ class CharacterShareActivity : Activity() {
         title: String,
         sub: String,
         rankBadge: Int? = null,
+        previewPixel: Int = 3,
     ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(4))
         }
-        row.addView(customPreview(art, pixel = 3))
+        row.addView(customPreview(art, pixel = previewPixel))
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), 0, 0, 0)
@@ -484,7 +588,8 @@ class CharacterShareActivity : Activity() {
                         when (rankBadge) {
                             1 -> 0xFFC79A2E.toInt()
                             2 -> 0xFF6F675E.toInt()
-                            else -> 0xFFB5762F.toInt()
+                            3 -> 0xFFB5762F.toInt()
+                            else -> UiTheme.SELECTED
                         },
                     )
                 }
@@ -510,7 +615,7 @@ class CharacterShareActivity : Activity() {
             ),
         )
         col.addView(titleRow)
-        col.addView(mutedText(sub))
+        col.addView(mutedText(sub).apply { setPadding(0, dp(4), 0, 0) })
         row.addView(
             col,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -538,12 +643,17 @@ class CharacterShareActivity : Activity() {
         styleChip(this, selected)
     }
 
-    /** 공유 캐릭터 카드(공유 탭·즐겨찾기 공용). */
+    /** 공유 캐릭터 카드(공유·랭킹 탭·즐겨찾기 공용). */
     private fun sharedCard(
         character: SharedCharacter,
         rankBadge: Int?,
+        emphasized: Boolean = false,
+        showShareCount: Boolean = false,
+        previewPixel: Int = 3,
     ): LinearLayout {
-        val card = cardBox()
+        val card = cardBox(
+            if (emphasized) UiTheme.CARD_LAVENDER else UiTheme.CARD,
+        )
         val applied = Prefs.appliedCustom(this)
         val isApplied = applied?.source == "shared" && applied.id == character.id
         card.addView(characterHeader(
@@ -551,9 +661,12 @@ class CharacterShareActivity : Activity() {
             title = character.art.name,
             sub = "${character.authorName} 님" +
                 (if (character.mine) " · 내가 올린 캐릭터" else "") +
-                " · 좋아요 ${character.likeCount} · 즐겨찾기 ${character.favoriteCount}" +
+                " · 좋아요 ${character.likeCount}" +
+                (if (showShareCount) " · 공유 ${character.shareCount}" else "") +
+                " · 즐겨찾기 ${character.favoriteCount}" +
                 (if (isApplied) " · 적용 중" else ""),
             rankBadge = rankBadge,
+            previewPixel = previewPixel,
         ))
         val likeBtn = iconButton(
             LineIcon.HEART,
@@ -1020,11 +1133,12 @@ class CharacterShareActivity : Activity() {
     companion object {
         const val EXTRA_TAB = "tab"
         const val TAB_SHARE = 0
-        const val TAB_MY = 1
+        const val TAB_RANKING = 1
+        const val TAB_MY = 2
         private const val REQUEST_EDITOR = 41
 
         fun intent(context: Context, tab: Int = TAB_SHARE): Intent =
             Intent(context, CharacterShareActivity::class.java)
-                .putExtra(EXTRA_TAB, tab)
+                .putExtra(EXTRA_TAB, tab.coerceIn(TAB_SHARE, TAB_MY))
     }
 }

@@ -454,10 +454,12 @@ export interface SharedCharacter extends PixelCharacter {
   author: { id: string; name: string };
   mine: boolean;
   likeCount: number;
+  /** 다른 사용자가 적용/복사해 간 횟수(사용자당 1회). 랭킹 동점 기준 */
+  shareCount: number;
   favoriteCount: number;
   liked: boolean;
   favorited: boolean;
-  /** 좋아요 랭킹 1~3위면 순위, 아니면 null */
+  /** 좋아요 랭킹 1~10위면 순위, 아니면 null */
   rank: number | null;
   /** 본인 캐릭터에만 온다: pending_review|visible|rejected|hidden */
   status?: string;
@@ -491,6 +493,7 @@ export function parseSharedCharacter(item: unknown): SharedCharacter | null {
     },
     mine: r.mine === true,
     likeCount: typeof r.likeCount === 'number' ? r.likeCount : 0,
+    shareCount: typeof r.shareCount === 'number' ? r.shareCount : 0,
     favoriteCount: typeof r.favoriteCount === 'number' ? r.favoriteCount : 0,
     liked: r.liked === true,
     favorited: r.favorited === true,
@@ -532,7 +535,10 @@ export type SharedCharacterSort = 'latest' | 'likes';
 
 export interface SharedCharacterPage {
   characters: SharedCharacter[];
-  /** 좋아요 상위 3개(정렬과 무관) */
+  /**
+   * 좋아요 상위 10개(목록 정렬과 무관, rank 1..10).
+   * 동점이면 공유 수(shareCount) 많은 순, 그것도 같으면 먼저 기록 도달 순.
+   */
   ranking: SharedCharacter[];
   total: number;
   nextOffset: number | null;

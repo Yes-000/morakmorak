@@ -163,6 +163,7 @@ describe('도트 캐릭터 파싱', () => {
       author: { id: 'u1', name: '은상' },
       mine: true,
       likeCount: 12,
+      shareCount: 5,
       favoriteCount: 3,
       liked: true,
       favorited: false,
@@ -173,9 +174,16 @@ describe('도트 캐릭터 파싱', () => {
       updatedAt: 2,
     });
     expect(parsed?.rank).toBe(1);
+    expect(parsed?.shareCount).toBe(5);
     expect(parsed?.liked).toBe(true);
     expect(parsed?.status).toBe('pending_review');
     expect(parsed?.palette).toEqual(['#FAB9BE']);
+  });
+
+  it('shareCount가 없는 옛 응답은 0으로 폴백한다', () => {
+    const parsed = parseSharedCharacter({ ...body, id: 'char-old', likeCount: 3 });
+    expect(parsed?.shareCount).toBe(0);
+    expect(parsed?.rank).toBeNull();
   });
 
   it('깨진 픽셀·팔레트 범위 밖 인덱스는 버린다', () => {

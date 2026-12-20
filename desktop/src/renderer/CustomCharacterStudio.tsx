@@ -1,7 +1,9 @@
 // 도트 에디터 + 캐릭터 공유 스튜디오(프로필 꾸미기 안).
 // - 에디터: 찍기/지우개/채우기, 색상 팔레트(최대 36색), 도트 크기
 //   14/28/56, 확대/축소, 되돌리기. 개인 사용은 심사 없이 내 복사본으로 저장.
-// - 공유 탭: 랭킹 TOP 3 + 최신/좋아요순 목록, 좋아요·즐겨찾기·신고·적용.
+// - 공유 탭: 최신/좋아요순 목록, 좋아요·즐겨찾기·신고·적용.
+// - 랭킹 탭: 좋아요 상위 10개(서버가 3개만 내려줘도 그대로 표시),
+//   1~3위 강조 + 4~10위 목록. 액션은 공유 카드와 같다.
 // - 즐겨찾기/공유 캐릭터 수정은 복사본으로만 저장돼 원본은 바뀌지 않는다.
 // - 공유 등록은 심사 대기(pending_review)라 승인 전에는 목록에 안 뜬다.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -45,12 +47,13 @@ import {
   type SharedCharacterSort,
 } from './serverApi';
 
-type StudioTab = 'mine' | 'shared' | 'favorites' | 'myShared';
+type StudioTab = 'mine' | 'shared' | 'ranking' | 'favorites' | 'myShared';
 type Tool = 'paint' | 'erase' | 'fill';
 
 const TABS: { id: StudioTab; label: string }[] = [
   { id: 'mine', label: '내 캐릭터' },
   { id: 'shared', label: '공유' },
+  { id: 'ranking', label: '랭킹' },
   { id: 'favorites', label: '즐겨찾기' },
   { id: 'myShared', label: '내 공유' },
 ];
@@ -427,16 +430,36 @@ export function CustomCharacterStudio({ applied, onAppliedChange, onNeedLogin }:
   const isAppliedShared = (id: string) => applied?.source === 'shared' && applied.id === id;
   const isAppliedMine = (id: string) => applied?.source === 'mine' && applied.id === id;
 
-  const sharedCard = (character: SharedCharacter, options: { showStatus?: boolean } = {}) => (
-    <li key={character.id} className="cc-card">
+  const sharedCard = (
+    character: SharedCharacter,
+    options: { showStatus?: boolean; rank?: number; podium?: boolean } = {},
+  ) => {
+    // 랭킹 탭에서는 목록 순서로 정한 순위를 쓰고(서버 rank가 없어도 배지 표시),
+    // 그 밖의 목록에서는 서버가 붙여준 rank(1~10위)만 배지로 보여준다.
+    const rank = options.rank ?? character.rank;
+    return (
+    <li
+      key={character.id}
+      className={
+        options.podium
+          ? `cc-card cc-card--podium${rank === 1 ? ' cc-card--rank-1' : ''}`
+          : 'cc-card'
+      }
+    >
       <div className="cc-card-preview">
-        <CustomPixelArt character={character} pixelSize={56 / character.size} />
-        {character.rank ? <span className="cc-rank">{character.rank}위</span> : null}
+        <CustomPixelArt
+          character={character}
+          pixelSize={(options.podium ? 68 : 56) / character.size}
+        />
+        {rank ? <span className="cc-rank">{rank}위</span> : null}
       </div>
       <div className="cc-card-body">
         <strong>{character.name}</strong>
         <span className="cc-card-meta">
           {character.author.name} · {character.size}×{character.size}
+          {options.rank
+            ? ` · 좋아요 ${character.likeCount} · 공유 ${character.shareCount}`
+            : ''}
           {options.showStatus ? ` · ${sharedStatusLabel(character.status)}` : ''}
         </span>
         {options.showStatus && character.moderationNote ? (
@@ -487,7 +510,18 @@ export function CustomCharacterStudio({ applied, onAppliedChange, onNeedLogin }:
         </div>
       </div>
     </li>
-  );
+    );
+  };
+
+  // 랭킹은 좋아요순 상위 10개. 서버가 아직 3개만 내려줘도 그대로 보여주고,
+  // 순위는 서버 rank를 우선하되 없으면 목록 순서(좋아요순)로 매긴다.
+  // 좋아요 토글은 patchSharedLists가 ranking까지 함께 고쳐 수치가 동기화되고,
+  // 순서 자체는 새로고침할 때 다시 매겨진다(누르는 중에 카드가 튀지 않게).
+  const ranked = [...ranking]
+    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER))
+    .slice(0, 10);
+  const podium = ranked.slice(0, 3);
+  const rankingRest = ranked.slice(3);
 
   return (
     <div className="cc-studio">
@@ -743,14 +777,6 @@ export function CustomCharacterStudio({ applied, onAppliedChange, onNeedLogin }:
               <LineIcon name="refresh" size={14} /> 새로고침
             </button>
           </div>
-          {ranking.length > 0 && (
-            <>
-              <h3 className="settings-subhead">
-                <LineIcon name="trophy" size={15} /> 랭킹 TOP {ranking.length}
-              </h3>
-              <ul className="cc-list">{ranking.map((c) => sharedCard(c))}</ul>
-            </>
-          )}
           <h3 className="settings-subhead">{sort === 'likes' ? '좋아요순' : '최신순'}</h3>
           {loading ? (
             <p className="note">불러오는 중이에요…</p>
@@ -769,6 +795,59 @@ export function CustomCharacterStudio({ applied, onAppliedChange, onNeedLogin }:
                     더 보기
                   </button>
                 </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {tab === 'ranking' && (
+        <>
+          <div className="cc-ranking-head">
+            <h3 className="settings-subhead cc-ranking-title">
+              <LineIcon name="trophy" size={15} /> 좋아요 랭킹 TOP 10
+            </h3>
+            <button
+              type="button"
+              className="cc-refresh-btn"
+              disabled={loading || !loggedIn}
+              onClick={() => void reload()}
+            >
+              <LineIcon name="refresh" size={14} /> 새로고침
+            </button>
+          </div>
+          <p className="note">
+            좋아요를 가장 많이 받은 공유 캐릭터예요. 좋아요가 같으면 공유 수가
+            많은 순, 그것도 같으면 먼저 기록에 도달한 순이에요. 마음에 들면 바로
+            적용하거나 즐겨찾기에 담을 수 있어요.
+          </p>
+          {loading && ranked.length === 0 ? (
+            <p className="note">랭킹을 불러오는 중이에요…</p>
+          ) : ranked.length === 0 ? (
+            <p className="note">
+              {loggedIn ? (
+                '아직 랭킹에 오른 공유 캐릭터가 없어요. 공유 캐릭터에 좋아요가 쌓이면 여기에 순위가 보여요.'
+              ) : (
+                <>
+                  로그인하면 좋아요 랭킹을 볼 수 있어요.
+                  <button type="button" className="ghost" onClick={onNeedLogin}>
+                    로그인하러 가기
+                  </button>
+                </>
+              )}
+            </p>
+          ) : (
+            <>
+              <ul className="cc-list">
+                {podium.map((c, i) => sharedCard(c, { rank: c.rank ?? i + 1, podium: true }))}
+              </ul>
+              {rankingRest.length > 0 && (
+                <>
+                  <h3 className="settings-subhead">4위부터 {ranked.length}위까지</h3>
+                  <ul className="cc-list">
+                    {rankingRest.map((c, i) => sharedCard(c, { rank: c.rank ?? i + 4 }))}
+                  </ul>
+                </>
               )}
             </>
           )}

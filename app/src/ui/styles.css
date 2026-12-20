@@ -3244,3 +3244,80 @@ h1, h2, h3, h4, p, .hint, .entrusted, .core-line, .demo-declaration,
   .tabbar { gap: 4px; padding-left: 6px; padding-right: 6px; }
   .tabbar-btn { padding-left: 10px; padding-right: 10px; }
 }
+
+/* ── 캐릭터 랭킹 탭 (2026-12-20) ──
+   1·2·3위 포디엄 아래 4~10위 목록 행. 박스는 내용 크기,
+   요소 간격 8px 이상, 이름은 말줄임 없이 줄바꿈한다. */
+.studio-ranking-title {
+  display: inline-flex; align-items: center; gap: 8px; margin: 0;
+}
+.studio-ranking-counts { font-weight: 700; color: var(--ink); }
+.studio-ranking-list {
+  display: flex; flex-direction: column; gap: 10px;
+}
+.studio-ranking-row {
+  align-items: stretch; gap: 8px; padding: 12px;
+  min-width: 0; max-width: 100%;
+}
+.studio-ranking-head {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.studio-ranking-rank {
+  flex: none; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 11px; font-weight: 800; line-height: 1.5;
+  border-radius: 999px; padding: 2px 8px;
+  background: #f7e3b8; color: #7a5510;
+}
+.studio-ranking-preview {
+  flex: none; display: grid; place-items: center;
+  width: 64px; height: 64px; border-radius: 14px;
+  background:
+    repeating-conic-gradient(var(--panel-soft) 0% 25%, transparent 0% 50%)
+    0 0 / 16px 16px;
+}
+.studio-ranking-main {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column; gap: 2px; text-align: left;
+}
+.studio-ranking-main .studio-card-name {
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.studio-ranking-likes { font-weight: 700; color: var(--ink); }
+.studio-ranking-tags {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px;
+}
+.studio-ranking-tag {
+  font-size: 11px; font-weight: 800; line-height: 1.5;
+  border-radius: 999px; padding: 2px 8px;
+  background: var(--primary-soft); color: var(--primary);
+  white-space: nowrap;
+}
+.studio-ranking-tag.applied {
+  background: var(--primary); color: var(--on-primary);
+}
+.studio-ranking-row .studio-card-actions {
+  justify-content: flex-start; margin-top: 0;
+}
+/* 탭 4개(공유판/랭킹/내 캐릭터/만들기)가 320px에서도 한 줄로:
+   라벨은 한 줄로 두고 좌우 여백만 줄인다(박스는 글씨 크기대로). */
+.studio-tabs .segment { white-space: nowrap; }
+@media (max-width: 420px) {
+  .studio-tabs .segment { padding-left: 10px; padding-right: 10px; }
+}
+/* 포디엄 카드: 좁은 화면에서 캐릭터가 카드 밖으로 넘치지 않게
+   미리보기 폭에 맞춰 줄이고, 좋아요·공유 수는 가운데로 접는다. */
+.studio-podium .hint { font-size: 12px; line-height: 1.45; }
+.studio-podium .studio-card-preview { grid-template-columns: minmax(0, 1fr); }
+.studio-podium .character-bare {
+  max-width: 100%; height: auto !important; justify-self: center;
+}
+.studio-podium .pixel-sprite,
+.studio-podium .pixel-sprite svg {
+  width: 100% !important; height: auto !important;
+}
+.studio-ranking-counts {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: 2px 6px; max-width: 100%;
+}
+.studio-ranking-counts > span { white-space: nowrap; }

@@ -1,5 +1,5 @@
-// 캐릭터 탭: 공유판(랭킹·좋아요·즐겨찾기·신고) / 내 캐릭터(적용 중·
-// 즐겨찾기·내 복사본·내 등록 상태) / 만들기(도트 에디터).
+// 캐릭터 탭: 공유판(좋아요·즐겨찾기·신고) / 랭킹(좋아요순 1~10위) /
+// 내 캐릭터(적용 중·즐겨찾기·내 복사본·내 등록 상태) / 만들기(도트 에디터).
 // 개인 사용(만들기·내 복사본 저장·적용)은 심사 없이 바로 되고, 공유판
 // 등록만 심사 대기를 거쳐 승인 뒤 공개된다. 비로그인이면 만들기는 이
 // 기기에 저장·적용되고, 공유판은 로그인 안내를 보여준다.
@@ -32,7 +32,7 @@ import {
   saveLocalCopy,
 } from './customCharacterLocal';
 
-export type CharacterStudioTab = 'share' | 'mine' | 'editor';
+export type CharacterStudioTab = 'share' | 'ranking' | 'mine' | 'editor';
 
 export interface CharacterStudioProps {
   initialTab?: CharacterStudioTab;
@@ -203,7 +203,7 @@ export function CharacterStudio(props: CharacterStudioProps) {
   }, [loggedIn]);
 
   useEffect(() => {
-    if (tab === 'share') void loadShared(sort);
+    if (tab === 'share' || tab === 'ranking') void loadShared(sort);
     if (tab === 'mine') void loadMine();
     // sort 변경은 아래 핸들러가 직접 불러온다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -515,23 +515,27 @@ export function CharacterStudio(props: CharacterStudioProps) {
     );
   }
 
-  function sharedCard(c: SharedCharacter, podiumRank?: number) {
+  /** rankOverride: 랭킹 탭에서 순위를 직접 지정할 때(포디엄 1·2·3위).
+   *  없으면 목록 배지용 c.rank(1·2·3위만)를 쓴다. */
+  function sharedCard(c: SharedCharacter, rankOverride?: number) {
+    const rank = rankOverride ?? c.rank;
+    const podium = rankOverride != null && rankOverride <= 3;
     return (
       <article
         key={c.id}
-        className={`card studio-card${podiumRank ? ` podium podium-${podiumRank}` : ''}`}
+        className={`card studio-card${podium ? ` podium podium-${rankOverride}` : ''}`}
       >
         <div className="studio-card-preview">
           <Character
             bare
             label={c.name}
-            size={podiumRank === 1 ? 112 : 84}
+            size={rankOverride === 1 ? 112 : 84}
             custom={dataOf(c)}
             swirl={false}
           />
-          {(podiumRank ?? c.rank) != null && (
-            <span className={`studio-rank-badge rank-${podiumRank ?? c.rank}`}>
-              <LineIcon name="trophy" size={13} /> {podiumRank ?? c.rank}위
+          {rank != null && (
+            <span className={`studio-rank-badge rank-${rank}`}>
+              <LineIcon name="trophy" size={13} /> {rank}위
             </span>
           )}
           {c.mine && <span className="studio-mine-badge">내 캐릭터</span>}
@@ -541,6 +545,46 @@ export function CharacterStudio(props: CharacterStudioProps) {
         <span className="hint">
           {c.author.name} · {c.size}×{c.size}
         </span>
+        {rankOverride != null && (
+          <span className="hint studio-ranking-counts">
+            <span>좋아요 {c.likeCount} ·</span>
+            <span>공유 {c.shareCount ?? 0}</span>
+          </span>
+        )}
+        {sharedCardActions(c)}
+      </article>
+    );
+  }
+
+  /** 랭킹 4~10위 한 줄: 순위 배지·미리보기·이름/작성자/좋아요·공유 수 + 기존 액션. */
+  function rankingRow(c: SharedCharacter, rank: number) {
+    return (
+      <article key={c.id} className="card studio-ranking-row">
+        <div className="studio-ranking-head">
+          <span className={`studio-ranking-rank rank-${rank}`}>
+            <LineIcon name="trophy" size={13} /> {rank}위
+          </span>
+          <span className="studio-ranking-preview">
+            <Character bare label={c.name} size={56} custom={dataOf(c)} swirl={false} />
+          </span>
+          <span className="studio-ranking-main">
+            <strong className="studio-card-name">{c.name}</strong>
+            <span className="hint block">
+              {c.author.name} · {c.size}×{c.size}
+            </span>
+            <span className="hint block studio-ranking-likes">
+              좋아요 {c.likeCount} · 공유 {c.shareCount ?? 0}
+            </span>
+            {(c.mine || isAppliedShared(c.id)) && (
+              <span className="studio-ranking-tags">
+                {c.mine && <span className="studio-ranking-tag">내 캐릭터</span>}
+                {isAppliedShared(c.id) && (
+                  <span className="studio-ranking-tag applied">적용 중</span>
+                )}
+              </span>
+            )}
+          </span>
+        </div>
         {sharedCardActions(c)}
       </article>
     );
@@ -550,13 +594,14 @@ export function CharacterStudio(props: CharacterStudioProps) {
     <section className="screen studio-screen">
       <h1 className="settings-title">캐릭터</h1>
       <p className="settings-desc">
-        직접 도트를 찍어 내 캐릭터로 쓰거나, 공유판에서 마음에 드는 캐릭터를 골라요.
+        직접 도트를 찍어 내 캐릭터로 쓰거나, 공유판·랭킹에서 마음에 드는 캐릭터를 골라요.
       </p>
 
       <div className="segmented studio-tabs" role="tablist" aria-label="캐릭터 화면">
         {(
           [
             ['share', '공유판'],
+            ['ranking', '랭킹'],
             ['mine', '내 캐릭터'],
             ['editor', '만들기'],
           ] as [CharacterStudioTab, string][]
@@ -577,8 +622,8 @@ export function CharacterStudio(props: CharacterStudioProps) {
       {!loggedIn && tab !== 'editor' && (
         <div className="card studio-login-card">
           <p>
-            공유판 보기·좋아요·즐겨찾기·등록은 로그인해야 해요. 만들기는 로그인 없이도
-            바로 할 수 있고, 이 기기에 저장·적용돼요.
+            공유판·랭킹 보기와 좋아요·즐겨찾기·등록은 로그인해야 해요. 만들기는 로그인
+            없이도 바로 할 수 있고, 이 기기에 저장·적용돼요.
           </p>
           <div className="sub-row">
             <button type="button" className="primary" onClick={props.onOpenAccount}>
@@ -623,7 +668,8 @@ export function CharacterStudio(props: CharacterStudioProps) {
             </button>
           </div>
           <p className="hint block">
-            심사를 통과해 공개된 캐릭터만 보여요. 좋아요가 많은 순서로 1·2·3위를 뽑아요.
+            심사를 통과해 공개된 캐릭터만 보여요. 좋아요가 많은 캐릭터는 랭킹 탭에서
+            1위부터 10위까지 볼 수 있어요.
           </p>
 
           {sharedError && (
@@ -633,19 +679,6 @@ export function CharacterStudio(props: CharacterStudioProps) {
                 다시 불러오기
               </button>
             </div>
-          )}
-
-          {ranking.length > 0 && (
-            <>
-              <h2 className="settings-subhead">
-                <LineIcon name="trophy" size={18} /> 랭킹
-              </h2>
-              <div className="studio-podium">
-                {ranking[1] && sharedCard(ranking[1], 2)}
-                {ranking[0] && sharedCard(ranking[0], 1)}
-                {ranking[2] && sharedCard(ranking[2], 3)}
-              </div>
-            </>
           )}
 
           <h2 className="settings-subhead">
@@ -672,6 +705,65 @@ export function CharacterStudio(props: CharacterStudioProps) {
             >
               {sharedLoading ? '불러오는 중…' : '더 보기'}
             </button>
+          )}
+        </>
+      )}
+
+      {tab === 'ranking' && loggedIn && (
+        <>
+          <div className="studio-share-head">
+            <h2 className="settings-subhead studio-ranking-title">
+              <LineIcon name="trophy" size={18} /> 좋아요 랭킹
+            </h2>
+            <button
+              type="button"
+              className="text-btn"
+              disabled={sharedLoading}
+              onClick={() => void loadShared(sort)}
+            >
+              <LineIcon name="refresh" size={15} /> 새로고침
+            </button>
+          </div>
+          <p className="hint block">
+            심사를 통과해 공개된 캐릭터 중 좋아요가 많은 순서로 1위부터 10위까지
+            보여줘요. 좋아요가 같으면 공유 수가 많은 순, 그것도 같으면 먼저 기록에
+            도달한 순이에요.
+          </p>
+
+          {sharedError && (
+            <div className="card studio-empty">
+              <p>{sharedError}</p>
+              <button type="button" className="sub-btn wide" onClick={() => void loadShared(sort)}>
+                다시 불러오기
+              </button>
+            </div>
+          )}
+
+          {sharedLoading && ranking.length === 0 ? (
+            <p className="hint block">불러오는 중이에요…</p>
+          ) : ranking.length === 0 && !sharedError ? (
+            <div className="card studio-empty">
+              <p>
+                아직 공개된 캐릭터가 없어서 랭킹이 비어 있어요. 첫 캐릭터를 만들어
+                공유판에 올려 보세요.
+              </p>
+              <button type="button" className="primary wide" onClick={() => setTab('editor')}>
+                캐릭터 만들기
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="studio-podium">
+                {ranking[1] && sharedCard(ranking[1], 2)}
+                {ranking[0] && sharedCard(ranking[0], 1)}
+                {ranking[2] && sharedCard(ranking[2], 3)}
+              </div>
+              {ranking.length > 3 && (
+                <div className="studio-ranking-list">
+                  {ranking.slice(3, 10).map((c, i) => rankingRow(c, i + 4))}
+                </div>
+              )}
+            </>
           )}
         </>
       )}

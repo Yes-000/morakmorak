@@ -45,9 +45,11 @@ data class SharedCharacter(
     val mine: Boolean,
     val likeCount: Int,
     val favoriteCount: Int,
+    /** 다른 사용자가 적용/복사해 간 횟수(사용자당 1회). 랭킹 동점 기준. */
+    val shareCount: Int = 0,
     val liked: Boolean,
     val favorited: Boolean,
-    /** 좋아요 랭킹 1·2·3위면 그 순위, 아니면 null. */
+    /** 좋아요 랭킹 1~10위면 그 순위, 아니면 null. */
     val rank: Int?,
     /** 본인 캐릭터일 때만: pending_review|visible|rejected|hidden. */
     val status: String?,

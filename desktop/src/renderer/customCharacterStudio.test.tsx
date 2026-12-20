@@ -22,13 +22,28 @@ describe('도트 에디터 스튜디오', () => {
       />,
     );
     for (const label of [
-      '내 캐릭터', '공유', '즐겨찾기', '내 공유',
+      '내 캐릭터', '공유', '랭킹', '즐겨찾기', '내 공유',
       '찍기', '지우개', '채우기', '14×14', '28×28', '56×56',
       '확대', '축소', '색 추가', '내 복사본으로 저장', '저장하고 적용',
       '공유 등록', '심사',
     ]) {
       expect(html.replace(/<!-- -->/g, ''), label).toContain(label);
     }
+  });
+
+  it('탭 순서는 내 캐릭터·공유·랭킹·즐겨찾기·내 공유다', () => {
+    const html = renderToString(
+      <CustomCharacterStudio
+        applied={null}
+        onAppliedChange={() => undefined}
+        onNeedLogin={() => undefined}
+      />,
+    ).replace(/<!-- -->/g, '');
+    const order = ['내 캐릭터', '공유', '랭킹', '즐겨찾기', '내 공유'].map((label) =>
+      html.indexOf(`>${label}</button>`),
+    );
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
   it('적용 중인 캐릭터와 해제 버튼을 보여준다', () => {

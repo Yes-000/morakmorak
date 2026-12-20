@@ -785,10 +785,12 @@ object Auth {
             mine = json.optBoolean("mine", false),
             likeCount = json.optInt("likeCount", 0).coerceAtLeast(0),
             favoriteCount = json.optInt("favoriteCount", 0).coerceAtLeast(0),
+            // 구 서버 응답에는 없을 수 있어 0으로 폴백한다.
+            shareCount = json.optInt("shareCount", 0).coerceAtLeast(0),
             liked = json.optBoolean("liked", false),
             favorited = json.optBoolean("favorited", false),
             rank = if (json.isNull("rank")) null
-                else json.optInt("rank", 0).takeIf { it in 1..3 },
+                else json.optInt("rank", 0).takeIf { it in 1..10 },
             status = json.optString("status").takeIf { it.isNotBlank() },
             moderationNote = if (json.isNull("moderationNote")) null
                 else json.optString("moderationNote").takeIf { it.isNotBlank() },
@@ -832,7 +834,10 @@ object Auth {
             ?: throw ApiException("invalid_character")
     }
 
-    /** 공유판 목록 + 랭킹 1·2·3위. sort는 latest|likes. */
+    /**
+     * 공유판 목록 + 랭킹 상위 10위. sort는 latest|likes.
+     * 랭킹 정렬은 서버가 좋아요 수 → 공유 수 → 먼저 기록 도달 순으로 한다.
+     */
     fun sharedCharacters(
         context: Context,
         sort: String,

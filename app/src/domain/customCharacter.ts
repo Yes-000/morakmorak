@@ -38,6 +38,9 @@ export interface SharedCharacter extends CustomCharacterData {
   mine: boolean;
   likeCount: number;
   favoriteCount: number;
+  /** 다른 사용자가 적용/복사본으로 가져간 수(랭킹 동점 기준).
+   *  구서버 응답에는 없을 수 있어 표시할 때 0으로 폴백한다. */
+  shareCount?: number;
   liked: boolean;
   favorited: boolean;
   rank: number | null;

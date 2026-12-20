@@ -356,7 +356,8 @@ export const api = {
   /** 커스텀 적용 해제 → 프리셋으로 돌아간다. */
   clearCustomCharacter: () =>
     call('/me/character', { method: 'PUT', body: { custom: null } }),
-  /** 공유판 목록 + 좋아요 랭킹 1·2·3위(ranking은 정렬과 무관하게 함께 온다). */
+  /** 공유판 목록 + 좋아요 랭킹 상위 10개(ranking은 정렬과 무관하게 함께 온다.
+   *  목록 characters의 rank 배지는 1·2·3위만 붙는다). */
   sharedCharacters: (sort: 'latest' | 'likes', offset = 0, limit = 30) =>
     call<{
       characters: SharedCharacter[];

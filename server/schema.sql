@@ -238,6 +238,16 @@ CREATE TABLE IF NOT EXISTS shared_character_favorites (
 );
 CREATE INDEX IF NOT EXISTS idx_shared_character_favorites_user
   ON shared_character_favorites(user_id, created_at DESC);
+-- 공유 수(랭킹 동점 기준): 다른 사용자가 그 캐릭터를 적용하거나 복사본으로
+-- 가져간 기록. 사용자당 캐릭터당 1회만 세고(PK), 작성자 본인은 기록하지 않는다.
+CREATE TABLE IF NOT EXISTS shared_character_shares (
+  character_id TEXT NOT NULL REFERENCES shared_characters(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (character_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shared_character_shares_user
+  ON shared_character_shares(user_id);
 -- 캐릭터 신고: 사용자당 캐릭터 1건(미해결 기준). 서로 다른 신고자 5명 누적 시 자동 숨김.
 -- 관리자 숨김 해제 시 기존 신고를 resolved로 바꿔 카운트를 리셋하고 재신고도 허용한다.
 CREATE TABLE IF NOT EXISTS shared_character_reports (

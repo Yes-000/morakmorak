@@ -1007,6 +1007,12 @@ const SHARED_CHARACTER_SELECT = `
     sc.created_at, sc.updated_at, u.display_name AS author_name,
     (SELECT COUNT(*) FROM shared_character_likes l WHERE l.character_id = sc.id) AS like_count,
     (SELECT COUNT(*) FROM shared_character_favorites f WHERE f.character_id = sc.id) AS favorite_count,
+    (SELECT COUNT(*) FROM shared_character_shares s WHERE s.character_id = sc.id) AS share_count,
+    COALESCE((SELECT MAX(created_at) FROM (
+        SELECT created_at FROM shared_character_likes WHERE character_id = sc.id
+        UNION ALL
+        SELECT created_at FROM shared_character_shares WHERE character_id = sc.id
+      )), sc.created_at) AS achieved_at,
     (SELECT COUNT(*) FROM shared_character_reports r
       WHERE r.character_id = sc.id AND r.status = 'open') AS open_report_count,
     EXISTS (SELECT 1 FROM shared_character_likes l
@@ -1014,6 +1020,20 @@ const SHARED_CHARACTER_SELECT = `
     EXISTS (SELECT 1 FROM shared_character_favorites f
       WHERE f.character_id = sc.id AND f.user_id = ?) AS favorited
   FROM shared_characters sc JOIN users u ON u.id = sc.owner_id`;
+// 랭킹·좋아요순 정렬: 좋아요 많은 순 → 공유 수 많은 순 →
+// 먼저 현재 기록(좋아요+공유)에 도달한 순(achieved_at = 좋아요/공유
+// 이벤트 중 가장 최근 시각, 이벤트가 없으면 등록 시각) → 먼저 등록된 순.
+const SHARED_CHARACTER_RANK_ORDER =
+  'like_count DESC, share_count DESC, achieved_at ASC, sc.created_at ASC, sc.rowid ASC';
+// 공유 수 기록: 다른 사용자가 적용/복사본으로 가져갈 때 1회만 센다.
+// 작성자 본인은 제외하고, 같은 사용자의 반복 적용은 PK로 무시된다.
+async function recordSharedCharacterShare(db, characterId, ownerId, userId) {
+  if (!characterId || ownerId === userId) return;
+  await db.prepare(
+    `INSERT OR IGNORE INTO shared_character_shares (character_id, user_id, created_at)
+     VALUES (?, ?, ?)`)
+    .bind(characterId, userId, Date.now()).run();
+}
 // 공개 노출 조건: visible + 작성자 정상 계정 + 차단 관계 아님(양방향).
 // 바인딩: meId, meId.
 const SHARED_CHARACTER_PUBLIC_WHERE = `
@@ -1029,6 +1049,7 @@ function shapeSharedCharacter(row, meId, rank = null) {
     author: { id: row.owner_id, name: row.author_name },
     mine,
     likeCount: row.like_count, favoriteCount: row.favorite_count,
+    shareCount: row.share_count ?? 0,
     liked: row.liked === 1, favorited: row.favorited === 1,
     rank,
     // 심사 상태/거절 사유/신고 수는 본인에게만 노출(AI 판정은 관리자 전용)
@@ -1590,6 +1611,10 @@ export async function handle(request, env) {
       await db.prepare(
         'UPDATE users SET custom_character_source = ?, custom_character_id = ? WHERE id = ?')
         .bind(custom.source, custom.id, me.id).run();
+      // 공유 캐릭터 적용은 공유 수로 센다(본인 제외·사용자당 1회).
+      if (custom.source === 'shared') {
+        await recordSharedCharacterShare(db, target.id, target.owner_id, me.id);
+      }
       return json(200, {
         ok: true,
         character: {
@@ -2425,14 +2450,17 @@ export async function handle(request, env) {
         `SELECT COUNT(*) c FROM shared_characters sc JOIN users u ON u.id = sc.owner_id
          WHERE ${SHARED_CHARACTER_PUBLIC_WHERE}`)
         .bind(me.id, me.id).first();
-      // 랭킹 1·2·3위: 정렬과 무관하게 좋아요순 상위 3개(동률이면 먼저 등록된 순)
+      // 랭킹 1~10위: 정렬과 무관하게 좋아요순 상위 10개.
+      // 동점은 공유 수 많은 순, 그것도 같으면 먼저 기록에 도달한 순
+      // (SHARED_CHARACTER_RANK_ORDER). 목록(characters)의 rank 배지는
+      // 기존처럼 1·2·3위만 붙인다.
       const rankingRows = (await db.prepare(
         `${SHARED_CHARACTER_SELECT} WHERE ${SHARED_CHARACTER_PUBLIC_WHERE}
-         ORDER BY like_count DESC, sc.created_at ASC, sc.rowid ASC LIMIT 3`)
+         ORDER BY ${SHARED_CHARACTER_RANK_ORDER} LIMIT 10`)
         .bind(me.id, me.id, me.id, me.id).all()).results;
-      const rankById = new Map(rankingRows.map((r, i) => [r.id, i + 1]));
+      const rankById = new Map(rankingRows.slice(0, 3).map((r, i) => [r.id, i + 1]));
       const order = sort === 'likes'
-        ? 'like_count DESC, sc.created_at ASC, sc.rowid ASC'
+        ? SHARED_CHARACTER_RANK_ORDER
         : 'sc.created_at DESC, sc.rowid DESC';
       const rows = (await db.prepare(
         `${SHARED_CHARACTER_SELECT} WHERE ${SHARED_CHARACTER_PUBLIC_WHERE}
@@ -2589,6 +2617,7 @@ export async function handle(request, env) {
       const character = parseCustomCharacter(body);
       if (!character) return fail(400, 'invalid_input', origin);
       let sourceId = null;
+      let sourceOwnerId = null;
       if (body.sourceSharedCharacterId !== undefined && body.sourceSharedCharacterId !== null) {
         if (typeof body.sourceSharedCharacterId !== 'string' ||
             body.sourceSharedCharacterId.length > 64) {
@@ -2600,6 +2629,7 @@ export async function handle(request, env) {
           (source.owner_id === me.id ||
             (await publicSharedCharacterRow(db, sourceId, me.id)) !== null);
         if (!usable) return fail(404, 'source_not_found', origin);
+        sourceOwnerId = source.owner_id;
       }
       const apply = body.apply === true;
       const paletteJson = JSON.stringify(character.palette);
@@ -2610,6 +2640,8 @@ export async function handle(request, env) {
         .bind(me.id, character.name, character.size, paletteJson, character.pixels, sourceId)
         .first();
       if (duplicate) {
+        // 이미 가져간 복사본이어도 공유 수 기록은 PK로 1회만 남는다.
+        await recordSharedCharacterShare(db, sourceId, sourceOwnerId, me.id);
         if (apply) {
           await db.prepare(
             `UPDATE users SET custom_character_source = 'mine', custom_character_id = ?
@@ -2633,6 +2665,8 @@ export async function handle(request, env) {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(id, me.id, sourceId, character.name, character.size, paletteJson,
           character.pixels, now, now).run();
+      // 공유 캐릭터를 복사본으로 가져가면 공유 수로 센다(본인 제외·1회).
+      await recordSharedCharacterShare(db, sourceId, sourceOwnerId, me.id);
       if (apply) {
         await db.prepare(
           `UPDATE users SET custom_character_source = 'mine', custom_character_id = ?
