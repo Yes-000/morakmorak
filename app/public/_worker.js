@@ -1,7 +1,22 @@
-// Windows ZIP은 Pages 파일 한도(25MB)를 넘어 조각(/win/win-part-00..06)으로
-// 올려 두고, 다운로드 요청 때 순서대로 이어 붙여 하나의 ZIP으로 흘려보낸다.
-const PARTS = 7;
-const TOTAL = 125392071;
+// Windows 앱(ZIP·설치 exe)은 Pages 파일 한도(25MB)를 넘어 조각으로
+// 올려 두고, 다운로드 요청 때 순서대로 이어 붙여 하나의 파일로 흘려보낸다.
+// 조각 목록은 windows-parts.json, 업로드는 upload-windows-parts.py 참고.
+const DOWNLOADS = {
+  '/morakmorak-windows.zip': {
+    prefix: '/win/win-part-',
+    parts: 7,
+    total: 125392071,
+    type: 'application/zip',
+    filename: 'morakmorak-windows.zip',
+  },
+  '/UnM-Setup.exe': {
+    prefix: '/win-exe/exe-part-',
+    parts: 5,
+    total: 91552000,
+    type: 'application/octet-stream',
+    filename: 'UnM-Setup-0.14.22.exe',
+  },
+};
 const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';
 export default {
   async fetch(request, env) {
@@ -30,16 +45,20 @@ export default {
         redirect: 'manual',
       });
     }
-    if (url.pathname === '/morakmorak-windows.zip') {
+    const dl = DOWNLOADS[url.pathname];
+    if (dl) {
       if (request.method === 'HEAD') {
-        return new Response(null, { headers: zipHeaders() });
+        return new Response(null, { headers: downloadHeaders(dl) });
       }
       const { readable, writable } = new TransformStream();
       (async () => {
         const writer = writable.getWriter();
         try {
-          for (let i = 0; i < PARTS; i++) {
-            const partUrl = new URL('/win/win-part-0' + i, url.origin);
+          for (let i = 0; i < dl.parts; i++) {
+            const partUrl = new URL(
+              dl.prefix + String(i).padStart(2, '0'),
+              url.origin,
+            );
             const res = await env.ASSETS.fetch(partUrl);
             if (!res.ok || !res.body) throw new Error('part ' + i + ' ' + res.status);
             const reader = res.body.getReader();
@@ -54,16 +73,16 @@ export default {
           await writer.abort(e).catch(() => {});
         }
       })();
-      return new Response(readable, { headers: zipHeaders() });
+      return new Response(readable, { headers: downloadHeaders(dl) });
     }
     return env.ASSETS.fetch(request);
   },
 };
-function zipHeaders() {
+function downloadHeaders(dl) {
   return {
-    'Content-Type': 'application/zip',
-    'Content-Length': String(TOTAL),
-    'Content-Disposition': 'attachment; filename="morakmorak-windows.zip"',
+    'Content-Type': dl.type,
+    'Content-Length': String(dl.total),
+    'Content-Disposition': 'attachment; filename="' + dl.filename + '"',
     'Cache-Control': 'no-cache',
   };
 }
