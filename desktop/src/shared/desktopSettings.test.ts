@@ -126,27 +126,31 @@ describe('가림 모드', () => {
   });
 });
 
-describe('테마(시스템/라이트/다크)와 머리 위 김', () => {
-  it('새 설치 기본값은 시스템 테마, 김 표시 켜짐이다', () => {
+describe('테마(밝게/어둡게)와 머리 위 김', () => {
+  it('새 설치 기본값은 밝게, 김 표시 켜짐이다', () => {
     const d = defaultDesktopSettings();
-    expect(d.themeMode).toBe('system');
+    expect(d.themeMode).toBe('light');
+    expect(d.darkMode).toBe(false);
     expect(d.showSteam).toBe(true);
+  });
+
+  it('밝게/어둡게 선택을 유지하고 구버전 system은 밝게로 옮긴다', () => {
+    expect(normalizeDesktopSettings({ themeMode: 'dark' }).themeMode).toBe('dark');
+    expect(normalizeDesktopSettings({ themeMode: 'dark' }).darkMode).toBe(true);
+    expect(normalizeDesktopSettings({ themeMode: 'light' }).themeMode).toBe('light');
+    expect(normalizeDesktopSettings({ themeMode: 'system', darkMode: true }).themeMode)
+      .toBe('light');
+    expect(normalizeDesktopSettings({ themeMode: 'neon' }).themeMode).toBe('light');
   });
 
   it('구버전 darkMode 선택을 themeMode로 이어받는다', () => {
     expect(normalizeDesktopSettings({ darkMode: true }).themeMode).toBe('dark');
-    expect(normalizeDesktopSettings({ darkMode: true }).darkMode).toBe(true);
     expect(normalizeDesktopSettings({ darkMode: false }).themeMode).toBe('light');
-    expect(normalizeDesktopSettings({ themeMode: 'system', darkMode: true }).themeMode)
-      .toBe('system');
-    expect(normalizeDesktopSettings({ themeMode: 'neon' }).themeMode).toBe('light');
   });
 
-  it('resolveTheme는 시스템일 때만 OS 설정을 따른다', () => {
-    expect(resolveTheme('system', true)).toBe('dark');
-    expect(resolveTheme('system', false)).toBe('light');
-    expect(resolveTheme('dark', false)).toBe('dark');
-    expect(resolveTheme('light', true)).toBe('light');
+  it('resolveTheme는 선택값을 그대로 적용한다', () => {
+    expect(resolveTheme('dark')).toBe('dark');
+    expect(resolveTheme('light')).toBe('light');
   });
 
   it('showSteam 저장값을 유지하고 깨진 값은 켜짐으로 보정한다', () => {

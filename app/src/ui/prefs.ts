@@ -90,7 +90,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifyOutside: false,
   textScale: 1,
   reduceMotion: false,
-  darkMode: 'system',
+  darkMode: 'light',
   stageTheme: 'auto',
   activeGroupId: 'beside',
 };
@@ -127,6 +127,11 @@ export function parsePrefs(raw: string | null): Prefs | null {
       merged.stagePosition = 'bottom';
     }
     if (![1, 1.125, 1.25].includes(merged.textScale)) merged.textScale = 1;
+    // 테마 기본값은 밝게(light). 저장된 선택(어둡게/시스템 포함)은 존중하고,
+    // 깨진 값만 기본값으로 되돌린다.
+    if (!['system', 'light', 'dark'].includes(merged.darkMode)) {
+      merged.darkMode = DEFAULT_PREFS.darkMode;
+    }
     merged.notifyOutside = merged.notifyOutside === true;
     merged.reduceMotion = merged.reduceMotion === true;
     // 구버전/깨진 크기 값도 현재 범위(0.6~1.6)로 보정한다.

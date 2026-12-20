@@ -72,6 +72,8 @@ class CharacterShareActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        UiTheme.applyTheme(this)
+        setTheme(UiTheme.activityThemeRes())
         super.onCreate(savedInstanceState)
         UiTheme.applyTheme(this)
         currentTab = intent.getIntExtra(EXTRA_TAB, TAB_SHARE)
@@ -706,14 +708,14 @@ class CharacterShareActivity : Activity() {
             val reportBtn = Button(this).apply {
                 text = "신고"
                 setCompoundDrawablesWithIntrinsicBounds(
-                    LineIconDrawable(LineIcon.FLAG, 0xFF8A4A3A.toInt(), dp(18)),
+                    LineIconDrawable(LineIcon.FLAG, UiTheme.DANGER_TEXT, dp(18)),
                     null, null, null,
                 )
                 compoundDrawablePadding = dp(6)
                 setOnClickListener { reportDialog(character) }
             }
             styleSoft(reportBtn)
-            reportBtn.setTextColor(0xFF8A4A3A.toInt())
+            reportBtn.setTextColor(UiTheme.DANGER_TEXT)
             card.addView(buttonRow(applyBtn, editBtn, reportBtn))
         }
         return card
@@ -768,7 +770,7 @@ class CharacterShareActivity : Activity() {
             }
         }
         styleSoft(deleteBtn)
-        deleteBtn.setTextColor(0xFFB3261E.toInt())
+        deleteBtn.setTextColor(UiTheme.DANGER_TEXT)
         card.addView(buttonRow(applyBtn, editBtn, deleteBtn))
         return card
     }
@@ -786,7 +788,7 @@ class CharacterShareActivity : Activity() {
         character.moderationNote?.let { note ->
             card.addView(mutedText(note, 13f).apply {
                 setPadding(0, dp(8), 0, 0)
-                setTextColor(0xFF8A4A3A.toInt())
+                setTextColor(UiTheme.DANGER_TEXT)
             })
         }
         if (status == "pending_review") {
@@ -817,7 +819,7 @@ class CharacterShareActivity : Activity() {
                 ) { deleteShared(character) }
             }
             styleSoft(this)
-            setTextColor(0xFFB3261E.toInt())
+            setTextColor(UiTheme.DANGER_TEXT)
         })
         card.addView(buttonRow(*buttons.toTypedArray()))
         return card
@@ -1080,7 +1082,7 @@ class CharacterShareActivity : Activity() {
             "기타",
         )
         var selected = 0
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle("이 캐릭터를 신고할까요?")
             .setSingleChoiceItems(reasons, 0) { _, which -> selected = which }
             .setPositiveButton("신고하기") { _, _ ->
@@ -1110,7 +1112,7 @@ class CharacterShareActivity : Activity() {
     }
 
     private fun confirmDialog(title: String, message: String, action: () -> Unit) {
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton("삭제") { _, _ -> action() }

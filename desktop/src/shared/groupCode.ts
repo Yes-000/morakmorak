@@ -1,5 +1,6 @@
-// 서버 그룹코드 표시·검증 순수 로직. 그룹코드 평문은 생성/재발급 응답에서만
-// 오고 서버에는 해시만 있어, 이 기기가 아는 코드만 마스킹해 보여준다.
+// 서버 그룹코드 표시·검증 순수 로직. 그룹코드는 그룹마다 고정된 평문으로
+// 그룹 목록 응답(group.inviteCode)에 실려 오고 만료·재발급·폐기가 없다.
+// 화면에는 중간을 가린 마스킹만 보여주고, 복사는 전체 코드를 쓴다.
 
 /** 그룹 정원(서버 GROUP_CAPACITY와 같다) */
 export const GROUP_CAPACITY = 5;
@@ -17,43 +18,19 @@ export function isGroupCodeFormat(code: string): boolean {
 }
 
 /**
- * 그룹코드 마스킹: 뒤 4자만 보이고 나머지는 가린다.
- * 예: ABCD-EFGH-1234 → ••••-••••-1234
+ * 그룹코드 마스킹: 앞 2자와 뒤 2자만 보이고 중간은 **로 가린다.
+ * 예: ABCD-EFGH-1234 → AB**34
  */
 export function maskGroupCode(code: string): string {
   const normalized = normalizeGroupCode(code);
-  if (normalized.length <= 4) return '••••';
-  const tail = normalized.slice(-4);
-  const head = normalized.slice(0, -4);
-  const masked = head.replace(/./g, '•');
-  const groups = (masked + tail).match(/.{1,4}/g) ?? [];
-  return groups.join('-');
+  if (normalized.length < 5) return '**';
+  return `${normalized.slice(0, 2)}**${normalized.slice(-2)}`;
 }
 
-/** 그룹코드를 4자씩 끊어 읽기 좋게 만든다. */
+/** 그룹코드를 4자씩 끊어 읽기 좋게 만든다(복사용). */
 export function formatGroupCode(code: string): string {
   const normalized = normalizeGroupCode(code);
   return (normalized.match(/.{1,4}/g) ?? []).join('-');
-}
-
-/**
- * 그룹코드 만료 표시. 만료 시각이 없으면 null(코드 없음),
- * 지났으면 '만료됨', 아니면 사람이 읽는 남은 기간 문구.
- */
-export function inviteExpiryLabel(
-  expiresAt: number | null | undefined,
-  nowMs: number,
-): string | null {
-  if (!expiresAt || !Number.isFinite(expiresAt)) return null;
-  const diff = expiresAt - nowMs;
-  if (diff <= 0) return '만료됨';
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) return `${Math.max(1, minutes)}분 뒤 만료`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}시간 뒤 만료`;
-  const days = Math.floor(hours / 24);
-  if (days === 1) return '내일 만료';
-  return `${days}일 뒤 만료`;
 }
 
 /** 서버 그룹 API 오류 코드를 사용자 문구로 바꾼다. */
@@ -62,9 +39,7 @@ export function groupErrorMessage(code: string): string {
     case 'invalid_input':
       return '입력값을 확인해 주세요. 그룹 이름은 1~30자예요.';
     case 'invalid_invite':
-      return '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.';
-    case 'invite_expired':
-      return '그룹코드가 만료됐어요. 방장에게 새 그룹코드를 받아 주세요.';
+      return '그룹코드를 확인해 주세요.';
     case 'already_member':
       return '이미 이 그룹에 참여하고 있어요.';
     case 'group_full':

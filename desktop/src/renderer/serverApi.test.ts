@@ -63,6 +63,19 @@ describe('shouldSyncActivity', () => {
 });
 
 describe('parseServerGroup', () => {
+  it('고정 그룹코드(inviteCode)를 그룹 목록 응답에서 그대로 읽는다', () => {
+    const group = parseServerGroup({
+      id: 'g1', name: '그룹', inviteCode: 'AB34CD56YZ78', members: [],
+    });
+    expect(group?.inviteCode).toBe('AB34CD56YZ78');
+    expect(parseServerGroup({ id: 'g1', name: '그룹', members: [] })?.inviteCode)
+      .toBeNull();
+    expect(
+      parseServerGroup({ id: 'g1', name: '그룹', inviteCode: 123, members: [] })
+        ?.inviteCode,
+    ).toBeNull();
+  });
+
   it('상대 활동 문구를 버리지 않고 파싱한다(호버 알약용)', () => {
     const group = parseServerGroup({
       id: 'g1',

@@ -30,7 +30,8 @@ import {
   type ServerGroup,
 } from '../application/api';
 import { Groups, type GroupsChange } from './Groups';
-import { AccountSection } from './Account';
+import { AccountSection, type AccountAuthMode } from './Account';
+import { AuthProviderBadge } from './SocialButtons';
 import {
   defaultSettingsTab,
   settingsTabs,
@@ -89,6 +90,11 @@ export interface QuitSettingsProps {
 export interface SettingsProps {
   prefs: Prefs;
   initialTab?: SettingsTab;
+  /** 계정 탭을 로그인/회원가입 모드로 열 때의 초기 모드. */
+  accountAuthMode?: AccountAuthMode;
+  accountAuthModeNonce?: number;
+  /** 설정 화면 상단에서 바로 로그아웃한다. */
+  onLogout?: () => Promise<void>;
   quit: QuitSettingsProps;
   hide: boolean;
   /** 내 상태 유효값(자동 판정 또는 수동 고정). 미리보기·현재 상태 표시에 쓴다. */
@@ -631,6 +637,16 @@ export function Settings(props: SettingsProps) {
   useEffect(() => {
     if (props.initialTab) setTab(props.initialTab);
   }, [props.initialTab]);
+  const [accountAuthMode, setAccountAuthMode] = useState<AccountAuthMode | undefined>(
+    props.accountAuthMode,
+  );
+  const [accountAuthModeNonce, setAccountAuthModeNonce] = useState(0);
+  useEffect(() => {
+    if (props.accountAuthMode) {
+      setAccountAuthMode(props.accountAuthMode);
+      setAccountAuthModeNonce((n) => n + 1);
+    }
+  }, [props.accountAuthMode, props.accountAuthModeNonce]);
   const { onTabChange } = props;
   useEffect(() => {
     onTabChange?.(tab);
@@ -685,9 +701,58 @@ export function Settings(props: SettingsProps) {
     />
   );
 
+  const [loggingOut, setLoggingOut] = useState(false);
+  const openAccountAuth = (mode: AccountAuthMode) => {
+    setAccountAuthMode(mode);
+    setAccountAuthModeNonce((n) => n + 1);
+    setTab('account');
+  };
+
   return (
     <section className="screen settings-screen" ref={sectionRef}>
       <p className="settings-eyebrow">설정</p>
+      {/* 설정 화면 안에서도 바로 로그인/로그아웃할 수 있게 상단에 둔다. */}
+      <div className="card settings-card settings-auth-row">
+        {props.authUser ? (
+          <>
+            <p className="hint block account-identity">
+              <span>
+                {props.authUser.name}
+                {props.authUser.email ? ` · ${props.authUser.email}` : ''}
+              </span>
+              <AuthProviderBadge provider={props.authUser.authProvider} />
+            </p>
+            <button
+              type="button"
+              className="primary settings-auth-btn"
+              disabled={loggingOut}
+              onClick={async () => {
+                setLoggingOut(true);
+                try {
+                  await props.onLogout?.();
+                  window.dispatchEvent(new Event('unm:auth-changed'));
+                } finally {
+                  setLoggingOut(false);
+                }
+              }}
+            >
+              {loggingOut ? '로그아웃 중…' : '로그아웃'}
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="hint block">로그인하면 실제 친구와 그룹을 만들 수 있어요.</p>
+            <div className="sub-row settings-auth-btns">
+              <button type="button" className="primary" onClick={() => openAccountAuth('login')}>
+                로그인
+              </button>
+              <button type="button" className="sub-btn" onClick={() => openAccountAuth('register')}>
+                회원가입
+              </button>
+            </div>
+          </>
+        )}
+      </div>
       <div className="settings-layout">
         <nav className="settings-rail" aria-label="설정 카테고리" ref={railRef}>
           {settingsTabs().map((t) => (
@@ -1084,7 +1149,13 @@ export function Settings(props: SettingsProps) {
                 error={props.groupsError}
                 onRefresh={props.onRefreshGroups}
                 onGroupsChange={props.onGroupsChange}
-                onOpenAccount={() => setTab('account')}
+                onOpenAccount={(mode) => {
+                  if (mode) {
+                    setAccountAuthMode(mode);
+                    setAccountAuthModeNonce((n) => n + 1);
+                  }
+                  setTab('account');
+                }}
                 showToast={props.quit.showToast}
               />
               <h2 className="settings-subhead">옆자리 주민</h2>
@@ -1133,14 +1204,14 @@ export function Settings(props: SettingsProps) {
 
           {tab === 'general' && (
             <>
-              <Block icon="moon" label="테마" desc="화면 밝기를 정해요.">
+              <Block icon="moon" label="테마" desc="기본은 밝게예요. 어둡게나 기기 설정을 따르는 시스템도 고를 수 있어요.">
                 <Segmented<DarkMode>
                   label="테마"
                   value={prefs.darkMode}
                   options={[
+                    { value: 'light', label: '밝게' },
+                    { value: 'dark', label: '어둡게' },
                     { value: 'system', label: '시스템' },
-                    { value: 'light', label: '라이트' },
-                    { value: 'dark', label: '다크' },
                   ]}
                   onChange={(darkMode) => onPrefs({ darkMode })}
                 />
@@ -1308,6 +1379,8 @@ export function Settings(props: SettingsProps) {
 
           {tab === 'account' && (
             <AccountSection
+              initialAuthMode={accountAuthMode}
+              authModeNonce={accountAuthModeNonce}
               showToast={props.quit.showToast}
               mode={effectiveMode(props.quit.state.settings)}
               today={todayKey(props.quit.now)}

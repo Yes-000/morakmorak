@@ -4,7 +4,7 @@ package com.morakmorak.overlay
  * 알림·접근성 순수 규칙 (전 플랫폼 공통 기준).
  * - 앱 밖 알림: 채팅·파일·말랑공·커지기를 알리되 본문·파일명은 넣지
  *   않는다(잠금화면 노출 방지). 조용히 모드에서는 알리지 않는다.
- * - 테마: 시스템/라이트/다크. 글자 크기: 보통/크게/아주 크게.
+ * - 테마: 밝게(기본)/어둡게. 글자 크기: 보통/크게/아주 크게.
  * - 움직임 줄이기: 앱 설정 또는 기기 애니메이터 배율 0이면 줄인다.
  */
 object AccessibilityLogic {
@@ -34,17 +34,16 @@ object AccessibilityLogic {
         screenOn: Boolean,
     ): Boolean = enabled && !quiet && (!actorVisible || !screenOn)
 
-    /** 테마 모드 정규화: system/light/dark만 허용. */
+    /**
+     * 테마 모드 정규화: light(밝게, 기본)/dark(어둡게)만 허용.
+     * 예전 system 값도 밝게로 접어 기본이 항상 밝은색이게 한다.
+     */
     fun normalizeThemeMode(raw: String?): String =
-        if (raw == "light" || raw == "dark") raw else "system"
+        if (raw == "dark") "dark" else "light"
 
-    /** 실제 다크 여부: 모드가 system이면 기기 설정을 따른다. */
+    /** 실제 다크 여부: 어둡게를 고른 경우에만 다크다(기기 설정 무관). */
     fun resolveDark(themeMode: String, systemDark: Boolean): Boolean =
-        when (normalizeThemeMode(themeMode)) {
-            "dark" -> true
-            "light" -> false
-            else -> systemDark
-        }
+        normalizeThemeMode(themeMode) == "dark"
 
     /** 글자 크기 배율 정규화: 1 / 1.125 / 1.25만 허용. */
     fun normalizeTextScale(raw: Float): Float =

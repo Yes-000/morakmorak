@@ -7,6 +7,7 @@ package com.morakmorak.overlay
  * 규칙:
  * - 그룹 정원은 본인 포함 5명(초대는 최대 4명).
  * - 오버레이에 표시하는 그룹은 최대 2개.
+ * - 그룹코드는 고정 평문이라 만료·재발급·폐기가 없고, 화면에는 마스킹해 보여준다.
  * - 표시 그룹이 겹쳐 같은 사람이 두 그룹에 있어도 캐릭터는 한 명만 띄우고,
  *   이름표에 두 그룹명을 함께 보여 구분한다.
  */
@@ -121,31 +122,17 @@ object GroupLogic {
     }
 
     /**
-     * 그룹코드 만료 문구. 서버 값은 epoch ms 숫자(문자열로 올 수도 있음)이고,
-     * ISO-8601 문자열이 와도 읽는다. 읽을 수 없으면 null이라 화면에
-     * 원본 숫자 타임스탬프가 그대로 노출되지 않는다.
-     * 예: "12월 26일까지", 해가 다르면 "2027년 1월 2일까지", 지났으면 "만료됨".
+     * 그룹코드 마스킹 표시: 앞 2자 + "**" + 뒤 2자(예: AB**YZ).
+     * 코드가 짧아 앞뒤가 겹치면 더 가린다. 빈 코드는 null이라
+     * 화면에 가짜 코드를 만들지 않는다. 복사는 원본으로 한다.
      */
-    fun inviteExpiryLabel(
-        raw: String?,
-        nowMs: Long = System.currentTimeMillis(),
-        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
-    ): String? {
-        val text = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        val expiresMs = text.toLongOrNull()?.let { normalizeEventTimeMs(it) }
-            ?: runCatching { java.time.Instant.parse(text).toEpochMilli() }.getOrNull()
-            ?: runCatching {
-                java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli()
-            }.getOrNull()
-            ?: return null
-        if (expiresMs <= 0L) return null
-        if (expiresMs <= nowMs) return "만료됨"
-        val date = java.time.Instant.ofEpochMilli(expiresMs).atZone(zone).toLocalDate()
-        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        return if (date.year == today.year) {
-            "${date.monthValue}월 ${date.dayOfMonth}일까지"
-        } else {
-            "${date.year}년 ${date.monthValue}월 ${date.dayOfMonth}일까지"
+    fun maskInviteCode(code: String?): String? {
+        val text = code?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            text.length >= 5 -> text.take(2) + "**" + text.takeLast(2)
+            text.length == 4 -> text.take(1) + "**" + text.takeLast(1)
+            text.length == 3 -> text.take(1) + "**"
+            else -> "**"
         }
     }
 }

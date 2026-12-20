@@ -52,7 +52,7 @@ private fun group(
 ) = MorakGroup(
     id = id, name = name, ownerId = "me", role = "owner",
     memberCount = members.size, capacity = GroupLogic.CAPACITY,
-    visible = visible, inviteExpiresAt = null, members = members,
+    visible = visible, inviteCode = null, members = members,
 )
 
 fun main() {
@@ -167,40 +167,16 @@ fun main() {
     checkEq("ms 단위는 그대로", GroupLogic.normalizeEventTimeMs(1_700_000_000_000L), 1_700_000_000_000L)
     checkEq("0은 0", GroupLogic.normalizeEventTimeMs(0L), 0L)
 
-    // --- 그룹코드 만료 문구 (숫자 타임스탬프 원본 노출 금지) ---
-    val seoul = java.time.ZoneId.of("Asia/Seoul")
-    val nowMs = java.time.LocalDateTime.of(2026, 12, 19, 16, 0)
-        .atZone(seoul).toInstant().toEpochMilli()
-    checkEq(
-        "epoch ms 문자열은 날짜로",
-        GroupLogic.inviteExpiryLabel("1798268862752", nowMs, seoul),
-        "12월 26일까지",
-    )
-    checkEq(
-        "초 단위도 날짜로",
-        GroupLogic.inviteExpiryLabel("1798268862", nowMs, seoul),
-        "12월 26일까지",
-    )
-    checkEq(
-        "해가 다르면 연도 포함",
-        GroupLogic.inviteExpiryLabel(
-            java.time.LocalDateTime.of(2027, 1, 2, 12, 0)
-                .atZone(seoul).toInstant().toEpochMilli().toString(),
-            nowMs, seoul,
-        ),
-        "2027년 1월 2일까지",
-    )
-    checkEq(
-        "지난 만료는 만료됨",
-        GroupLogic.inviteExpiryLabel((nowMs - 1000L).toString(), nowMs, seoul),
-        "만료됨",
-    )
-    checkEq("null이면 문구 없음", GroupLogic.inviteExpiryLabel(null, nowMs, seoul), null)
-    checkEq(
-        "읽을 수 없으면 원본을 보여주지 않음",
-        GroupLogic.inviteExpiryLabel("not-a-date", nowMs, seoul),
-        null,
-    )
+    // --- 그룹코드 마스킹 (고정 코드, 중간 ** ) ---
+    checkEq("6자 코드는 AB**YZ", GroupLogic.maskInviteCode("ABCXYZ"), "AB**YZ")
+    checkEq("긴 코드도 앞2 뒤2만", GroupLogic.maskInviteCode("ABCDEFGH"), "AB**GH")
+    checkEq("5자 코드", GroupLogic.maskInviteCode("ABCDE"), "AB**DE")
+    checkEq("4자 코드는 더 가린다", GroupLogic.maskInviteCode("ABCD"), "A**D")
+    checkEq("3자 코드", GroupLogic.maskInviteCode("ABC"), "A**")
+    checkEq("짧은 코드는 전부 가린다", GroupLogic.maskInviteCode("AB"), "**")
+    checkEq("null 코드는 문구 없음", GroupLogic.maskInviteCode(null), null)
+    checkEq("빈 코드는 문구 없음", GroupLogic.maskInviteCode("  "), null)
+    checkEq("공백은 다듬는다", GroupLogic.maskInviteCode(" ABCXYZ "), "AB**YZ")
 
     println("---")
     println("$checks checks, $failures failures")

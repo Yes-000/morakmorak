@@ -1,7 +1,7 @@
 // 계정 탭: 로그인/회원가입/소셜 로그인, 기존 친구 관리, 개수 공유 동의,
 // 통계 동의, 내보내기/삭제, 관리자 섹션(관리자 계정일 때만 표시).
 // 로그인 없이도 앱은 쓸 수 있고, 친구 동기화만 로그인이 필요하다.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   api, clearPendingResetToken, errorMessage, loadToken, loadUser,
   pendingResetToken, socialStartUrl,
@@ -9,9 +9,15 @@ import {
 } from '../application/api';
 import { copyText } from './links';
 import { validateNickname } from './stageRules';
-import { SocialLoginButtons } from './SocialButtons';
+import { AuthProviderBadge, SocialLoginButtons } from './SocialButtons';
+
+export type AccountAuthMode = 'login' | 'register';
 
 interface Props {
+  /** 프로필 등에서 로그인/회원가입 버튼으로 들어온 경우의 초기 모드. */
+  initialAuthMode?: AccountAuthMode;
+  /** 같은 모드로 다시 눌러도 폼 모드를 다시 맞추기 위한 신호. */
+  authModeNonce?: number;
   showToast: (msg: string) => void;
   mode: string;
   todayCount: number;
@@ -28,7 +34,11 @@ export function AccountSection(props: Props) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [isRegister, setIsRegister] = useState(false);
+  const [isRegister, setIsRegister] = useState(props.initialAuthMode === 'register');
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (props.initialAuthMode) setIsRegister(props.initialAuthMode === 'register');
+  }, [props.initialAuthMode, props.authModeNonce]);
   const [busy, setBusy] = useState(false);
   const [friends, setFriends] = useState<ServerFriend[]>([]);
   const [statsConsent, setStatsConsent] = useState(false);
@@ -43,6 +53,15 @@ export function AccountSection(props: Props) {
       const r = await api.friends();
       setFriends(r.friends);
     } catch { /* 오프라인이면 무시 */ }
+  }, []);
+
+  // 설정 화면 상단에서 로그아웃하면 이 화면도 즉시 비로그인으로 맞춘다.
+  useEffect(() => {
+    const onAuthChanged = () => {
+      if (!loadToken()) { setUser(null); setIsAdmin(false); }
+    };
+    window.addEventListener('unm:auth-changed', onAuthChanged);
+    return () => window.removeEventListener('unm:auth-changed', onAuthChanged);
   }, []);
 
   useEffect(() => {
@@ -87,9 +106,21 @@ export function AccountSection(props: Props) {
     }
   };
 
+  const openAuthForm = (mode: AccountAuthMode) => {
+    setIsRegister(mode === 'register');
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const logout = async () => {
+    await api.logout();
+    setUser(null);
+    setIsAdmin(false);
+    props.showToast('로그아웃했어요.');
+  };
+
   if (!user) {
     return (
-      <div className="card settings-card">
+      <>
+      <div className="card settings-card" ref={formRef}>
 <p className="hint block">로그인 없이도 쓸 수 있어요. 실제 친구와 주고받을 때만 필요해요.</p>
         <div className="segmented" role="tablist" aria-label="로그인 또는 회원가입">
           <button type="button" className={!isRegister ? 'segment picked' : 'segment'}
@@ -97,13 +128,14 @@ export function AccountSection(props: Props) {
           <button type="button" className={isRegister ? 'segment picked' : 'segment'}
             onClick={() => setIsRegister(true)}>회원가입</button>
         </div>
+        {/* 로그인: 아이디(이메일)+비밀번호만. 닉네임은 회원가입 때만 받는다. */}
         {isRegister && (
-          <input className="text-input" placeholder="닉네임" value={name} maxLength={20}
+          <input className="text-input" placeholder="닉네임" aria-label="닉네임" value={name} maxLength={20}
             onChange={(e) => setName(e.target.value)} autoComplete="nickname" />
         )}
-        <input className="text-input" placeholder="이메일" type="email" value={email}
+        <input className="text-input" placeholder="아이디 (이메일)" aria-label="아이디 (이메일)" type="email" value={email}
           onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-        <input className="text-input" placeholder="비밀번호 (8자 이상)" type="password" value={password}
+        <input className="text-input" placeholder="비밀번호 (8자 이상)" aria-label="비밀번호" type="password" value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete={isRegister ? 'new-password' : 'current-password'} />
         <button type="button" className="primary wide" disabled={busy} onClick={submit}>
@@ -122,18 +154,42 @@ export function AccountSection(props: Props) {
           kakaoReady={Boolean(providers?.kakao)}
           googleReady={Boolean(providers?.google)}
         />
-        <button type="button" className="sub-btn wide" onClick={() => setResetOpen(!resetOpen)}>
-          비밀번호를 잊었어요 (복구 코드로 재설정)
+        <button type="button" className="sub-btn wide" aria-expanded={resetOpen}
+          onClick={() => setResetOpen(!resetOpen)}>
+          비밀번호 찾기
         </button>
         {resetOpen && (
           <>
             {pendingResetToken() ? (
               <p className="hint block">메일 링크로 들어왔어요. 새 비밀번호를 정해 주세요.</p>
             ) : (
-              <input className="text-input" placeholder="복구 코드" value={resetCode}
-                onChange={(e) => setResetCode(e.target.value)} />
+              <>
+                <input className="text-input" placeholder="아이디 (이메일)" aria-label="비밀번호 찾기 아이디 (이메일)"
+                  type="email" value={email} autoComplete="email"
+                  onChange={(e) => setEmail(e.target.value)} />
+                {providers?.emailMail ? (
+                  <button type="button" className="sub-btn wide" disabled={busy}
+                    onClick={async () => {
+                      if (!email.trim()) { props.showToast('아이디(이메일)를 먼저 입력해 주세요.'); return; }
+                      setBusy(true);
+                      try {
+                        await api.requestPasswordResetMail(email.trim());
+                        props.showToast('가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요.');
+                      } catch (e) { props.showToast(errorMessage(e)); } finally { setBusy(false); }
+                    }}>
+                    재설정 링크 메일로 받기
+                  </button>
+                ) : (
+                  <p className="hint block">
+                    메일 발송 연동 전이라 재설정 링크 메일은 아직 보낼 수 없어요.
+                    가입할 때 받은 복구 코드로 아래에서 재설정해 주세요.
+                  </p>
+                )}
+                <input className="text-input" placeholder="복구 코드" aria-label="복구 코드" value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)} />
+              </>
             )}
-            <input className="text-input" placeholder="새 비밀번호 (8자 이상)" type="password"
+            <input className="text-input" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호" type="password"
               value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
             <button type="button" className="primary wide" disabled={busy}
               onClick={async () => {
@@ -151,19 +207,6 @@ export function AccountSection(props: Props) {
               }}>
               비밀번호 재설정
             </button>
-            {providers?.emailMail && !pendingResetToken() && (
-              <button type="button" className="sub-btn wide" disabled={busy}
-                onClick={async () => {
-                  if (!email.trim()) { props.showToast('이메일을 먼저 입력해 주세요.'); return; }
-                  setBusy(true);
-                  try {
-                    await api.requestPasswordResetMail(email.trim());
-                    props.showToast('가입된 이메일이면 재설정 링크를 보냈어요. 메일함을 확인해 주세요.');
-                  } catch (e) { props.showToast(errorMessage(e)); } finally { setBusy(false); }
-                }}>
-                재설정 링크 메일로 받기
-              </button>
-            )}
           </>
         )}
         {recoveryCode && (
@@ -182,6 +225,19 @@ export function AccountSection(props: Props) {
           <a href="/terms.html" target="_blank" rel="noreferrer">이용약관</a>
         </p>
       </div>
+      {/* 계정 설정 맨 밑에도 로그인/회원가입 진입점을 둔다. */}
+      <div className="card settings-card account-auth-actions">
+        <span className="cell-label">계정</span>
+        <div className="sub-row">
+          <button type="button" className="primary" onClick={() => openAuthForm('login')}>
+            로그인
+          </button>
+          <button type="button" className="sub-btn" onClick={() => openAuthForm('register')}>
+            회원가입
+          </button>
+        </div>
+      </div>
+      </>
     );
   }
 
@@ -192,9 +248,18 @@ export function AccountSection(props: Props) {
   return (
     <>
       <div className="card settings-card">
-        <p className="hint block">
-          {user.name}{user.email ? ` · ${user.email}` : ''}
-        </p>
+        <div className="account-profile-row">
+          <p className="hint block account-identity">
+            <span>
+              {user.name}{user.email ? ` · ${user.email}` : ''}
+            </span>
+            <AuthProviderBadge provider={user.authProvider} />
+          </p>
+          <button type="button" className="sub-btn account-logout-btn"
+            onClick={() => void logout()}>
+            로그아웃
+          </button>
+        </div>
         {recoveryCode && (
           <p className="hint block">
             복구 코드: <strong>{recoveryCode}</strong>{' '}
@@ -336,19 +401,19 @@ export function AccountSection(props: Props) {
               복구 코드 재발급
             </button>
           )}
-          <button type="button" className="sub-btn"
-            onClick={async () => { await api.logout(); setUser(null); setIsAdmin(false); }}>
-            로그아웃
-          </button>
         </div>
-        <DeleteAccount user={user} showToast={props.showToast}
-          onDeleted={() => { setUser(null); setIsAdmin(false); }} />
         <p className="hint block">
           <a href="/privacy.html" target="_blank" rel="noreferrer">개인정보처리방침</a>{' · '}
           <a href="/terms.html" target="_blank" rel="noreferrer">이용약관</a>
         </p>
       </div>
       {isAdmin && <AdminSection showToast={props.showToast} />}
+      {/* 계정 삭제는 계정 화면 맨 아래에 둔다. */}
+      <div className="card settings-card account-delete-card">
+        <span className="cell-label">계정 삭제</span>
+        <DeleteAccount user={user} showToast={props.showToast}
+          onDeleted={() => { setUser(null); setIsAdmin(false); }} />
+      </div>
     </>
   );
 }

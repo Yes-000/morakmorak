@@ -9,6 +9,7 @@ import {
   globalShortcut,
   powerMonitor,
   safeStorage,
+  session,
   shell,
 } from 'electron';
 import { execFile } from 'node:child_process';
@@ -23,13 +24,22 @@ import {
   WindowAnchor,
   anchorFromBounds,
   defaultAnchor,
+  SOCIAL_AUTH_CALLBACK_URL,
   isAllowedExternalUrl,
   isAllowedNavigation,
+  isAllowedSocialLoginNavigation,
   isFullscreenCover,
+  parseSocialAuthCallback,
   pickWorkArea,
   stageWindowBounds,
 } from './windowLogic';
-import { ActivitySettings, DEFAULT_SETTINGS, DisplayInfo, MyActivity } from '../shared/types';
+import {
+  ActivitySettings,
+  DEFAULT_SETTINGS,
+  DisplayInfo,
+  MyActivity,
+  SocialLoginResult,
+} from '../shared/types';
 import { POLL_INTERVAL_MS, PollGate } from './pollGuard';
 import {
   applyStagedUpdateOnLaunch,
@@ -111,6 +121,113 @@ function writeAuthToken(token: unknown): boolean {
 }
 function clearAuthTokenFile(): void {
   try { fs.rmSync(authTokenPath(), { force: true }); } catch { /* 무시 */ }
+}
+
+// ---------- 앱 안 소셜 로그인 창 ----------
+// 외부 브라우저/웹으로 보내지 않는다. 설정 패널에서 누르면 앱 안 창이
+// 열리고, 서버가 복귀 주소(auth-callback)로 돌려보내는 1회용 코드만
+// 가로채 렌더러에 넘긴다. 복귀 페이지는 실제로 열지 않는다.
+const SOCIAL_API_BASE = 'https://morakmorak-api.minminy1346.workers.dev';
+let socialLoginWin: BrowserWindow | null = null;
+
+function openSocialLoginWindow(
+  provider: 'kakao' | 'google',
+): Promise<SocialLoginResult> {
+  if (socialLoginWin && !socialLoginWin.isDestroyed()) {
+    socialLoginWin.focus();
+    return Promise.resolve({ cancelled: true });
+  }
+  return new Promise<SocialLoginResult>((resolve) => {
+    let settled = false;
+    const finish = (result: SocialLoginResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const target = socialLoginWin;
+      socialLoginWin = null;
+      if (target && !target.isDestroyed()) target.close();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ error: 'timeout' }), 5 * 60_000);
+
+    const authWin = new BrowserWindow({
+      width: 480,
+      height: 680,
+      minWidth: 360,
+      minHeight: 520,
+      title: provider === 'kakao' ? '카카오 로그인' : 'Google 계정으로 로그인',
+      autoHideMenuBar: true,
+      parent: win ?? undefined,
+      modal: Boolean(win),
+      alwaysOnTop: true,
+      show: false,
+      webPreferences: {
+        // 무대 창 세션(CSP 헤더 주입 대상)과 분리한다. 메모리 파티션이라
+        // 앱을 끄면 제공자 쿠키도 함께 사라진다.
+        session: session.fromPartition('unm-social-login'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    socialLoginWin = authWin;
+    // Electron 토큰이 든 기본 UA는 일부 제공자가 임베디드 웹뷰로 보고
+    // 막으므로, 같은 Chromium 버전의 일반 브라우저 UA로 맞춘다.
+    const platformUa = process.platform === 'win32'
+      ? 'Windows NT 10.0; Win64; x64'
+      : process.platform === 'darwin'
+        ? 'Macintosh; Intel Mac OS X 10_15_7'
+        : 'X11; Linux x86_64';
+    authWin.webContents.setUserAgent(
+      `Mozilla/5.0 (${platformUa}) AppleWebKit/537.36 (KHTML, like Gecko) ` +
+      `Chrome/${process.versions.chrome} Safari/537.36`,
+    );
+
+    const handleUrl = (event: Electron.Event, url: string): boolean => {
+      const callback = parseSocialAuthCallback(url);
+      if (callback) {
+        event.preventDefault();
+        finish(callback);
+        return true;
+      }
+      if (!isAllowedSocialLoginNavigation(url)) {
+        event.preventDefault();
+        return true;
+      }
+      return false;
+    };
+    authWin.webContents.on('will-navigate', handleUrl);
+    authWin.webContents.on('will-redirect', handleUrl);
+    // 리다이렉트를 못 막은 경우에도 복귀 주소에 닿으면 코드만 받고 닫는다.
+    authWin.webContents.on('did-navigate', (_e, url) => {
+      const callback = parseSocialAuthCallback(url);
+      if (callback) finish(callback);
+    });
+    authWin.webContents.on('did-redirect-navigation', (_e, url) => {
+      const callback = parseSocialAuthCallback(url);
+      if (callback) finish(callback);
+    });
+    // 새 창은 열지 않고 https 주소만 같은 창에서 이어간다.
+    authWin.webContents.setWindowOpenHandler(({ url }) => {
+      const callback = parseSocialAuthCallback(url);
+      if (callback) finish(callback);
+      else if (isAllowedSocialLoginNavigation(url)) void authWin.loadURL(url);
+      return { action: 'deny' };
+    });
+    authWin.webContents.on('will-attach-webview', (event) => event.preventDefault());
+    authWin.on('closed', () => {
+      if (socialLoginWin === authWin) socialLoginWin = null;
+      finish({ cancelled: true });
+    });
+    authWin.once('ready-to-show', () => {
+      authWin.show();
+      authWin.focus();
+    });
+
+    const startUrl = `${SOCIAL_API_BASE}/auth/oauth/${provider}/start` +
+      `?redirect=${encodeURIComponent(SOCIAL_AUTH_CALLBACK_URL)}`;
+    authWin.loadURL(startUrl).catch(() => finish({ error: 'load_failed' }));
+  });
 }
 
 function settingsPath(): string {
@@ -670,12 +787,19 @@ app.whenReady().then(() => {
   ipcMain.handle('morak:clear-auth-token', (e) => {
     if (fromOwnWindow(e)) clearAuthTokenFile();
   });
+  ipcMain.handle('morak:social-login', (e, provider: unknown) => {
+    if (!fromOwnWindow(e)) return { error: 'forbidden' } satisfies SocialLoginResult;
+    if (provider !== 'kakao' && provider !== 'google') {
+      return { error: 'bad_provider' } satisfies SocialLoginResult;
+    }
+    return openSocialLoginWindow(provider);
+  });
   ipcMain.handle('morak:get-displays', () => displayInfos());
   ipcMain.handle('morak:select-display', (_e, id: unknown) =>
     typeof id === 'number' ? selectDisplay(id) : displayInfos(),
   );
   ipcMain.on('morak:open-external', (_e, url: unknown) => {
-    // 그룹 관리(웹)·소셜 로그인만 기본 브라우저로 연다.
+    // 사용자가 직접 누른 세부 링크·약관 등만 기본 브라우저로 연다. 소셜 로그인은 앱 안 창에서 한다.
     if (typeof url === 'string' && isAllowedExternalUrl(url)) {
       void shell.openExternal(url);
     }

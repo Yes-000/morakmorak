@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest package="com.morakmorak.overlay" xmlns:android="http://schemas.android.com/apk/res/android" android:versionCode="34" android:versionName="0.14.5">
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 인앱 업데이트: version.json 확인과 APK 다운로드 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 선택 기능: 활동 공유(지금 쓰는 앱 자동 감지)와 특정 앱에서
+         캐릭터 숨기기에 쓰는 현재 앱 감지. 시스템 설정에서 사용자가
+         직접 켜야 하며, 활동 공유를 켠 경우에만 활동 감지에 쓴다. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <!-- 첨부 다운로드: API 29+는 MediaStore로 권한 없이 저장하고,
+         API 28 이하에서만 공용 폴더 저장 권한이 필요하다. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!-- QUERY_ALL_PACKAGES는 선언하지 않는다. 대신 런처 앱과 홈 앱을
+         <queries>로 열어, 지금 쓰는 앱의 설치된 라벨("카카오톡" 등)을
+         그대로 읽을 수 있게 한다(과잉 권한·Play 정책 리스크 회피).
+         런처 항목이 없는 일부 앱은 라벨을 못 읽어 패키지 이름으로
+         표시될 수 있다. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
+    <application
+        android:label="모락모락"
+        android:icon="@drawable/ic_launcher"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:allowBackup="false">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 소셜 로그인 복귀 딥링크 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="morakmorak" android:host="auth" />
+            </intent-filter>
+        </activity>
+        <!-- 사진·영상 크게 보기(앱 내 재생 포함). 기록 썸네일을 누르면 뜬다. -->
+        <activity
+            android:name=".AttachmentViewerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <!-- PDF·txt 첨부 메뉴(열기·다운로드·공유) 다이얼로그 전용(투명). -->
+        <activity
+            android:name=".AttachmentMenuActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- 채팅 첨부 파일 선택 전용(투명). 오버레이 서비스가 띄운다. -->
+        <activity
+            android:name=".FilePickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="화면 가장자리 캐릭터 오버레이" />
+        </service>
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.morakmorak.overlay.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

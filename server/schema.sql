@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   mode TEXT,                       -- 통계 동의 시에만 (reduce|quit|messenger)
   stats_consent INTEGER NOT NULL DEFAULT 0,
   recovery_hash TEXT,              -- 비밀번호 복구 코드 해시
+  email_verified_at INTEGER,       -- 이메일 소유 확인 시각(NULL=미확인/소셜 전용)
   character_variant TEXT DEFAULT 'cushion', -- cushion|tteok|sprout|cloud|bun|pudding|potato|chestnut
   character_color TEXT DEFAULT '#F3E5C8',   -- #RRGGBB
   custom_character_source TEXT,            -- 적용 중인 커스텀 캐릭터 출처: 'shared' | 'mine' | NULL(프리셋)
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS identities (
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,     -- 토큰 원문은 저장하지 않는다
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT,                   -- 로그인 수단 'kakao'|'google'|'email' (구 세션은 NULL=추론)
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
@@ -51,6 +53,7 @@ CREATE TABLE IF NOT EXISTS oauth_states (
 CREATE TABLE IF NOT EXISTS exchange_codes (
   code_hash TEXT PRIMARY KEY,      -- 소셜 로그인 후 1회용 교환 코드
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT,                   -- OAuth 제공자 'kakao'|'google' (구 코드는 NULL=추론)
   expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS friendships (
@@ -75,13 +78,14 @@ CREATE TABLE IF NOT EXISTS counts (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (owner_id, date)
 );
--- 그룹: 정원 5명(방장 포함). 초대 코드는 해시만 저장하고 7일 만료.
+-- 그룹: 정원 5명(방장 포함). 그룹코드는 그룹마다 고정(만료 없음).
 CREATE TABLE IF NOT EXISTS groups (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   owner_id TEXT NOT NULL REFERENCES users(id), -- 승계/삭제는 worker가 처리(계정 삭제 시 CASCADE로 그룹이 사라지지 않게)
-  invite_code_hash TEXT,           -- sha256(정규화 코드 + PEPPER), 평문 미저장, 폐기 시 NULL
-  invite_expires_at INTEGER,
+  invite_code_hash TEXT,           -- sha256(정규화 코드 + PEPPER), 가입 조회용
+  invite_code_plain TEXT,          -- 고정 그룹코드 평문(멤버에게만 응답). 구 그룹은 NULL→목록 조회 시 1회 백필
+  invite_expires_at INTEGER,       -- 구버전 잔존 컬럼(항상 NULL, 만료 검사 없음)
   client_request_id TEXT,          -- 생성 멱등 키(클라이언트 발급). 키 없는 구버전은 NULL
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -182,11 +186,22 @@ CREATE TABLE IF NOT EXISTS notices (
   created_at INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
 );
+-- 기록 백업: data는 AES-256-GCM 암호문(enc:v1:iv:ct)만 저장한다.
+-- 구버전 평문 행은 조회 시점에 암호문으로 지연 마이그레이션된다(worker).
 CREATE TABLE IF NOT EXISTS backups (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   data TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+-- 이메일 인증/비밀번호 재설정 1회용 토큰(해시만 저장, purpose별 최신 1개만 유효)
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL,           -- 'verify' | 'reset'
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose);
 CREATE TABLE IF NOT EXISTS error_daily (
   date TEXT NOT NULL,
   code TEXT NOT NULL,

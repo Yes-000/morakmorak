@@ -30,8 +30,8 @@ export type CharacterKind =
   | 'jelly'
   | 'cottoncandy';
 export type BubbleTheme = 'cream' | 'mint' | 'sky' | 'rose' | 'ink';
-/** 패널 테마. system이면 OS 설정을 따른다 */
-export type ThemeMode = 'system' | 'light' | 'dark';
+/** 패널 테마. 기본은 밝게(light)이고 설정에서 밝게/어둡게만 고른다 */
+export type ThemeMode = 'light' | 'dark';
 export type StageEdge = 'bottom' | 'top';
 /** 수동으로 고른 상태 값. 유효 상태 결정은 shared/presence.ts 참고 */
 export type ManualPresence = PresenceState;
@@ -118,7 +118,7 @@ export interface DesktopSettings {
   quiet: boolean;
   /** 가림 모드: 개수 행·발자국·개수 칩을 숨기고 페이스메이커도 기본으로 숨긴다 */
   conceal: boolean;
-  /** 테마 선택(시스템/라이트/다크). 실제 적용은 렌더러가 OS 설정과 함께 판정한다 */
+  /** 테마 선택(밝게/어둡게). 기본은 밝게다 */
   themeMode: ThemeMode;
   /** 구버전 호환용 파생값(themeMode==='dark'). 새 코드는 themeMode를 쓴다 */
   darkMode: boolean;
@@ -167,7 +167,7 @@ export function defaultDesktopSettings(): DesktopSettings {
     awayMinutes: 5,
     quiet: false,
     conceal: false,
-    themeMode: 'system',
+    themeMode: 'light',
     darkMode: false,
     showSteam: true,
     presenceMode: 'auto',
@@ -234,12 +234,16 @@ export function normalizeDesktopSettings(raw: unknown): DesktopSettings {
     typeof r.activeGroupId === 'string' && groups.some((g) => g.id === r.activeGroupId)
       ? r.activeGroupId
       : groups[0].id;
-  // themeMode가 없는 구버전은 기존 darkMode 선택을 그대로 이어받는다
-  // (켜져 있었으면 다크, 꺼져 있었으면 라이트로 고정해 화면이 갑자기 바뀌지 않게).
+  // 밝게/어둡게만 남긴다. 구버전 'system'은 기본인 밝게로 옮기고,
+  // themeMode가 없는 더 오래된 값은 기존 darkMode 선택을 이어받는다.
   const themeMode = oneOf(
     r.themeMode,
-    ['system', 'light', 'dark'],
-    bool(r.darkMode, false) ? 'dark' : 'light',
+    ['light', 'dark'],
+    r.themeMode === 'system'
+      ? 'light'
+      : bool(r.darkMode, false)
+        ? 'dark'
+        : 'light',
   );
 
   return {
@@ -310,8 +314,7 @@ export function stageMemberIds(
   return members.slice(0, 6);
 }
 
-/** 테마 선택 + OS 다크 여부로 실제 적용 테마를 정한다. */
-export function resolveTheme(mode: ThemeMode, systemDark: boolean): 'light' | 'dark' {
-  if (mode === 'system') return systemDark ? 'dark' : 'light';
+/** 실제 적용 테마. 선택값이 곧 적용값이다(기본 밝게). */
+export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
   return mode;
 }

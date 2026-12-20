@@ -27,7 +27,7 @@ internal object UiTheme {
     var dark: Boolean = false
         private set
 
-    /** 설정(시스템/라이트/다크)과 기기 구성으로 다크 여부를 정한다. */
+    /** 설정(밝게 기본/어둡게)으로 다크 여부를 정한다. */
     fun applyTheme(ctx: Context) {
         val systemDark =
             (ctx.resources.configuration.uiMode and
@@ -72,6 +72,25 @@ internal object UiTheme {
     val ON_SELECTED: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF2B2139.toInt())
     val INPUT_BG: Int get() = pick(0xFFFFFCF7.toInt(), 0xFF2C2836.toInt())
     val INPUT_BORDER: Int get() = pick(0xFFC4B49C.toInt(), 0xFF6D5F88.toInt())
+
+    // 스위치(꺼짐 썸·트랙): 밝은색 하드코딩이 어둡게에서 튀지 않게 테마로 고른다.
+    val SWITCH_THUMB_OFF: Int get() = pick(0xFFB8A88F.toInt(), 0xFF8A7D9E.toInt())
+    val SWITCH_TRACK_ON: Int get() = pick(0xFFC9B8E2.toInt(), 0xFF50426A.toInt())
+    val SWITCH_TRACK_OFF: Int get() = pick(0xFFD8CBB8.toInt(), 0xFF423A55.toInt())
+
+    /**
+     * 액티비티 기본 테마: 밝게/어둡게 선택을 따른다. 매니페스트 테마가
+     * 어두운 기본값이라, 색을 지정하지 않은 제목·본문이 밝은 배경에서
+     * 흰 글자로 사라지던 문제를 막는다. onCreate 맨 앞에서 setTheme한다.
+     */
+    fun activityThemeRes(): Int =
+        if (dark) android.R.style.Theme_Material_NoActionBar
+        else android.R.style.Theme_Material_Light_NoActionBar
+
+    /** 다이얼로그 테마: 앱 테마(밝게/어둡게)를 그대로 따른다. */
+    fun dialogThemeRes(): Int =
+        if (dark) android.R.style.Theme_Material_Dialog_Alert
+        else android.R.style.Theme_Material_Light_Dialog_Alert
 
     /**
      * 글자 크기 배율을 뷰 트리 전체에 곱한다. TextView 기본 단위가

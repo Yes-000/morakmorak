@@ -227,9 +227,45 @@ export function isAllowedNavigation(url: string, devUrl: string | undefined): bo
 }
 
 
+/** 앱 안 소셜 로그인 창이 복귀를 감지하는 주소(서버 allowlist와 같다). */
+export const SOCIAL_AUTH_CALLBACK_URL = 'https://morakmorak.pages.dev/auth-callback';
+
+/**
+ * 소셜 로그인 복귀 주소 판정. 복귀 주소면 1회용 코드 또는 오류를 뽑고,
+ * 아니면 null이다. 호스트가 비슷한 가짜 주소는 복귀가 아니다.
+ */
+export function parseSocialAuthCallback(
+  url: string,
+): { code: string } | { error: string } | null {
+  try {
+    const target = new URL(url);
+    const callback = new URL(SOCIAL_AUTH_CALLBACK_URL);
+    if (target.origin !== callback.origin || target.pathname !== callback.pathname) {
+      return null;
+    }
+    const code = target.searchParams.get('code');
+    if (code) return { code };
+    const error = target.searchParams.get('login_error');
+    return { error: error || 'unknown' };
+  } catch {
+    return null;
+  }
+}
+
+/** 앱 안 소셜 로그인 창 탐색 허용: https만(제공자·서버 경유). */
+export function isAllowedSocialLoginNavigation(url: string): boolean {
+  try {
+    const target = new URL(url);
+    return target.protocol === 'https:' && !target.username && !target.password;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 기본 브라우저로 열어도 되는 외부 주소.
- * - UnM 웹·API(그룹 관리·소셜 로그인)는 https만 허용한다.
+ * - 세부 활동 링크 등 사용자가 직접 누른 주소는 https/http만 허용한다.
+ *   (소셜 로그인은 외부 브라우저로 보내지 않고 앱 안 창에서 한다.)
  * - 세부 활동 링크(상대가 보던 영상·듣던 곡)는 사용자가 직접 눌렀을
  *   때만 열리며, http/https이면서 자격증명이 없는 주소만 허용한다.
  *   javascript: 같은 위험한 스킴은 열지 않는다.

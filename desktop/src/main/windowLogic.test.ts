@@ -9,6 +9,8 @@ import {
   defaultAnchor,
   isAllowedExternalUrl,
   isAllowedNavigation,
+  isAllowedSocialLoginNavigation,
+  parseSocialAuthCallback,
   isFullscreenCover,
   pickWorkArea,
   stageWindowBounds,
@@ -203,5 +205,37 @@ describe('외부 브라우저 허용 목록', () => {
     expect(isAllowedExternalUrl('https://user:pw@example.com/')).toBe(false);
     expect(isAllowedExternalUrl('file:///etc/passwd')).toBe(false);
     expect(isAllowedExternalUrl('not-a-url')).toBe(false);
+  });
+});
+
+describe('앱 안 소셜 로그인 복귀 판정', () => {
+  it('복귀 주소에서 1회용 코드와 오류를 뽑는다', () => {
+    expect(parseSocialAuthCallback(
+      'https://morakmorak.pages.dev/auth-callback?code=abc123',
+    )).toEqual({ code: 'abc123' });
+    expect(parseSocialAuthCallback(
+      'https://morakmorak.pages.dev/auth-callback?login_error=access_denied',
+    )).toEqual({ error: 'access_denied' });
+    expect(parseSocialAuthCallback('https://morakmorak.pages.dev/auth-callback'))
+      .toEqual({ error: 'unknown' });
+  });
+
+  it('비슷한 가짜 주소와 제공자 페이지는 복귀가 아니다', () => {
+    expect(parseSocialAuthCallback(
+      'https://morakmorak.pages.dev.evil.com/auth-callback?code=abc',
+    )).toBeNull();
+    expect(parseSocialAuthCallback(
+      'https://morakmorak.pages.dev/auth-callback/extra?code=abc',
+    )).toBeNull();
+    expect(parseSocialAuthCallback('https://kauth.kakao.com/oauth/authorize')).toBeNull();
+    expect(parseSocialAuthCallback('not a url')).toBeNull();
+  });
+
+  it('로그인 창 탐색은 https만 허용한다', () => {
+    expect(isAllowedSocialLoginNavigation('https://accounts.google.com/')).toBe(true);
+    expect(isAllowedSocialLoginNavigation('https://kauth.kakao.com/')).toBe(true);
+    expect(isAllowedSocialLoginNavigation('http://accounts.google.com/')).toBe(false);
+    expect(isAllowedSocialLoginNavigation('javascript:alert(1)')).toBe(false);
+    expect(isAllowedSocialLoginNavigation('https://user:pw@example.com/')).toBe(false);
   });
 });

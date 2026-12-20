@@ -104,6 +104,13 @@ for (const sql of [
   'ALTER TABLE shared_characters ADD COLUMN moderation_note TEXT',
   'ALTER TABLE shared_characters ADD COLUMN reviewed_by TEXT',
   'ALTER TABLE shared_characters ADD COLUMN reviewed_at INTEGER',
+  // 로그인 수단 표시 + 고정 그룹코드(2026-12-20). 전부 멱등: 이미 있으면 오류 무시.
+  // sessions.provider가 NULL인 구 세션은 worker가 pw_hash/identity로 추론한다.
+  'ALTER TABLE sessions ADD COLUMN provider TEXT',
+  'ALTER TABLE exchange_codes ADD COLUMN provider TEXT',
+  // invite_code_plain이 NULL인 구 그룹은 목록 조회 시 worker가 한 번만
+  // 새 고정 코드를 생성해 plain+hash를 채우고 만료를 제거한다.
+  'ALTER TABLE groups ADD COLUMN invite_code_plain TEXT',
 ]) { try { await cloudflare.request({method:'POST', path:'/accounts/' + accountId + '/d1/database/32c7afbf-2913-4203-a013-88efaf326615/query', body:{sql}}); } catch(e) {} }
 const d1 = await cloudflare.request({method:'POST',
   path:\`/accounts/\${accountId}/d1/database/${D1_ID}/query\`, body:{sql: schema}});

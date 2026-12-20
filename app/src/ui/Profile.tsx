@@ -9,6 +9,7 @@ import { PRESENCE_LABEL, type Prefs, type Presence } from './prefs';
 import { MODE_LABEL, type QuitMode } from '../domain/model';
 import { validateNickname } from './stageRules';
 import { errorMessage, type AuthUser } from '../application/api';
+import { AuthProviderBadge } from './SocialButtons';
 import { todaySummary } from './mainTabs';
 import type { AppliedCustomCharacter } from '../domain/customCharacter';
 
@@ -29,7 +30,7 @@ export interface ProfileProps {
   onSaveNickname: (name: string) => Promise<string>;
   onOpenCharacters: () => void;
   onOpenSettings: () => void;
-  onOpenAccount: () => void;
+  onOpenAccount: (mode?: 'login' | 'register') => void;
   onOpenRecord: () => void;
   onLogout: () => Promise<void>;
   onNotice: (msg: string) => void;
@@ -184,17 +185,20 @@ export function Profile(props: ProfileProps) {
         <span className="cell-label">계정</span>
         {props.authUser ? (
           <>
-            <p className="profile-account">
-              {props.authUser.name}
-              {props.authUser.email ? ` · ${props.authUser.email}` : ''}
+            <p className="profile-account account-identity">
+              <span>
+                {props.authUser.name}
+                {props.authUser.email ? ` · ${props.authUser.email}` : ''}
+              </span>
+              <AuthProviderBadge provider={props.authUser.authProvider} />
             </p>
             <div className="sub-row">
-              <button type="button" className="sub-btn" onClick={props.onOpenAccount}>
+              <button type="button" className="sub-btn" onClick={() => props.onOpenAccount()}>
                 계정 관리
               </button>
               <button
                 type="button"
-                className="sub-btn danger"
+                className="primary"
                 disabled={loggingOut}
                 onClick={async () => {
                   setLoggingOut(true);
@@ -212,9 +216,14 @@ export function Profile(props: ProfileProps) {
         ) : (
           <>
             <p className="hint block">로그인 없이도 쓸 수 있어요. 실제 친구와 주고받을 때만 필요해요.</p>
-            <button type="button" className="primary wide" onClick={props.onOpenAccount}>
-              로그인
-            </button>
+            <div className="sub-row">
+              <button type="button" className="primary" onClick={() => props.onOpenAccount('login')}>
+                로그인
+              </button>
+              <button type="button" className="sub-btn" onClick={() => props.onOpenAccount('register')}>
+                회원가입
+              </button>
+            </div>
           </>
         )}
       </div>

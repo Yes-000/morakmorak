@@ -822,17 +822,8 @@ export function App() {
     }
   }, []);
 
-  // 테마: 시스템이면 OS 설정을 따르고, 바뀌면 바로 반영한다.
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-  const resolvedTheme = resolveTheme(ui.themeMode, systemDark);
+  // 테마: 기본 밝게, 설정에서 밝게/어둡게만 고른다(OS 설정은 따르지 않는다).
+  const resolvedTheme = resolveTheme(ui.themeMode);
 
   // 활동 공유 서버 동기화(2단계): 상위 기본 꺼짐, 세부 눈 토글 기본
   // 켜짐. 상위를 켠 경우에만 문구를 보내고, 세부는 눈이 뜬 경우에만

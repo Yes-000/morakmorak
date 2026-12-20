@@ -149,14 +149,12 @@ class OverlayService : Service() {
     // 안에서 만들기·가입·목록·표시·삭제를 끝낸다. 목록은 캐시로 먼저
     // 보여주고, 변경은 낙관적으로 반영한 뒤 실패하면 되돌린다.
     private var overlayGroups: List<MorakGroup> = emptyList()
-    private var groupPanelExpanded = false
+    /** 그룹 탭 본문. 탭이 열려 있을 때만 있고, 접힘 없이 항상 보인다. */
     private var groupPanelBody: LinearLayout? = null
-    private var groupPanelScroll: ScrollView? = null
-    private var groupPanelChevron: LineIconView? = null
     /** 그룹 입력칸에 포커스가 있는 동안은 폴링 재렌더로 입력을 끊지 않는다. */
     private var groupPanelEditing = false
     private var groupPanelMessage: String? = null
-    /** 생성·재발급 직후 인라인으로 보여주는 그룹코드(그룹명 to 코드). 저장하지 않는다. */
+    /** 생성 직후 인라인으로 보여주는 그룹코드(그룹명 to 코드). 저장하지 않는다. */
     private var groupCodeNotice: Pair<String, String>? = null
     private var overlayCreateDraft = ""
     private var overlayJoinDraft = ""
@@ -167,6 +165,18 @@ class OverlayService : Service() {
     private val overlayPendingGroupIds = mutableSetOf<String>()
     /** 삭제·나가기 2단계 확인 중인 그룹 id. */
     private var overlayConfirmGroupId: String? = null
+    /** 패널 맨 아래 계정 삭제 2단계 확인 중인지와 비밀번호 초안. */
+    private var panelDeleteConfirm = false
+    /** 패널 로그인 폼 초안(재그림에도 이메일·닉네임·모드를 유지). */
+    private var panelAuthRegister = false
+    private var panelAuthEmailDraft = ""
+    private var panelAuthNickDraft = ""
+    private var panelAccountForm: AccountForm? = null
+    /** 가입 직후 복구 코드 안내(패널 계정 칸에 보여준다). */
+    private var panelRecoveryCode: String? = null
+    private var lastKnownLoggedIn = false
+    private var panelDeletePasswordDraft = ""
+    private var accountProviderRefreshTried = false
     private var tickCount = 0
     private var tickScheduled = false
 
@@ -454,9 +464,19 @@ class OverlayService : Service() {
             refreshVisibility()
             syncQuitUi()
             wakeTick()
+            // 앱에서 로그인/로그아웃이 바뀌었으면 열린 패널도 맞춘다.
+            val loggedInNow = Auth.loadUser(this) != null
+            if (loggedInNow != lastKnownLoggedIn) {
+                lastKnownLoggedIn = loggedInNow
+                if (settingsContent != null) rebuildSettingsContent()
+            }
         }
         // 프로필 탭의 설정 진입: 방금 띄운 경우에도 캐릭터 생성 뒤에 연다.
-        if (intent?.action == ACTION_OPEN_SETTINGS) openSettings()
+        if (intent?.action == ACTION_OPEN_SETTINGS) {
+            val tab = intent.getStringExtra(EXTRA_SETTINGS_TAB)
+                ?.let { runCatching { SettingsTab.valueOf(it) }.getOrNull() }
+            openSettings(tab)
+        }
         return START_STICKY
     }
 
@@ -901,7 +921,7 @@ class OverlayService : Service() {
         )
         syncGroupActors(merged, myId, fromServer = true)
         // 입력 중이거나 바뀐 게 없으면 다시 그리지 않는다(포커스·스크롤 유지).
-        if (groupPanelExpanded && !groupPanelEditing &&
+        if (groupPanelBody != null && !groupPanelEditing &&
             (merged != local || hadPanelMessage)
         ) {
             renderGroupPanelBody()
@@ -913,7 +933,7 @@ class OverlayService : Service() {
         val me = Auth.loadUser(this) ?: run {
             overlayGroups = emptyList()
             syncGroupActors(emptyList(), null)
-            if (groupPanelExpanded) renderGroupPanelBody()
+            if (groupPanelBody != null) renderGroupPanelBody()
             return
         }
         if (groupFetchInFlight) return
@@ -932,7 +952,7 @@ class OverlayService : Service() {
                 // 오프라인이면 캐시로 띄운 마지막 상태를 그대로 둔다.
                 handler.post {
                     groupFetchInFlight = false
-                    if (running && forPanel && groupPanelExpanded) {
+                    if (running && forPanel && groupPanelBody != null) {
                         groupPanelMessage =
                             "최신 목록을 받지 못했어요. 마지막 상태를 보여줘요."
                         renderGroupPanelBody()
@@ -3158,7 +3178,7 @@ class OverlayService : Service() {
             if (detailShare) "세부 활동 숨기기" else "세부 활동 보이기"
         btn.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(if (detailShare) 0xFFEAE4F2.toInt() else 0xFFEFE7DD.toInt())
+            setColor(if (detailShare) UiTheme.SOFT else UiTheme.UNSELECTED)
         }
         btn.invalidate()
         }
@@ -4047,7 +4067,7 @@ class OverlayService : Service() {
 
     // ---------- 설정 패널 인라인 그룹 관리 ----------
     // 그룹 카드에서 앱(MainActivity)으로 튕기지 않는다. 만들기·가입·목록·
-    // 표시 토글·삭제(나가기)·코드 재발급을 패널 안에서 끝내고, 변경은
+    // 표시 토글·삭제(나가기)·그룹코드 복사를 패널 안에서 끝내고, 변경은
     // 캐시 기반 낙관적 업데이트로 즉시 반영한 뒤 실패하면 되돌린다.
     // 앱에서 시작한 그룹 작업은 기존처럼 앱 안에서 완료된다.
 
@@ -4172,7 +4192,7 @@ class OverlayService : Service() {
         textSize = 13.5f
         minHeight = dp(36)
         setPadding(dp(12), dp(4), dp(12), dp(4))
-        setHintTextColor(0xFFA79C8F.toInt())
+        setHintTextColor(UiTheme.MUTED)
         background = with(UiTheme) {
             shadowBg(UiTheme.INPUT_BG, UiTheme.INPUT_BORDER, 14, 1, 2)
         }
@@ -4201,8 +4221,9 @@ class OverlayService : Service() {
     }
 
     /**
-     * 그룹 진입 카드. 누르면 앱으로 이동하지 않고 카드 안에서 펼쳐진다.
-     * 펼친 영역은 자체 스크롤(최대 높이 제한)이라 탭 내용을 밀어내지 않는다.
+     * 그룹 카드. 접힘/드롭다운 없이 본문이 항상 보이고, 만들기·가입이
+     * 본문 위쪽에 있어 스크롤 없이 바로 닿는다. 내부 스크롤은 두지
+     * 않고 패널 스크롤이 전체를 굴린다.
      */
     private fun groupEntryCard(): LinearLayout {
         val me = Auth.loadUser(this)
@@ -4224,9 +4245,6 @@ class OverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(2), 0, dp(2))
-            isClickable = true
-            isFocusable = true
-            contentDescription = "그룹 만들기·가입·표시"
         }
         headerRow.addView(
             LineIconView(this, LineIcon.USERS, UiTheme.ACCENT),
@@ -4240,69 +4258,22 @@ class OverlayService : Service() {
                 textSize = 14f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTextColor(UiTheme.ACCENT)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
-        val chevron = LineIconView(
-            this,
-            if (groupPanelExpanded) LineIcon.CHEVRON_DOWN else LineIcon.CHEVRON_RIGHT,
-            UiTheme.ACCENT,
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-                setMargins(dp(10), 0, dp(2), 0)
-            }
-        }
-        headerRow.addView(chevron)
         card.addView(headerRow)
-
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(6), 0, dp(8))
-        }
-        // 펼친 그룹 영역만 따로 스크롤한다. 낮은 화면에서도 탭이
-        // 밀려나지 않게 화면 높이의 45%를 넘지 않는다.
-        val bodyMaxH = minOf(
-            dp(340),
-            (screenH * 0.45f).toInt().coerceAtLeast(dp(180)),
-        )
-        val bodyScroll = object : ScrollView(this) {
-            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-                super.onMeasure(
-                    widthSpec,
-                    MeasureSpec.makeMeasureSpec(bodyMaxH, MeasureSpec.AT_MOST),
-                )
-            }
-        }.apply {
             clipChildren = true
             clipToPadding = true
-            isVerticalScrollBarEnabled = true
-            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            visibility = if (groupPanelExpanded) View.VISIBLE else View.GONE
-            addView(
-                body,
-                android.view.ViewGroup.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                ),
-            )
         }
-        card.addView(bodyScroll)
+        card.addView(body)
         groupPanelBody = body
-        groupPanelScroll = bodyScroll
-        groupPanelChevron = chevron
-        headerRow.setOnClickListener {
-            groupPanelExpanded = !groupPanelExpanded
-            chevron.icon = if (groupPanelExpanded) LineIcon.CHEVRON_DOWN else LineIcon.CHEVRON_RIGHT
-            bodyScroll.visibility =
-                if (groupPanelExpanded) View.VISIBLE else View.GONE
-            if (groupPanelExpanded) {
-                // 캐시로 먼저 보여주고 최신 목록은 뒤에서 받아 합친다.
-                renderGroupPanelBody()
-                fetchGroupsAsync(forPanel = true)
-            }
-        }
-        if (groupPanelExpanded) renderGroupPanelBody()
+        renderGroupPanelBody()
         card.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -4310,131 +4281,8 @@ class OverlayService : Service() {
         return card
     }
 
-    /**
-     * 펼친 그룹 카드 본문을 현재 로컬 상태로 다시 그린다.
-     * 스크롤 위치는 유지하고, 그룹코드를 새로 보여줄 때만 맨 위로 올린다.
-     */
-    private fun renderGroupPanelBody(scrollToTop: Boolean = false) {
-        val body = groupPanelBody ?: return
-        val savedScrollY = groupPanelScroll?.scrollY ?: 0
-        groupPanelEditing = false
-        body.removeAllViews()
-        val me = Auth.loadUser(this)
-        if (me == null) {
-            body.addView(noteText(
-                "로그인하면 그룹을 만들고 친구 캐릭터를 띄울 수 있어요. " +
-                    "로그인은 앱 프로필 탭에서 해 주세요.",
-            ))
-            body.addView(groupStartGuide(loggedIn = false))
-            wrapSettingsText(body)
-            UiTheme.applyTextScale(body, Prefs.textScale(this))
-            return
-        }
-        // 상태 줄 + 새로고침
-        val statusRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(2), 0, dp(8))
-        }
-        val visible = GroupLogic.visibleCount(overlayGroups)
-        statusRow.addView(
-            TextView(this).apply {
-                text = groupPanelMessage ?: if (overlayGroups.isEmpty()) {
-                    "아직 그룹이 없어요. 만들거나 그룹코드로 가입해 보세요."
-                } else {
-                    "그룹 ${overlayGroups.size}개 · 표시 중 " +
-                        "$visible/${GroupLogic.MAX_VISIBLE_GROUPS}개"
-                }
-                textSize = 13f
-                setTextColor(UiTheme.ACCENT)
-                setLineSpacing(0f, 1.35f)
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        statusRow.addView(
-            overlayPillButton("새로고침") {
-                groupPanelMessage = "그룹 목록을 불러오는 중"
-                renderGroupPanelBody()
-                fetchGroupsAsync(forPanel = true)
-            },
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(dp(10), 0, 0, 0) },
-        )
-        body.addView(statusRow)
-        if (overlayGroups.isEmpty()) {
-            body.addView(groupStartGuide(loggedIn = true))
-        }
-
-        // 생성·재발급 직후 그룹코드: 패널 안에서 보여주고 바로 복사한다.
-        groupCodeNotice?.let { (groupName, code) ->
-            val notice = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                with(UiTheme) {
-                    asCard(UiTheme.SELECTED_TINT, radiusDp = 14, elevationDp = 2f)
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { setMargins(0, 0, 0, dp(12)) }
-            }
-            notice.addView(TextView(this).apply {
-                text = "3단계 · \"$groupName\" 그룹코드를 친구에게 보내요"
-                textSize = 13f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(UiTheme.ACCENT)
-            })
-            notice.addView(TextView(this).apply {
-                text = code
-                textSize = 20f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(UiTheme.TEXT)
-                setTextIsSelectable(true)
-                setPadding(0, dp(3), 0, dp(1))
-            })
-            notice.addView(TextView(this).apply {
-                text = "복사해서 친구에게 보내 주세요. 친구가 로그인한 뒤 그룹 화면의 " +
-                    "\"그룹코드로 가입하기\"에 입력하면 옆자리에 앉아요. " +
-                    "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. 이 코드는 지금만 보여요."
-                textSize = 12f
-                setTextColor(UiTheme.MUTED)
-                setPadding(0, 0, 0, dp(10))
-            })
-            val noticeRow = ChipFlowLayout(this)
-            noticeRow.addView(
-                overlayPillButton("코드 복사해 보내기", primary = true) {
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(
-                            ClipData.newPlainText(
-                                "UnM 그룹코드",
-                                "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
-                                    "앱에서 로그인한 뒤 그룹 화면의 " +
-                                    "\"그룹코드로 가입하기\"에 이 코드를 입력해 주세요.",
-                            ),
-                        )
-                    Toast.makeText(
-                        this@OverlayService,
-                        "그룹코드와 안내 문구를 복사했어요",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
-            )
-            noticeRow.addView(
-                overlayPillButton("닫기") {
-                    groupCodeNotice = null
-                    renderGroupPanelBody()
-                },
-            )
-            notice.addView(noticeRow)
-            body.addView(notice)
-        }
-
-        overlayGroups.forEach { group ->
-            body.addView(overlayGroupCard(group, me.id))
-        }
-
+    /** 만들기·그룹코드 가입 행. 접힘 밖에 항상 보이게 본문 위쪽에 둔다. */
+    private fun addGroupCreateJoin(body: LinearLayout) {
         // 만들기
         body.addView(TextView(this).apply {
             text = "새 그룹 만들기"
@@ -4497,14 +4345,154 @@ class OverlayService : Service() {
             ) { joinOverlayGroup() },
         )
         body.addView(joinRow)
+    }
+
+    /**
+     * 그룹 카드 본문을 현재 로컬 상태로 다시 그린다.
+     * 만들기·가입을 위쪽에 두고, 그룹코드를 새로 보여줄 때만
+     * 패널 스크롤을 맨 위로 올린다.
+     */
+    private fun renderGroupPanelBody(scrollToTop: Boolean = false) {
+        val body = groupPanelBody ?: return
+        groupPanelEditing = false
+        body.removeAllViews()
+        val me = Auth.loadUser(this)
+        if (me == null) {
+            body.addView(noteText(
+                "로그인하면 그룹을 만들고 친구 캐릭터를 띄울 수 있어요. " +
+                    "로그인은 프로필 탭에서 해 주세요.",
+            ))
+            addGroupCreateJoin(body)
+            val guide = groupStartGuide(loggedIn = false)
+            (guide.layoutParams as? LinearLayout.LayoutParams)
+                ?.setMargins(0, dp(12), 0, dp(10))
+            body.addView(guide)
+            wrapSettingsText(body)
+            UiTheme.applyTextScale(body, Prefs.textScale(this))
+            return
+        }
+        // 상태 줄 + 새로고침
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(8))
+        }
+        val visible = GroupLogic.visibleCount(overlayGroups)
+        statusRow.addView(
+            TextView(this).apply {
+                text = groupPanelMessage ?: if (overlayGroups.isEmpty()) {
+                    "아직 그룹이 없어요. 만들거나 그룹코드로 가입해 보세요."
+                } else {
+                    "그룹 ${overlayGroups.size}개 · 표시 중 " +
+                        "$visible/${GroupLogic.MAX_VISIBLE_GROUPS}개"
+                }
+                textSize = 13f
+                setTextColor(UiTheme.ACCENT)
+                setLineSpacing(0f, 1.35f)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        statusRow.addView(
+            overlayPillButton("새로고침") {
+                groupPanelMessage = "그룹 목록을 불러오는 중"
+                renderGroupPanelBody()
+                fetchGroupsAsync(forPanel = true)
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(dp(10), 0, 0, 0) },
+        )
+        body.addView(statusRow)
+        // 생성 직후 그룹코드: 패널 안에서 보여주고 바로 복사한다.
+        groupCodeNotice?.let { (groupName, code) ->
+            val notice = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                with(UiTheme) {
+                    asCard(UiTheme.SELECTED_TINT, radiusDp = 14, elevationDp = 2f)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, 0, 0, dp(12)) }
+            }
+            notice.addView(TextView(this).apply {
+                text = "3단계 · \"$groupName\" 그룹코드를 친구에게 보내요"
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(UiTheme.ACCENT)
+            })
+            notice.addView(TextView(this).apply {
+                text = code
+                textSize = 20f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(UiTheme.TEXT)
+                setTextIsSelectable(true)
+                setPadding(0, dp(3), 0, dp(1))
+            })
+            notice.addView(TextView(this).apply {
+                text = "복사해서 친구에게 보내 주세요. 친구가 로그인한 뒤 그룹 화면의 " +
+                    "\"그룹코드로 가입하기\"에 입력하면 옆자리에 앉아요. " +
+                    "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. " +
+                    "코드는 바뀌지 않아 그룹 카드에서 언제든 다시 복사할 수 있어요."
+                textSize = 12f
+                setTextColor(UiTheme.MUTED)
+                setPadding(0, 0, 0, dp(10))
+            })
+            val noticeRow = ChipFlowLayout(this)
+            noticeRow.addView(
+                overlayPillButton("코드 복사해 보내기", primary = true) {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(
+                            ClipData.newPlainText(
+                                "UnM 그룹코드",
+                                "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
+                                    "앱에서 로그인한 뒤 그룹 화면의 " +
+                                    "\"그룹코드로 가입하기\"에 이 코드를 입력해 주세요.",
+                            ),
+                        )
+                    Toast.makeText(
+                        this@OverlayService,
+                        "그룹코드와 안내 문구를 복사했어요",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+            noticeRow.addView(
+                overlayPillButton("닫기") {
+                    groupCodeNotice = null
+                    renderGroupPanelBody()
+                },
+            )
+            notice.addView(noticeRow)
+            body.addView(notice)
+        }
+
+        addGroupCreateJoin(body)
+        if (overlayGroups.isEmpty()) {
+            val guide = groupStartGuide(loggedIn = true)
+            (guide.layoutParams as? LinearLayout.LayoutParams)
+                ?.setMargins(0, dp(12), 0, dp(10))
+            body.addView(guide)
+        }
+        overlayGroups.forEachIndexed { index, group ->
+            val groupCard = overlayGroupCard(group, me.id)
+            if (index == 0) {
+                (groupCard.layoutParams as? LinearLayout.LayoutParams)
+                    ?.setMargins(0, dp(12), 0, dp(12))
+            }
+            body.addView(groupCard)
+        }
+
         wrapSettingsText(body)
         UiTheme.applyTextScale(body, Prefs.textScale(this))
-        groupPanelScroll?.post {
-            groupPanelScroll?.scrollTo(0, if (scrollToTop) 0 else savedScrollY)
+        if (scrollToTop) {
+            settingsScroll?.post { settingsScroll?.scrollTo(0, 0) }
         }
     }
 
-    /** 패널 안 그룹 카드 한 개: 표시 토글·코드 재발급·삭제/나가기까지 인라인. */
+    /** 패널 안 그룹 카드 한 개: 그룹코드 복사·표시 토글·삭제/나가기까지 인라인. */
     private fun overlayGroupCard(group: MorakGroup, myId: String): LinearLayout {
         val isOwner = group.isOwner || group.ownerId == myId
         val pending = group.id in overlayPendingGroupIds
@@ -4529,17 +4517,66 @@ class OverlayService : Service() {
         card.addView(TextView(this).apply {
             val capacity =
                 if (group.capacity > 0) group.capacity else GroupLogic.CAPACITY
-            val expiry = GroupLogic.inviteExpiryLabel(group.inviteExpiresAt)
-            text = if (temp) {
-                "만드는 중"
-            } else {
-                "${group.memberCount}/${capacity}명" +
-                    (expiry?.let { " · 그룹코드 $it" } ?: "")
-            }
+            text = if (temp) "만드는 중" else "${group.memberCount}/${capacity}명"
             textSize = 12.5f
             setTextColor(UiTheme.MUTED)
             setPadding(0, dp(4), 0, 0)
         })
+        // 그룹코드 행: 중간을 가린 코드(AB**YZ)와 복사 버튼을 항상 둔다.
+        // 복사는 원본 코드를 클립보드에 넣는다. 고정 코드라 만료 표시는 없다.
+        val codeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, 0) }
+        }
+        val masked = GroupLogic.maskInviteCode(group.inviteCode)
+        codeRow.addView(
+            TextView(this).apply {
+                text = if (masked != null) {
+                    "그룹코드 $masked"
+                } else {
+                    "그룹코드 · 목록을 새로고침하면 보여요"
+                }
+                textSize = 13f
+                setTextColor(UiTheme.TEXT)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                contentDescription = if (masked != null) {
+                    "\"${group.name}\" 그룹코드 $masked"
+                } else {
+                    "\"${group.name}\" 그룹코드 아직 없음"
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        if (group.inviteCode != null) {
+            codeRow.addView(
+                overlayPillButton("복사", enabled = !pending) {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(
+                            ClipData.newPlainText(
+                                "UnM 그룹코드", group.inviteCode,
+                            ),
+                        )
+                    Toast.makeText(
+                        this@OverlayService,
+                        "그룹코드를 복사했어요",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }.apply {
+                    contentDescription = "\"${group.name}\" 그룹코드 복사"
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(10), 0, 0, 0) },
+            )
+        }
+        card.addView(codeRow)
         // 멤버 목록: 각 멤버의 픽셀 캐릭터+닉네임(나/방장)+상태를 행으로 보여준다.
         if (group.members.isNotEmpty()) {
             val memberBox = LinearLayout(this).apply {
@@ -4591,7 +4628,7 @@ class OverlayService : Service() {
         card.addView(visibleSwitch)
 
         if (temp) return card
-        // 액션 행: 방장은 코드 재발급·삭제, 멤버는 나가기. 삭제·나가기는
+        // 액션 행: 방장은 삭제, 멤버는 나가기. 삭제·나가기는
         // 다이얼로그 없이 패널 안에서 2단계로 확인한다.
         if (overlayConfirmGroupId == group.id) {
             card.addView(TextView(this).apply {
@@ -4601,7 +4638,7 @@ class OverlayService : Service() {
                     "정말 나갈까요? 다시 들어오려면 그룹코드가 필요해요."
                 }
                 textSize = 13f
-                setTextColor(0xFFB3261E.toInt())
+                setTextColor(UiTheme.DANGER_TEXT)
                 setPadding(0, dp(8), 0, dp(8))
                 setLineSpacing(0f, 1.35f)
             })
@@ -4622,13 +4659,6 @@ class OverlayService : Service() {
             card.addView(confirmRow)
         } else {
             val actionRow = ChipFlowLayout(this)
-            if (isOwner) {
-                actionRow.addView(
-                    overlayPillButton("그룹코드 재발급", enabled = !pending) {
-                        rotateOverlayInvite(group)
-                    },
-                )
-            }
             actionRow.addView(
                 overlayPillButton(
                     if (isOwner) "그룹 삭제" else "그룹 나가기",
@@ -4676,7 +4706,7 @@ class OverlayService : Service() {
             capacity = GroupLogic.CAPACITY,
             visible = GroupLogic.visibleCount(overlayGroups) <
                 GroupLogic.MAX_VISIBLE_GROUPS,
-            inviteExpiresAt = null,
+            inviteCode = null,
             members = listOf(
                 GroupMember(
                     id = me.id,
@@ -4760,36 +4790,6 @@ class OverlayService : Service() {
                 else "그룹에 가입했어요",
                 Toast.LENGTH_SHORT,
             ).show()
-        }
-    }
-
-    private fun rotateOverlayInvite(group: MorakGroup) {
-        if (group.id in overlayPendingGroupIds) return
-        overlayPendingGroupIds.add(group.id)
-        renderGroupPanelBody()
-        overlayGroupAsync(
-            { Auth.rotateInvite(this@OverlayService, group.id) },
-            onError = {
-                overlayPendingGroupIds.remove(group.id)
-                renderGroupPanelBody()
-            },
-        ) { code ->
-            overlayPendingGroupIds.remove(group.id)
-            if (code != null) {
-                // 서버 코드 유효기간은 발급 후 7일이다.
-                updateOverlayGroupLocally(group.id) {
-                    it.copy(
-                        inviteExpiresAt = (
-                            System.currentTimeMillis() + 7L * 24 * 3600 * 1000
-                            ).toString(),
-                    )
-                }
-                groupCodeNotice = group.name to code
-                renderGroupPanelBody(scrollToTop = true)
-            } else {
-                renderGroupPanelBody()
-                toastLong("그룹코드를 받지 못했어요")
-            }
         }
     }
 
@@ -5072,6 +5072,7 @@ class OverlayService : Service() {
         refreshTabRow()
         presenceUiRefresh = null
         activityUiRefresh = null
+        if (settingsTab != SettingsTab.GROUP) groupPanelBody = null
         content.removeAllViews()
         content.addView(
             when (settingsTab) {
@@ -5114,14 +5115,13 @@ class OverlayService : Service() {
         settingsTabRow = null
         settingsStickyBar = null
         tabButtons.clear()
-        // 그룹 카드는 다음에 열 때 접힌 상태로 시작한다. 입력 초안과
-        // 방금 발급한 그룹코드 안내는 남겨 다시 열어도 이어서 쓸 수 있다.
+        // 입력 초안과 방금 만든 그룹코드 안내는 남겨 다시 열어도
+        // 이어서 쓸 수 있다.
         groupPanelBody = null
-        groupPanelScroll = null
-        groupPanelChevron = null
         groupPanelEditing = false
-        groupPanelExpanded = false
         overlayConfirmGroupId = null
+        panelDeleteConfirm = false
+        panelDeletePasswordDraft = ""
     }
 
     // ---------- 설정 패널 공통 조각 ----------
@@ -5336,7 +5336,7 @@ class OverlayService : Service() {
                 Prefs.clearChat(this@OverlayService)
                 rebuildSettingsContent()
             }
-        }.apply { setTextColor(0xFFB3261E.toInt()) }
+        }.apply { setTextColor(UiTheme.DANGER_TEXT) }
         buttonRow.addView(clearBtn)
         bar.addView(buttonRow)
         wrapSettingsText(bar)
@@ -6003,7 +6003,7 @@ class OverlayService : Service() {
                     setColor(if (color == 0) 0xFFFFFCF7.toInt() else color)
                     setStroke(
                         if (color == cur) dp(3) else dp(1),
-                        if (color == cur) 0xFF40322C.toInt() else 0xFFE4DAD0.toInt(),
+                        if (color == cur) UiTheme.ACCENT else UiTheme.CARD_BORDER,
                     )
                 }
                 circle.alpha = 1f
@@ -6396,9 +6396,11 @@ class OverlayService : Service() {
                 )
             }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
+            // 공유 카드는 밝은 배경 고정이라 글자도 밝은 테마 색으로 고정한다.
+            // (어둡게 테마의 밝은 글자가 밝은 카드에서 사라지지 않게)
             val titlePaint = Paint().apply {
                 isAntiAlias = true
-                color = UiTheme.TEXT
+                color = 0xFF2E2A24.toInt()
                 textSize = 54f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 textAlign = Paint.Align.CENTER
@@ -6406,7 +6408,7 @@ class OverlayService : Service() {
             canvas.drawText("UnM", width / 2f, 130f, titlePaint)
             val subPaint = Paint().apply {
                 isAntiAlias = true
-                color = UiTheme.MUTED
+                color = 0xFF665C4F.toInt()
                 textSize = 34f
                 textAlign = Paint.Align.CENTER
             }
@@ -6501,7 +6503,7 @@ class OverlayService : Service() {
         canvas.restore()
         val namePaint = Paint().apply {
             isAntiAlias = true
-            color = UiTheme.TEXT
+            color = 0xFF2E2A24.toInt()
             textSize = 36f
             textAlign = Paint.Align.CENTER
         }
@@ -6519,7 +6521,7 @@ class OverlayService : Service() {
             }
             val bubbleTextPaint = Paint().apply {
                 isAntiAlias = true
-                color = UiTheme.TEXT
+                color = 0xFF2E2A24.toInt()
                 textSize = 32f
                 textAlign = Paint.Align.CENTER
             }
@@ -6859,9 +6861,8 @@ class OverlayService : Service() {
                 "(초대는 최대 ${GroupLogic.MAX_INVITEES}명). " +
                 "오버레이 표시는 최대 ${GroupLogic.MAX_VISIBLE_GROUPS}개 그룹까지예요.",
         ))
-        // 그룹 탭에서는 펼친 상태로 시작한다. 만들기·가입·표시·삭제를
-        // 패널 안에서 끝내고 앱으로 튕기지 않는다.
-        groupPanelExpanded = true
+        // 접힘 없이 만들기·가입·표시·삭제를 패널 안에서 끝내고
+        // 앱으로 튕기지 않는다.
         val card = groupEntryCard()
         (card.layoutParams as? LinearLayout.LayoutParams)?.setMargins(
             0, dp(8), 0, dp(12),
@@ -6869,6 +6870,97 @@ class OverlayService : Service() {
         box.addView(card)
         if (Auth.loadUser(this) != null) fetchGroupsAsync(forPanel = true)
         return box
+    }
+
+    /** 패널 프로필 계정 칸 버튼 줄: 로그인 상태면 로그아웃. */
+    private fun accountActionRow(): ChipFlowLayout {
+        val row = ChipFlowLayout(this)
+        row.addView(overlayPillButton("로그아웃", danger = true) {
+            logoutFromPanel()
+        })
+        return row
+    }
+
+    /** 맨 아래 로그인/회원가입 버튼: 위쪽 패널 로그인 폼으로 올린다. */
+    private fun scrollToPanelAccountForm(register: Boolean) {
+        panelAuthRegister = register
+        panelAccountForm?.setRegister(register)
+        val formRoot = panelAccountForm?.root ?: return
+        val scroll = settingsScroll ?: return
+        scroll.post {
+            var y = 0
+            var v: View? = formRoot
+            while (v != null && v !is ScrollView) {
+                y += v.top
+                v = v.parent as? View
+            }
+            scroll.smoothScrollTo(0, (y - dp(16)).coerceAtLeast(0))
+            panelAccountForm?.focusFirst()
+        }
+    }
+
+    /** 패널 소셜 로그인: 브라우저 인증 후 패널로 돌아오게 표시해 둔다. */
+    private fun socialLoginFromPanel(provider: String) {
+        socialLoginFromPanel = true
+        closeSettings()
+        startActivity(
+            Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse(Auth.socialStartUrl(provider)),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    /** 패널에서 바로 로그아웃한다. 그룹 캐릭터·캐시도 함께 내린다. */
+    private fun logoutFromPanel() {
+        lastKnownLoggedIn = false
+        panelRecoveryCode = null
+        Prefs.clearGroupCache(this)
+        overlayGroups = emptyList()
+        groupCodeNotice = null
+        syncGroupActors(emptyList(), null)
+        Toast.makeText(this, "로그아웃했어요", Toast.LENGTH_SHORT).show()
+        Thread {
+            Auth.logout(this)
+            handler.post {
+                if (running) {
+                    syncGroupActors(emptyList(), null)
+                    if (settingsContent != null) rebuildSettingsContent()
+                }
+            }
+        }.start()
+        if (settingsContent != null) rebuildSettingsContent()
+    }
+
+    /** 패널 맨 아래에서 계정을 삭제한다. 성공하면 그룹 캐릭터도 내린다. */
+    private fun deleteAccountFromPanel(password: String?) {
+        Thread {
+            try {
+                Auth.deleteAccount(this, password)
+                handler.post {
+                    if (running) {
+                        panelDeleteConfirm = false
+                        panelDeletePasswordDraft = ""
+                        accountProviderRefreshTried = false
+                        overlayGroups = emptyList()
+                        groupCodeNotice = null
+                        syncGroupActors(emptyList(), null)
+                        Toast.makeText(
+                            this, "계정을 삭제했어요", Toast.LENGTH_SHORT,
+                        ).show()
+                        if (settingsContent != null) rebuildSettingsContent()
+                    }
+                }
+            } catch (e: Auth.ApiException) {
+                handler.post {
+                    if (running) toastLong(Auth.errorMessage(e.code))
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    if (running) toastLong("네트워크 문제가 생겼어요")
+                }
+            }
+        }.start()
     }
 
     // ---------- 탭: 프로필 (앱 프로필 탭과 같은 구성·순서) ----------
@@ -7085,26 +7177,102 @@ class OverlayService : Service() {
             paintPresenceUi()
             profileRefresh()
         }
-        // 계정: 로그인은 앱 프로필 탭에서 한다(패널에서는 상태만 보여준다).
+        // 계정: 로그인 폼/소셜/로그아웃을 패널 안에서 완결한다.
+        // 앱으로 보내지 않는다.
         box.addView(label("계정", bold = true))
         val account = Auth.loadUser(this)
+        lastKnownLoggedIn = account != null
         box.addView(noteText(
             if (account != null) {
-                "${account.name} 님으로 로그인 중이에요."
+                AccountLogic.accountLine(account.name, account.authProvider)
             } else {
                 "로그인 없이도 쓸 수 있어요. 실제 친구 동기화만 로그인이 필요해요."
             },
         ))
-        box.addView(Button(this).apply {
-            text = "앱에서 계정 열기"
-            setOnClickListener {
-                closeSettings()
-                startActivity(
-                    Intent(this@OverlayService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+        if (account != null) {
+            panelAccountForm = null
+            box.addView(accountActionRow())
+            panelRecoveryCode?.let { code ->
+                val notice = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    with(UiTheme) {
+                        asCard(UiTheme.CARD_LAVENDER, radiusDp = 14, elevationDp = 2f)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(0, dp(12), 0, 0) }
+                }
+                notice.addView(TextView(this).apply {
+                    text = "복구 코드를 보관해 주세요\n복구 코드: $code\n" +
+                        "비밀번호를 잊었을 때 이 코드로 재설정할 수 있어요."
+                    textSize = 13.5f
+                    setTextColor(UiTheme.TEXT)
+                    setLineSpacing(0f, 1.35f)
+                    setSingleLine(false)
+                    ellipsize = null
+                    breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                    setTextIsSelectable(true)
+                })
+                val noticeRow = ChipFlowLayout(this)
+                noticeRow.addView(overlayPillButton("복구 코드 복사") {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(
+                            ClipData.newPlainText("UnM 복구 코드", code),
+                        )
+                    Toast.makeText(
+                        this@OverlayService,
+                        "복구 코드를 복사했어요",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                })
+                noticeRow.addView(overlayPillButton("닫기") {
+                    panelRecoveryCode = null
+                    rebuildSettingsContent()
+                })
+                notice.addView(noticeRow)
+                box.addView(notice)
             }
-        })
+        } else {
+            val form = AccountForm(
+                context = this,
+                initialRegister = panelAuthRegister,
+                initialEmail = panelAuthEmailDraft,
+                initialNickname = panelAuthNickDraft,
+                onDraft = { register, email, nickname ->
+                    panelAuthRegister = register
+                    panelAuthEmailDraft = email
+                    panelAuthNickDraft = nickname
+                },
+                toast = { toastLong(it) },
+                onSocialLogin = { provider -> socialLoginFromPanel(provider) },
+                onLoggedIn = { user, recoveryCode ->
+                    lastKnownLoggedIn = true
+                    panelRecoveryCode = recoveryCode
+                    if (!Prefs.profileSyncDirty(this@OverlayService)) {
+                        NicknameLogic.validate(user.name).name?.let {
+                            Prefs.setMyName(this@OverlayService, it)
+                        }
+                    }
+                    user.customCharacter?.let {
+                        Prefs.setAppliedCustom(this@OverlayService, it)
+                    }
+                    refreshPrefsCache(force = true)
+                    applyAppearance()
+                    fetchGroupsAsync(forPanel = true)
+                    startGroupPolling()
+                    Toast.makeText(
+                        this@OverlayService,
+                        "${user.name} 님, 로그인했어요",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    if (settingsContent != null) rebuildSettingsContent()
+                },
+            )
+            panelAccountForm = form
+            box.addView(form.root)
+        }
         // 프로필: 닉네임은 이름표·그룹·채팅에 반영되고 서버와 동기화된다.
         box.addView(label("닉네임", bold = true))
         box.addView(textFieldRow("닉네임 (1~20자)", Prefs.myName(this), "저장") { v ->
@@ -7152,6 +7320,13 @@ class OverlayService : Service() {
         paintEmojiCells()
         box.addView(emojiRow)
         addActivityMusicBlock(box)
+        // 테마(밝게 기본/어둡게)는 접힘 밖에 둬 바로 보이게 한다.
+        box.addView(themeSection(
+            onAppearanceChanged = {
+                recreateChrome()
+                rebuildSettingsContent()
+            },
+        ))
         advancedSection(box, "고급 설정 · 말풍선·소리·화면") { section ->
         // 말풍선
         section.addView(label("말풍선", bold = true))
@@ -7225,6 +7400,90 @@ class OverlayService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         })
+        // 계정 설정 맨 아래: 비로그인이면 로그인/회원가입,
+        // 로그인이면 계정 삭제. 로그아웃은 위쪽 프로필 계정 칸에 둔다.
+        box.addView(label("계정", bold = true))
+        box.addView(noteText(
+            if (account != null) {
+                AccountLogic.accountLine(account.name, account.authProvider) +
+                    "\n계정을 삭제하면 서버 데이터가 모두 지워져요."
+            } else {
+                "로그인하면 친구 캐릭터가 옆자리에 떠요."
+            },
+        ))
+        if (account == null) {
+            val bottomRow = ChipFlowLayout(this)
+            bottomRow.addView(overlayPillButton("로그인", primary = true) {
+                scrollToPanelAccountForm(register = false)
+            })
+            bottomRow.addView(overlayPillButton("회원가입") {
+                scrollToPanelAccountForm(register = true)
+            })
+            box.addView(bottomRow)
+        } else if (!panelDeleteConfirm) {
+            val deleteRow = ChipFlowLayout(this)
+            deleteRow.addView(overlayPillButton("계정 삭제", danger = true) {
+                panelDeleteConfirm = true
+                rebuildSettingsContent()
+                settingsScroll?.post {
+                    settingsScroll?.fullScroll(ScrollView.FOCUS_DOWN)
+                }
+            })
+            box.addView(deleteRow)
+        } else {
+            box.addView(noteText(
+                "정말 삭제할까요? 계정과 서버 데이터가 모두 지워지고 " +
+                    "되돌릴 수 없어요. 이 기기의 로컬 기록은 남아요.",
+            ))
+            val needsPassword = AccountLogic.needsPasswordForDelete(
+                account.authProvider, account.email,
+            )
+            if (needsPassword) {
+                box.addView(overlayGroupInput(
+                    hint = "비밀번호 확인",
+                    draft = panelDeletePasswordDraft,
+                    enabled = true,
+                    onDraft = { panelDeletePasswordDraft = it },
+                    onSubmit = {},
+                ).apply {
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(0, dp(8), 0, dp(8)) }
+                })
+            }
+            val confirmRow = ChipFlowLayout(this)
+            confirmRow.addView(overlayPillButton("정말 삭제", danger = true) {
+                deleteAccountFromPanel(
+                    if (needsPassword) panelDeletePasswordDraft else null,
+                )
+            })
+            confirmRow.addView(overlayPillButton("취소") {
+                panelDeleteConfirm = false
+                panelDeletePasswordDraft = ""
+                rebuildSettingsContent()
+            })
+            box.addView(confirmRow)
+        }
+        // 예전 세션은 로그인 방식이 저장돼 있지 않다. 한 번만 서버에서
+        // 받아와 카카오/Google/이메일 표시를 채운다.
+        if (account != null && account.authProvider == null &&
+            !accountProviderRefreshTried
+        ) {
+            accountProviderRefreshTried = true
+            Thread {
+                runCatching { Auth.refreshMe(this) }
+                handler.post {
+                    if (running && settingsContent != null &&
+                        settingsTab == SettingsTab.PROFILE
+                    ) {
+                        rebuildSettingsContent()
+                    }
+                }
+            }.start()
+        }
         profileRefresh()
         return box
     }
@@ -8654,6 +8913,10 @@ class OverlayService : Service() {
         const val ACTION_REFRESH = "com.morakmorak.overlay.REFRESH"
         /** MainActivity 프로필 탭에서 설정 패널을 열 때 쓴다. */
         const val ACTION_OPEN_SETTINGS = "com.morakmorak.overlay.OPEN_SETTINGS"
+        const val EXTRA_SETTINGS_TAB = "settingsTab"
+        /** 패널에서 시작한 소셜 로그인인지. 복귀 때 패널로 돌아간다. */
+        @Volatile
+        var socialLoginFromPanel: Boolean = false
         /** 생성 응답 전 임시 그룹 id 접두사. 캐시·서버에는 저장하지 않는다. */
         private const val PENDING_GROUP_PREFIX = "__pending_group__"
         private const val TAG_HEADING = "unmHeading"

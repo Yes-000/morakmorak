@@ -64,10 +64,12 @@ fun main() {
         "꺼져 있으면 알리지 않음",
         !AccessibilityLogic.shouldNotifyOutside(false, false, false, false),
     )
-    checkEq("테마 시스템은 기기 따름", AccessibilityLogic.resolveDark("system", true), true)
-    checkEq("테마 라이트 고정", AccessibilityLogic.resolveDark("light", true), false)
-    checkEq("테마 다크 고정", AccessibilityLogic.resolveDark("dark", false), true)
-    checkEq("테마 깨진 값은 시스템", AccessibilityLogic.resolveDark("x", false), false)
+    checkEq("테마 기본은 밝게", AccessibilityLogic.normalizeThemeMode(null), "light")
+    checkEq("테마 예전 system도 밝게", AccessibilityLogic.normalizeThemeMode("system"), "light")
+    checkEq("테마 깨진 값은 밝게", AccessibilityLogic.normalizeThemeMode("x"), "light")
+    checkEq("밝게는 기기 다크여도 밝게", AccessibilityLogic.resolveDark("light", true), false)
+    checkEq("어둡게만 다크", AccessibilityLogic.resolveDark("dark", false), true)
+    checkEq("기본값은 기기 다크여도 밝게", AccessibilityLogic.resolveDark("system", true), false)
     checkEq("글자 크기 허용값", AccessibilityLogic.normalizeTextScale(1.25f), 1.25f)
     checkEq("글자 크기 깨진 값은 보통", AccessibilityLogic.normalizeTextScale(2f), 1f)
     check("앱 설정으로 움직임 줄이기", AccessibilityLogic.shouldReduceMotion(true, 1f))

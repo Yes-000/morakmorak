@@ -74,6 +74,13 @@ class MainActivity : Activity() {
     private val presenceButtons = mutableListOf<Pair<String, Button>>()
     private var accountFormBox: LinearLayout? = null
     private var logoutBtn: Button? = null
+    // 프로필 맨 밑 계정 버튼(위쪽 계정 칸과 같은 상태로 함께 바뀐다)
+    private var bottomAccountStatusText: TextView? = null
+    private var bottomLoginBtn: Button? = null
+    private var bottomSignupBtn: Button? = null
+    private var bottomDeleteBtn: Button? = null
+    private var accountProviderRefreshTried = false
+    private var accountForm: AccountForm? = null
     // 활동 공유 토글·안내·사용정보 접근 버튼 (권한 상태 따라 다시 그림)
     private var activityShareSwitch: Switch? = null
     private var activityDetailSwitch: Switch? = null
@@ -115,6 +122,13 @@ class MainActivity : Activity() {
         handleAuthDeepLink(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_GROUP, false)) {
             selectTab(TAB_GROUP)
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_PROFILE, false)) {
+            selectTab(TAB_PROFILE)
+            val focus = intent.getStringExtra(EXTRA_ACCOUNT_FOCUS)
+            if (focus != null) {
+                accountStatusText?.post { scrollToAccount(focus == "signup") }
+            }
         }
     }
 
@@ -324,6 +338,7 @@ class MainActivity : Activity() {
         if (loginError != null) {
             toast(if (loginError == "access_denied") "로그인을 취소했어요"
                   else "소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요")
+            returnToPanelIfNeeded()
             return
         }
         val code = intent?.data?.getQueryParameter("code") ?: return
@@ -341,12 +356,36 @@ class MainActivity : Activity() {
                         paintCustomSection()
                         refreshGroups()
                         refreshOverlay()
+                        returnToPanelIfNeeded()
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread { if (!destroyed) toast("로그인에 실패했어요. 다시 해주세요") }
+                runOnUiThread {
+                    if (!destroyed) {
+                        toast("로그인에 실패했어요. 다시 해주세요")
+                        returnToPanelIfNeeded()
+                    }
+                }
             }
         }.start()
+    }
+
+    /**
+     * 패널에서 시작한 소셜 로그인이면 앱에 머물지 않고 패널 프로필로
+     * 돌아간다. 딥링크 수신 자체는 액티비티만 할 수 있어 거치는 길이다.
+     */
+    private fun returnToPanelIfNeeded() {
+        if (!OverlayService.socialLoginFromPanel) return
+        OverlayService.socialLoginFromPanel = false
+        if (!OverlayService.isRunning) return
+        runCatching {
+            startService(
+                Intent(this, OverlayService::class.java)
+                    .setAction(OverlayService.ACTION_OPEN_SETTINGS)
+                    .putExtra(OverlayService.EXTRA_SETTINGS_TAB, "PROFILE"),
+            )
+        }
+        finish()
     }
 
     override fun onDestroy() {
@@ -394,6 +433,8 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        UiTheme.applyTheme(this)
+        setTheme(UiTheme.activityThemeRes())
         super.onCreate(savedInstanceState)
         Prefs.purgeLegacyLocalData(this)
         UiTheme.applyTheme(this)
@@ -401,6 +442,7 @@ class MainActivity : Activity() {
         activitySeenAt = System.currentTimeMillis()
         currentTab = when {
             intent?.getBooleanExtra(EXTRA_OPEN_GROUP, false) == true -> TAB_GROUP
+            intent?.getBooleanExtra(EXTRA_OPEN_PROFILE, false) == true -> TAB_PROFILE
             savedInstanceState != null ->
                 savedInstanceState.getInt(STATE_TAB, TAB_HOME).coerceIn(TAB_HOME, TAB_PROFILE)
             else -> TAB_HOME
@@ -512,7 +554,7 @@ class MainActivity : Activity() {
                         if (info.notes.isNotBlank()) "\n${info.notes}" else ""
                     updateBtn.text = "지금 업데이트"
                     if (auto) {
-                        android.app.AlertDialog.Builder(this@MainActivity)
+                        android.app.AlertDialog.Builder(this@MainActivity, UiTheme.dialogThemeRes())
                             .setTitle("새 버전 ${info.versionName}이 있어요")
                             .setMessage(
                                 info.notes.ifBlank { "업데이트하면 새 기능을 바로 쓸 수 있어요." },
@@ -723,193 +765,52 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply {
             text = "계정"
             textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(UiTheme.TEXT)
             setPadding(0, dp(24), 0, dp(4))
         })
-        val accountStatus = TextView(this).apply { textSize = 14f }
+        val accountStatus = TextView(this).apply {
+            textSize = 14f
+            setTextColor(UiTheme.TEXT)
+            setSingleLine(false)
+            ellipsize = null
+        }
         accountStatusText = accountStatus
         root.addView(accountStatus)
-        val accountForm = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        accountFormBox = accountForm
-        root.addView(accountForm)
-        paintAccountStatus()
-        val emailEdit = EditText(this).apply { hint = "이메일"; setSingleLine(true) }
-        val passwordEdit = EditText(this).apply {
-            hint = "비밀번호 (8자 이상)"
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val nickEdit = EditText(this).apply {
-            hint = "닉네임 (가입할 때만, 1~20자)"
-            setSingleLine(true)
-        }
-        accountForm.addView(emailEdit); accountForm.addView(passwordEdit)
-        accountForm.addView(nickEdit)
-        fun authAsync(action: () -> Auth.User, done: String) {
-            Thread {
-                try {
-                    val user = action()
-                    adoptServerNickname(user)
-                    adoptServerCharacter(user)
-                    syncProfileAndActivity()
-                    runOnUiThread {
-                        if (!destroyed) {
-                            paintAccountStatus()
-                            paintVariantButtonsMain()
-                            paintCustomSection()
-                            refreshGroups()
-                            refreshOverlay()
-                            val code = Auth.lastRecoveryCode
-                            toast(
-                                if (code != null) "복구 코드를 보관해 주세요: $code"
-                                else "$done ${user.name} 님",
-                            )
-                            Auth.lastRecoveryCode = null
-                        }
-                    }
-                } catch (e: Auth.ApiException) {
-                    runOnUiThread { if (!destroyed) toast(Auth.errorMessage(e.code)) }
-                } catch (e: Exception) {
-                    runOnUiThread { if (!destroyed) toast("네트워크 문제가 생겼어요") }
-                }
-            }.start()
-        }
-        val loginBtn = Button(this).apply {
-            text = "로그인"
-            setOnClickListener {
-                authAsync({ Auth.login(this@MainActivity, emailEdit.text.toString().trim(), passwordEdit.text.toString()) }, "로그인했어요.")
-            }
-        }
-        stylePrimary(loginBtn)
-        accountForm.addView(loginBtn)
-        accountForm.addView(Button(this).apply {
-            text = "회원가입"
-            setOnClickListener {
-                val checked = NicknameLogic.validate(nickEdit.text.toString())
-                if (!checked.ok) {
-                    toast(NicknameLogic.errorMessage(checked.error!!))
-                    return@setOnClickListener
-                }
-                authAsync({
-                    Auth.register(
-                        this@MainActivity, emailEdit.text.toString().trim(),
-                        passwordEdit.text.toString(), checked.name!!,
-                    )
-                }, "가입했어요.")
-            }
-        })
-        // 소셜 로그인은 동그란 아이콘 버튼으로만 둔다(네모난 큰 버튼 금지).
-        // 로그인 중이면 accountForm 전체가 숨겨져 어디에도 남지 않는다.
-        accountForm.addView(mutedText("또는", 12f).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, dp(8))
-        })
-        // 브랜드 원 배경은 그대로 두고, 안의 글리프만 선 아이콘/글자로 둔다.
-        fun socialCircleBg(bg: Int) = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(bg)
-            // 흰 원은 배경과 구분되게만 옅은 테두리를 둔다.
-            if (bg == 0xFFFFFCF7.toInt()) setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
-        }
-        fun View.asSocialButton(desc: String): View = apply {
-            isClickable = true
-            isFocusable = true
-            isEnabled = false
-            alpha = 0.35f
-            contentDescription = desc
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
-        }
-        val kakaoBtn = LineIconView(
-            this, LineIcon.CHAT, 0xFF191919.toInt(),
-        ).apply {
-            background = socialCircleBg(0xFFFEE500.toInt())
-            setPadding(dp(15), dp(15), dp(15), dp(15))
-        }.asSocialButton("카카오로 로그인")
-        val googleBtn = TextView(this).apply {
-            text = "G"
-            textSize = 24f
-            gravity = Gravity.CENTER
-            setTextColor(0xFF4285F4.toInt())
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = socialCircleBg(0xFFFFFCF7.toInt())
-        }.asSocialButton("구글로 로그인")
-        val kakaoCaption = mutedText("카카오 · 준비 중", 12f).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
-        }
-        val googleCaption = mutedText("구글 · 준비 중", 12f).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
-        }
-        fun socialColumn(circle: View, caption: TextView) =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(8), 0, dp(8), 0)
-                addView(circle)
-                addView(caption)
-            }
-        accountForm.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(socialColumn(kakaoBtn, kakaoCaption))
-            addView(socialColumn(googleBtn, googleCaption))
-        })
-        Thread {
-            try {
-                val (kakao, google) = Auth.providers(this)
-                runOnUiThread {
-                    if (!destroyed) {
-                        kakaoBtn.isEnabled = kakao
-                        kakaoBtn.alpha = if (kakao) 1f else 0.35f
-                        kakaoCaption.text = if (kakao) "카카오" else "카카오 · 준비 중"
-                        googleBtn.isEnabled = google
-                        googleBtn.alpha = if (google) 1f else 0.35f
-                        googleCaption.text = if (google) "구글" else "구글 · 준비 중"
-                    }
-                }
-            } catch (e: Exception) { /* 오프라인이면 준비 중 유지 */ }
-        }.start()
-        kakaoBtn.setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Auth.socialStartUrl("kakao"))))
-        }
-        googleBtn.setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Auth.socialStartUrl("google"))))
-        }
+        // 로그인(이메일+비밀번호)/회원가입(닉네임 추가)/비밀번호 찾기 폼.
+        // 오버레이 패널과 같은 폼을 쓴다.
+        val form = AccountForm(
+            context = this,
+            toast = { toast(it) },
+            onSocialLogin = { provider ->
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(Auth.socialStartUrl(provider))),
+                )
+            },
+            onLoggedIn = { user, recoveryCode ->
+                adoptServerNickname(user)
+                adoptServerCharacter(user)
+                syncProfileAndActivity()
+                paintAccountStatus()
+                paintVariantButtonsMain()
+                paintCustomSection()
+                refreshGroups()
+                refreshOverlay()
+                toast("${user.name} 님, 로그인했어요")
+                if (recoveryCode != null) showRecoveryCodeDialog(recoveryCode)
+            },
+        )
+        accountForm = form
+        accountFormBox = form.root
+        root.addView(form.root)
         val logoutButton = Button(this).apply {
             text = "로그아웃"
-            setOnClickListener {
-                Prefs.clearGroupCache(this@MainActivity)
-                currentGroups = emptyList()
-                renderGroups()
-                refreshOverlay()
-                toast("로그아웃했어요")
-                Thread {
-                    Auth.logout(this@MainActivity)
-                    runOnUiThread {
-                        if (!destroyed) {
-                            paintAccountStatus()
-                            currentGroups = emptyList()
-                            renderGroups()
-                            refreshOverlay()
-                        }
-                    }
-                }.start()
-            }
+            setOnClickListener { doLogout() }
         }
         styleSoft(logoutButton)
-        logoutButton.setTextColor(0xFFB3261E.toInt())
+        logoutButton.setTextColor(UiTheme.DANGER_TEXT)
         logoutBtn = logoutButton
         root.addView(logoutButton)
-        accountForm.addView(TextView(this).apply {
-            text = "소셜 로그인은 닉네임만 받아요."
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
-        })
         paintAccountStatus()
 
         // 그룹 탭: 본인 포함 최대 5명, 오버레이 표시는 최대 2개 그룹.
@@ -1088,6 +989,13 @@ class MainActivity : Activity() {
         })
         root.addView(musicRow)
 
+        // 테마(밝게 기본/어둡게)는 접힘 밖에 둬 바로 보이게 한다.
+        root.addView(themeSection(
+            onAppearanceChanged = {
+                refreshOverlay()
+                recreate()
+            },
+        ))
         // 고급 설정: 오버레이 패널 프로필 탭과 같은 말풍선·소리 항목.
         collapsible(root, "고급 설정 · 말풍선·소리·화면") { section ->
             section.addView(sectionTitle("말풍선"))
@@ -1134,6 +1042,49 @@ class MainActivity : Activity() {
             "홈·그룹·캐릭터·기록·프로필 패널을 화면 위에 열어요",
             LineIcon.SETTINGS,
         ) { openOverlaySettings() })
+
+        // 계정 설정 맨 아래: 비로그인이면 로그인/회원가입,
+        // 로그인이면 계정 삭제. 로그아웃은 위쪽 프로필 계정 칸에 둔다.
+        root.addView(TextView(this).apply {
+            text = "계정"
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(UiTheme.TEXT)
+            setPadding(0, dp(24), 0, dp(4))
+        })
+        val bottomStatus = TextView(this).apply {
+            textSize = 14f
+            setTextColor(UiTheme.TEXT)
+            setSingleLine(false)
+            ellipsize = null
+        }
+        bottomAccountStatusText = bottomStatus
+        root.addView(bottomStatus)
+        val bottomRow = ChipFlowLayout(this)
+        val bLogin = Button(this).apply {
+            text = "로그인"
+            setOnClickListener { scrollToAccount(signup = false) }
+        }
+        stylePrimary(bLogin)
+        bottomLoginBtn = bLogin
+        bottomRow.addView(bLogin)
+        val bSignup = Button(this).apply {
+            text = "회원가입"
+            setOnClickListener { scrollToAccount(signup = true) }
+        }
+        styleSoft(bSignup)
+        bottomSignupBtn = bSignup
+        bottomRow.addView(bSignup)
+        val bDelete = Button(this).apply {
+            text = "계정 삭제"
+            setOnClickListener { confirmDeleteAccount() }
+        }
+        styleSoft(bDelete)
+        bDelete.setTextColor(UiTheme.DANGER_TEXT)
+        bottomDeleteBtn = bDelete
+        bottomRow.addView(bDelete)
+        root.addView(bottomRow)
+        paintAccountStatus()
 
         // ---------- 캐릭터 탭 (오버레이 패널 캐릭터 탭과 같은 구성) ----------
         root = characterPage
@@ -1604,6 +1555,9 @@ class MainActivity : Activity() {
         // 첫 진입 탭 표시. 그룹 목록은 buildGroupUi가 이미 불러오므로
         // 여기서 다시 부르지 않는다.
         selectTab(currentTab, refreshGroup = false)
+        intent?.getStringExtra(EXTRA_ACCOUNT_FOCUS)?.let { focus ->
+            accountStatusText?.post { scrollToAccount(focus == "signup") }
+        }
     }
 
     // ---------- 상태·오늘 기록 요약 (홈/프로필/기록 공용) ----------
@@ -2434,16 +2388,150 @@ class MainActivity : Activity() {
 
     // ---------- 계정 · 그룹 ----------
 
+    /** 가입 직후 복구 코드를 보여준다. 복사해 보관하게 한다. */
+    private fun showRecoveryCodeDialog(code: String) {
+        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
+            .setTitle("복구 코드를 보관해 주세요")
+            .setMessage(
+                "복구 코드: $code\n\n비밀번호를 잊었을 때 이 코드로 " +
+                    "재설정할 수 있어요. 안전한 곳에 보관해 주세요.",
+            )
+            .setPositiveButton("복사") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(
+                        android.content.ClipData.newPlainText("UnM 복구 코드", code),
+                    )
+                toast("복구 코드를 복사했어요")
+            }
+            .setNegativeButton("닫기", null)
+            .show().also { wrapDialogTitle(it) }
+    }
+
+    /**
+     * 계정 삭제 확인(맨 아래 버튼). 이메일 계정은 비밀번호 재확인,
+     * 소셜 계정은 확인 다이얼로그로 삭제한다.
+     */
+    private fun confirmDeleteAccount() {
+        val user = Auth.loadUser(this) ?: return
+        val needsPassword = AccountLogic.needsPasswordForDelete(
+            user.authProvider, user.email,
+        )
+        val passwordEdit = if (needsPassword) {
+            EditText(this).apply {
+                hint = "비밀번호 확인"
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                styleInput(this)
+            }
+        } else null
+        val builder = android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
+            .setTitle("계정을 삭제할까요?")
+            .setMessage(
+                "계정과 서버 데이터(그룹, 공유 캐릭터, 이벤트)가 모두 삭제돼요. " +
+                    "이 기기의 로컬 기록은 남아요. 되돌릴 수 없어요.",
+            )
+            .setPositiveButton("정말 삭제") { _, _ ->
+                val password = passwordEdit?.text?.toString()
+                Thread {
+                    try {
+                        Auth.deleteAccount(this, password)
+                        runOnUiThread {
+                            if (!destroyed) {
+                                accountProviderRefreshTried = false
+                                currentGroups = emptyList()
+                                renderGroups()
+                                paintAccountStatus()
+                                refreshOverlay()
+                                toast("계정을 삭제했어요")
+                            }
+                        }
+                    } catch (e: Auth.ApiException) {
+                        runOnUiThread {
+                            if (!destroyed) toast(Auth.errorMessage(e.code))
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            if (!destroyed) toast("네트워크 문제가 생겼어요")
+                        }
+                    }
+                }.start()
+            }
+            .setNegativeButton("취소", null)
+        if (passwordEdit != null) builder.setView(passwordEdit)
+        builder.show().also { wrapDialogTitle(it) }
+    }
+
+    /** 로그아웃: 프로필 계정 칸 버튼이 쓴다. */
+    private fun doLogout() {
+        Prefs.clearGroupCache(this)
+        currentGroups = emptyList()
+        renderGroups()
+        refreshOverlay()
+        toast("로그아웃했어요")
+        Thread {
+            Auth.logout(this)
+            runOnUiThread {
+                if (!destroyed) {
+                    paintAccountStatus()
+                    currentGroups = emptyList()
+                    renderGroups()
+                    refreshOverlay()
+                }
+            }
+        }.start()
+    }
+
+    /** 맨 밑 로그인·회원가입 버튼: 위쪽 계정 폼으로 올려 포커스한다. */
+    private fun scrollToAccount(signup: Boolean) {
+        accountForm?.setRegister(signup)
+        selectTab(TAB_PROFILE)
+        val target = accountStatusText ?: return
+        val scroll = tabScrolls.getOrNull(TAB_PROFILE) ?: return
+        scroll.post {
+            var y = 0
+            var v: View? = target
+            while (v != null && v !is ScrollView) {
+                y += v.top
+                v = v.parent as? View
+            }
+            scroll.smoothScrollTo(0, (y - dp(16)).coerceAtLeast(0))
+            accountForm?.focusFirst()
+        }
+    }
+
     private fun paintAccountStatus() {
         val user = Auth.loadUser(this)
         accountStatusText?.text = if (user != null) {
-            "${user.name} 님 로그인 중\n친구 캐릭터가 옆자리에 떠요."
+            AccountLogic.accountLine(user.name, user.authProvider) +
+                "\n친구 캐릭터가 옆자리에 떠요."
         } else {
             "로그인 없이도 그대로 쓸 수 있어요. 실제 친구와 주고받으려면 로그인이 필요해요."
         }
         // 로그인 중이면 로그인 폼 대신 로그아웃만 보여준다.
+        // 맨 밑 계정 버튼도 같은 상태로 맞춘다.
         accountFormBox?.visibility = if (user == null) View.VISIBLE else View.GONE
         logoutBtn?.visibility = if (user == null) View.GONE else View.VISIBLE
+        bottomLoginBtn?.visibility = if (user == null) View.VISIBLE else View.GONE
+        bottomSignupBtn?.visibility = if (user == null) View.VISIBLE else View.GONE
+        bottomDeleteBtn?.visibility = if (user == null) View.GONE else View.VISIBLE
+        bottomAccountStatusText?.text = if (user != null) {
+            AccountLogic.accountLine(user.name, user.authProvider) +
+                "\n계정을 삭제하면 서버 데이터가 모두 지워져요."
+        } else {
+            "로그인하면 친구 캐릭터가 옆자리에 떠요."
+        }
+        // 예전 세션은 로그인 방식이 저장돼 있지 않다. 한 번만 서버에서
+        // 받아와 카카오/Google/이메일 표시를 채운다.
+        if (user != null && user.authProvider == null &&
+            !accountProviderRefreshTried
+        ) {
+            accountProviderRefreshTried = true
+            Thread {
+                runCatching { Auth.refreshMe(this) }
+                runOnUiThread { if (!destroyed) paintAccountStatus() }
+            }.start()
+        }
         paintHomeSummary()
         paintProfileHeader()
         paintVariantButtonsMain()
@@ -2557,7 +2645,8 @@ class MainActivity : Activity() {
             ).apply { setMargins(0, 0, 0, dp(4)) }
         }
         groupListBox = listBox
-        root.addView(listBox)
+        // 만들기·가입을 목록보다 먼저, 접힘 없이 항상 보이게 둔다.
+        // 목록(listBox)은 만들기·가입·새로고침 뒤에 붙인다.
 
         // 만들기: 입력칸과 버튼 사이에 간격을 두고 카드로 묶어 겹쳐 보이지 않게 한다.
         val createCard = cardBox().apply {
@@ -2635,7 +2724,7 @@ class MainActivity : Activity() {
                 capacity = GroupLogic.CAPACITY,
                 visible = GroupLogic.visibleCount(currentGroups) <
                     GroupLogic.MAX_VISIBLE_GROUPS,
-                inviteExpiresAt = null,
+                inviteCode = null,
                 members = listOf(myMemberSnapshot(me, "owner")),
             )
             pendingGroupIds.add(tempId)
@@ -2756,6 +2845,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { setMargins(0, dp(4), 0, dp(8)) }
         root.addView(refreshBtn)
+        root.addView(listBox)
         renderGroups()
         refreshGroups()
     }
@@ -2922,8 +3012,9 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, 0, 0, dp(14)) }
         }
-        // 카드에는 이름·인원·멤버·표시 토글만 둔다. 재발급/폐기/이름변경/
+        // 카드에는 이름·인원·그룹코드·멤버·표시 토글을 둔다. 이름변경/
         // 나가기/삭제/내보내기는 오른쪽 위 더보기 메뉴 안에 넣는다.
+        // 그룹코드는 고정이라 재발급/폐기/만료 표시는 없다.
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2959,17 +3050,66 @@ class MainActivity : Activity() {
         card.addView(headerRow)
         card.addView(TextView(this).apply {
             val capacity = if (group.capacity > 0) group.capacity else GroupLogic.CAPACITY
-            val expiry = GroupLogic.inviteExpiryLabel(group.inviteExpiresAt)
-            text = if (temp) {
-                "만드는 중"
-            } else {
-                "${group.memberCount}/${capacity}명" +
-                    (expiry?.let { " · 그룹코드 $it" } ?: "")
-            }
+            text = if (temp) "만드는 중" else "${group.memberCount}/${capacity}명"
             textSize = 13f
             setTextColor(UiTheme.MUTED)
             setPadding(0, dp(6), 0, 0)
         })
+        // 그룹코드 행: 중간을 가린 코드(AB**YZ)와 복사 버튼을 항상 둔다.
+        // 복사는 원본 코드를 클립보드에 넣는다.
+        val codeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(8), 0, 0) }
+        }
+        val masked = GroupLogic.maskInviteCode(group.inviteCode)
+        codeRow.addView(
+            TextView(this).apply {
+                text = if (masked != null) {
+                    "그룹코드 $masked"
+                } else {
+                    "그룹코드 · 목록을 새로고침하면 보여요"
+                }
+                textSize = 13.5f
+                setTextColor(UiTheme.TEXT)
+                setSingleLine(false)
+                ellipsize = null
+                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                contentDescription = if (masked != null) {
+                    "\"${group.name}\" 그룹코드 $masked"
+                } else {
+                    "\"${group.name}\" 그룹코드 아직 없음"
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        if (group.inviteCode != null) {
+            val copyBtn = Button(this).apply {
+                text = "복사"
+                contentDescription = "\"${group.name}\" 그룹코드 복사"
+                setOnClickListener {
+                    getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "UnM 그룹코드", group.inviteCode,
+                            ),
+                        )
+                    toast("그룹코드를 복사했어요")
+                }
+            }
+            styleSoft(copyBtn)
+            codeRow.addView(
+                copyBtn,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(10), 0, 0, 0) },
+            )
+        }
+        card.addView(codeRow)
         // 멤버 목록: 각 멤버의 픽셀 캐릭터+닉네임(나/방장)+상태를 행으로 보여준다.
         if (group.members.isNotEmpty()) {
             val memberBox = LinearLayout(this).apply {
@@ -3034,7 +3174,7 @@ class MainActivity : Activity() {
 
     /**
      * 그룹 카드 더보기 메뉴. 카드에 큰 버튼을 쌓지 않고 액션을 여기 모은다.
-     * 그룹코드는 저장하지 않으므로 복사·공유는 재발급 직후 화면에서 한다.
+     * 그룹코드 복사는 카드의 그룹코드 행에서 한다(고정 코드).
      * 모든 액션은 낙관적으로 먼저 반영하고 실패하면 되돌린다.
      */
     private fun showGroupMenu(group: MorakGroup, myId: String, isOwner: Boolean) {
@@ -3044,59 +3184,6 @@ class MainActivity : Activity() {
         }
         val items = mutableListOf<Pair<String, () -> Unit>>()
         if (isOwner) {
-            items.add("그룹코드 재발급·공유" to {
-                pendingGroupIds.add(group.id)
-                renderGroups()
-                groupAsync(
-                    { Auth.rotateInvite(this@MainActivity, group.id) },
-                    onError = {
-                        pendingGroupIds.remove(group.id)
-                        renderGroups()
-                    },
-                ) { code ->
-                    pendingGroupIds.remove(group.id)
-                    if (code != null) {
-                        // 서버 코드 유효기간은 발급 후 7일이다. 만료 표시는
-                        // 로컬로 맞추고 다음 새로고침에서 서버 값으로 확정된다.
-                        updateGroupLocally(group.id) {
-                            it.copy(
-                                inviteExpiresAt = (
-                                    System.currentTimeMillis() +
-                                        7L * 24 * 3600 * 1000
-                                    ).toString(),
-                            )
-                        }
-                        showInviteCode(group.name, code)
-                    } else {
-                        renderGroups()
-                        toast("그룹코드를 받지 못했어요")
-                    }
-                }
-            })
-            items.add("그룹코드 폐기" to {
-                confirmDialog(
-                    "그룹코드를 폐기할까요?",
-                    "기존 코드로는 더 이상 가입할 수 없어요.",
-                ) {
-                    pendingGroupIds.add(group.id)
-                    updateGroupLocally(group.id) {
-                        it.copy(inviteExpiresAt = null)
-                    }
-                    groupAsync(
-                        { Auth.revokeInvite(this@MainActivity, group.id) },
-                        onError = {
-                            pendingGroupIds.remove(group.id)
-                            updateGroupLocally(group.id) {
-                                it.copy(inviteExpiresAt = group.inviteExpiresAt)
-                            }
-                        },
-                    ) {
-                        pendingGroupIds.remove(group.id)
-                        toast("그룹코드를 폐기했어요")
-                        applyGroupsLocally(currentGroups)
-                    }
-                }
-            })
             items.add("이름 변경" to { renameGroupDialog(group) })
             group.members.filter { it.id != myId }.forEach { member ->
                 items.add("${member.name} 님 내보내기" to {
@@ -3220,7 +3307,7 @@ class MainActivity : Activity() {
                 return row
             }
         }
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle(group.name)
             .setAdapter(menuAdapter) { _, which ->
                 items[which].second()
@@ -3244,7 +3331,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmDialog(title: String, message: String, action: () -> Unit) {
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton("확인") { _, _ -> action() }
@@ -3259,7 +3346,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             setSelection(text.length)
         }
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle("그룹 이름 변경")
             .setView(edit)
             .setPositiveButton("변경") { _, _ ->
@@ -3290,16 +3377,17 @@ class MainActivity : Activity() {
             .show().also { wrapDialogTitle(it) }
     }
 
-    /** 생성·재발급 직후에만 그룹코드를 보여준다(저장하지 않음). */
+    /** 생성 직후 그룹코드를 보여준다. 이후에는 카드 행에서 복사한다. */
     private fun showInviteCode(groupName: String, code: String) {
-        android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle("3단계 · 그룹코드를 친구에게 보내요")
             .setMessage(
                 "\"$groupName\" 그룹코드\n$code\n\n" +
                     "공유·복사해서 친구에게 보내 주세요. 친구가 로그인한 뒤 " +
                     "그룹 화면의 \"그룹코드로 가입하기\"에 입력하면 옆자리에 앉아요.\n\n" +
                     "그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이라 " +
-                    "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. 이 코드는 지금만 보여요.",
+                    "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. " +
+                    "코드는 바뀌지 않아 그룹 카드에서 언제든 다시 복사할 수 있어요.",
             )
             .setPositiveButton("공유") { _, _ ->
                 val intent = Intent(Intent.ACTION_SEND).apply {
@@ -3435,6 +3523,10 @@ class MainActivity : Activity() {
     companion object {
         /** 오버레이 설정의 그룹 카드에서 그룹 탭으로 바로 이동할 때 쓴다. */
         const val EXTRA_OPEN_GROUP = "openGroup"
+        /** 오버레이 패널 계정 버튼에서 프로필 탭으로 바로 이동할 때 쓴다. */
+        const val EXTRA_OPEN_PROFILE = "openProfile"
+        /** "login" 또는 "signup": 계정 폼 포커스 위치. */
+        const val EXTRA_ACCOUNT_FOCUS = "accountFocus"
         private const val STATE_TAB = "stateTab5"
         private const val TAB_HOME = 0
         private const val TAB_GROUP = 1

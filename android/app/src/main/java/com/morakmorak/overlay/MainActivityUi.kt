@@ -165,11 +165,11 @@ internal fun Context.softenTree(view: View) {
             val unchecked = intArrayOf()
             view.thumbTintList = ColorStateList(
                 arrayOf(checked, unchecked),
-                intArrayOf(UiTheme.SELECTED, 0xFFB8A88F.toInt()),
+                intArrayOf(UiTheme.SELECTED, UiTheme.SWITCH_THUMB_OFF),
             )
             view.trackTintList = ColorStateList(
                 arrayOf(checked, unchecked),
-                intArrayOf(0xFFC9B8E2.toInt(), 0xFFD8CBB8.toInt()),
+                intArrayOf(UiTheme.SWITCH_TRACK_ON, UiTheme.SWITCH_TRACK_OFF),
             )
         }
         // 제목·설명·이름 등 표시 텍스트는 … 없이 전부 줄바꿈으로 보인다.
@@ -350,9 +350,9 @@ internal fun Context.groupStartGuide(loggedIn: Boolean): LinearLayout {
             if (loggedIn) "로그인했어요. 다음 단계로 가요."
             else "프로필 탭에서 카카오·구글·이메일로 로그인해요.",
         "2단계 · 그룹 만들기 또는 코드 입력하기" to
-            "아래에서 그룹을 새로 만들거나, 친구가 보낸 그룹코드를 입력해 가입해요.",
+            "그룹 화면에서 새로 만들거나, 친구가 보낸 그룹코드를 입력해 가입해요.",
         "3단계 · 그룹코드 보내기" to
-            "그룹을 만들면 코드가 나와요. 복사·공유해서 친구에게 보내면, " +
+            "그룹 카드의 그룹코드 옆 복사 버튼으로 복사해 친구에게 보내면, " +
                 "친구가 로그인한 뒤 그룹 화면에 코드를 입력해 옆자리에 앉아요.",
     )
     for ((title, body) in steps) {
@@ -368,9 +368,45 @@ internal fun Context.groupStartGuide(loggedIn: Boolean): LinearLayout {
     return box
 }
 
+
+/**
+ * 테마 선택(밝게 기본/어둡게). 고급 설정 접힘 밖에 둬 바로 보이게 한다.
+ * 앱 프로필 탭과 오버레이 패널 프로필 탭이 같은 항목을 쓴다.
+ */
+internal fun Context.themeSection(
+    onAppearanceChanged: () -> Unit,
+): LinearLayout {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    box.addView(sectionTitle("테마"))
+    val themeRow = ChipFlowLayout(this)
+    val themeButtons = mutableListOf<Pair<String, Button>>()
+    fun paintTheme() {
+        val cur = Prefs.themeMode(this@themeSection)
+        themeButtons.forEach { (mode, btn) -> styleChip(btn, mode == cur) }
+    }
+    for ((mode, label) in listOf(
+        "light" to "밝게", "dark" to "어둡게",
+    )) {
+        val btn = Button(this).apply {
+            text = label
+            setOnClickListener {
+                Prefs.setThemeMode(this@themeSection, mode)
+                UiTheme.applyTheme(this@themeSection)
+                paintTheme()
+                onAppearanceChanged()
+            }
+        }
+        themeButtons.add(mode to btn)
+        themeRow.addView(btn)
+    }
+    paintTheme()
+    box.addView(themeRow)
+    return box
+}
+
 /**
  * 알림·화면(접근성) 설정 묶음. 앱과 오버레이 패널이 같은 항목을
- * 쓴다. 테마·글자 크기가 바뀌면 [onAppearanceChanged]로 화면을
+ * 쓴다. 글자 크기가 바뀌면 [onAppearanceChanged]로 화면을
  * 다시 그리게 한다.
  */
 internal fun Context.accessibilitySection(
@@ -394,30 +430,6 @@ internal fun Context.accessibilitySection(
         12f,
     ))
     box.addView(sectionTitle("화면"))
-    box.addView(mutedText("테마", 13f))
-    val themeRow = ChipFlowLayout(this)
-    val themeButtons = mutableListOf<Pair<String, Button>>()
-    fun paintTheme() {
-        val cur = Prefs.themeMode(this)
-        themeButtons.forEach { (mode, btn) -> styleChip(btn, mode == cur) }
-    }
-    for ((mode, label) in listOf(
-        "system" to "시스템", "light" to "라이트", "dark" to "다크",
-    )) {
-        val btn = Button(this).apply {
-            text = label
-            setOnClickListener {
-                Prefs.setThemeMode(this@accessibilitySection, mode)
-                UiTheme.applyTheme(this@accessibilitySection)
-                paintTheme()
-                onAppearanceChanged()
-            }
-        }
-        themeButtons.add(mode to btn)
-        themeRow.addView(btn)
-    }
-    paintTheme()
-    box.addView(themeRow)
     box.addView(mutedText("글자 크기 (기기 글자 크기에 더해져요)", 13f))
     val scaleRow = ChipFlowLayout(this)
     val scaleButtons = mutableListOf<Pair<Float, Button>>()

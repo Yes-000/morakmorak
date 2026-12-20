@@ -911,13 +911,12 @@ export function SettingsPanel(props: Props) {
 
         {category === 'general' && (
           <>
-            <CardRow icon="contrast" title="테마" description="패널과 입력창 색이에요. 말풍선·이름표는 그대로예요." stacked>
+            <CardRow icon="contrast" title="테마" description="기본은 밝게예요. 패널·입력창·도크 색이 바뀌고, 투명한 오버레이 배경은 그대로예요." stacked>
               <div className="segmented" role="group" aria-label="테마">
                 {(
                   [
-                    ['system', '시스템'],
-                    ['light', '라이트'],
-                    ['dark', '다크'],
+                    ['light', '밝게'],
+                    ['dark', '어둡게'],
                   ] as [ThemeMode, string][]
                 ).map(([value, label]) => (
                   <button

@@ -1,7 +1,7 @@
 // 실제 친구 그룹: 서버 그룹(정원 5명, 표시 최대 2개)의 생성·가입·관리 UI.
-// 그룹 카드는 이름·인원·멤버·표시 토글만 보여준다. 재발급/폐기/이름변경/
-// 나가기/삭제/내보내기/코드 복사·공유 같은 나머지 액션은 ⋯ 메뉴 안에 둔다.
-// 그룹코드는 생성/재발급 직후에만 알 수 있어 그 자리에서 복사/공유하게 한다.
+// 만들기와 그룹코드 가입은 접힘/메뉴 밖에 상단 섹션으로 항상 보인다.
+// 그룹코드는 그룹마다 고정이라 카드마다 마스킹 표기+복사 버튼 행을 둔다.
+// 이름변경/나가기/삭제/내보내기 같은 나머지 액션은 ⋯ 메뉴 안에 둔다.
 // 모든 변경 액션은 낙관적 업데이트다: 클릭 즉시 App의 groups 상태에
 // 반영하고(생성은 임시 카드), 서버 응답으로 교체하거나 백그라운드로만
 // 재조회한다. 실패하면 역연산으로 되돌리고 오류를 알린다.
@@ -22,8 +22,6 @@ import {
   TEMP_GROUP_PREFIX,
   appendGroup,
   canEnableVisible,
-  formatInviteExpiry,
-  inviteExpiryMs,
   isGroupVisible,
   isTempGroupId,
   maskGroupCode,
@@ -41,12 +39,6 @@ import {
 } from './groupLogic';
 import { copyText } from './links';
 import { PRESENCE_LABEL } from './prefs';
-
-interface LatestInvite {
-  groupId: string;
-  groupName: string;
-  code: string;
-}
 
 function newClientRequestId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -82,7 +74,7 @@ export function GroupStartGuide(props: { loggedIn: boolean }) {
     },
     {
       title: '그룹코드 보내기',
-      body: '그룹을 만들면 그룹코드가 나와요. 복사·공유로 친구에게 보내면, 친구가 코드를 입력해 가입하고 무대에서 함께 앉아요.',
+      body: '그룹을 만들면 고정 그룹코드가 카드에 나와요. 복사해서 친구에게 보내면, 친구가 코드를 입력해 가입하고 무대에서 함께 앉아요.',
       done: false,
     },
   ];
@@ -114,7 +106,7 @@ export function Groups(props: {
   onRefresh: (opts?: { silent?: boolean }) => Promise<boolean>;
   /** 낙관적 업데이트: 클릭 즉시 목록에 반영하고 실패 시 되돌린다. */
   onGroupsChange: GroupsChange;
-  onOpenAccount: () => void;
+  onOpenAccount: (mode?: 'login' | 'register') => void;
   showToast: (msg: string) => void;
 }) {
   const { user, groups } = props;
@@ -122,11 +114,8 @@ export function Groups(props: {
   const [joinCode, setJoinCode] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [latestInvite, setLatestInvite] = useState<LatestInvite | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  // 그룹코드는 기본 마스킹. 방금 받은 코드만 보기 버튼으로 펼친다.
-  const [showInviteCode, setShowInviteCode] = useState(false);
   const visibleCount = visibleGroupCount(groups);
   // 상태(busyKey)는 다음 렌더에야 반영되므로, 같은 틱의 중복 클릭은
   // ref로 즉시 막는다. 그룹 만들기 중복 생성 방지의 1차 방어선.
@@ -158,7 +147,7 @@ export function Groups(props: {
     let msg = errorMessage(e);
     if (e instanceof ApiError) {
       if (context === 'join' && (e.code === 'not_found' || e.code === 'invalid_input')) {
-        msg = '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.';
+        msg = '그룹코드를 확인해 주세요.';
       } else if (
         (context === 'create' || context === 'rename') &&
         e.code === 'invalid_input'
@@ -213,15 +202,12 @@ export function Groups(props: {
   /** 카드 하나를 지우는 액션(삭제/나가기)의 낙관 반영+롤백 쌍. */
   function removalOf(group: ServerGroup) {
     const index = groups.findIndex((g) => g.id === group.id);
-    const prevInvite = latestInvite;
     return {
       optimistic: () => {
         props.onGroupsChange((prev) => removeGroup(prev, group.id));
-        if (latestInvite?.groupId === group.id) setLatestInvite(null);
       },
       rollback: () => {
         props.onGroupsChange((prev) => restoreGroup(prev, group, index));
-        setLatestInvite(prevInvite);
       },
     };
   }
@@ -243,7 +229,7 @@ export function Groups(props: {
       memberCount: 1,
       capacity: MAX_GROUP_MEMBERS,
       visible: visibleCount < MAX_VISIBLE_GROUPS,
-      inviteExpiresAt: null,
+      inviteCode: null,
       members: user
         ? [
             {
@@ -263,19 +249,15 @@ export function Groups(props: {
         const r = await api.createGroup(name, clientRequestId);
         // 성공했으니 다음 그룹 만들기는 새 멱등키를 쓴다.
         createRequestRef.current = null;
-        props.onGroupsChange((prev) => replaceGroup(prev, temp.id, r.group));
-        // 멱등 재요청이면 코드가 null이다. 그때는 ⋯ 메뉴 재발급으로 받는다.
-        if (r.inviteCode) {
-          setShowInviteCode(false);
-          setLatestInvite({
-            groupId: r.group.id,
-            groupName: r.group.name || name,
-            code: r.inviteCode,
-          });
-        }
+        // 고정 그룹코드는 그룹 카드 행에 그대로 보인다(멱등 재요청 포함).
+        const created = {
+          ...r.group,
+          inviteCode: r.group.inviteCode ?? r.inviteCode,
+        };
+        props.onGroupsChange((prev) => replaceGroup(prev, temp.id, created));
       },
       {
-        successMsg: '그룹을 만들었어요. 그룹코드를 친구에게 보내 주세요.',
+        successMsg: '그룹을 만들었어요. 카드의 그룹코드를 복사해 친구에게 보내 주세요.',
         context: 'create',
         // 응답 그룹으로 직접 교체했으니 재조회는 필요 없다.
         refreshAfter: false,
@@ -291,9 +273,9 @@ export function Groups(props: {
     );
   }
 
-  async function shareGroupCode(invite: LatestInvite) {
+  async function shareGroupCode(groupName: string, code: string) {
     const text =
-    `UnM '${invite.groupName}' 그룹코드: ${invite.code}\n` +
+    `UnM '${groupName}' 그룹코드: ${code}\n` +
     'UnM에서 로그인한 뒤 그룹 화면의 "그룹코드로 가입하기"에 이 코드를 입력해 주세요. ' +
     '가입하면 옆자리 무대에서 함께 앉을 수 있어요.';
     if (navigator.share) {
@@ -304,9 +286,17 @@ export function Groups(props: {
         /* 공유를 취소했거나 실패하면 복사로 넘긴다 */
       }
     }
-    const ok = await copyText(invite.code);
+    const ok = await copyText(code);
     props.showToast(
       ok ? '그룹코드를 복사했어요.' : '복사가 안 됐어요. 코드를 길게 눌러 복사해 주세요.',
+    );
+  }
+
+  /** 카드 행 복사 버튼: 마스킹 표기와 무관하게 전체 고정 코드를 복사한다. */
+  async function copyGroupCode(code: string) {
+    const ok = await copyText(code);
+    props.showToast(
+      ok ? '그룹코드를 복사했어요.' : '복사가 안 됐어요. 잠시 뒤에 다시 해 주세요.',
     );
   }
 
@@ -335,41 +325,6 @@ export function Groups(props: {
           props.onGroupsChange((prev) =>
             patchGroup(prev, group.id, { visible: !next }),
           ),
-      },
-    );
-  }
-
-  /** 그룹코드 재발급/만들기. 카드 행과 ⋯ 메뉴가 함께 쓴다. */
-  function rotateInvite(group: ServerGroup, inviteAlive: boolean) {
-    if (
-      inviteAlive &&
-      !window.confirm(
-        '그룹코드를 재발급하면 기존 코드는 쓸 수 없게 돼요. 계속할까요?',
-      )
-    ) {
-      return;
-    }
-    void run(
-      `invite:${group.id}`,
-      async () => {
-        const r = await api.rotateGroupInvite(group.id);
-        if (r.inviteExpiresAt !== undefined) {
-          props.onGroupsChange((prev) =>
-            patchGroup(prev, group.id, {
-              inviteExpiresAt: r.inviteExpiresAt,
-            }),
-          );
-        }
-        setShowInviteCode(false);
-        setLatestInvite({
-          groupId: group.id,
-          groupName: group.name,
-          code: r.inviteCode,
-        });
-      },
-      {
-        successMsg: '새 그룹코드를 만들었어요.',
-        refreshAfter: false,
       },
     );
   }
@@ -414,9 +369,14 @@ export function Groups(props: {
           <p className="hint block">
             로그인 없이도 주민 모임과 기록은 그대로 쓸 수 있어요.
           </p>
-          <button type="button" className="sub-btn wide" onClick={props.onOpenAccount}>
-            계정 열기
-          </button>
+          <div className="sub-row">
+            <button type="button" className="primary" onClick={() => props.onOpenAccount('login')}>
+              로그인
+            </button>
+            <button type="button" className="sub-btn" onClick={() => props.onOpenAccount('register')}>
+              회원가입
+            </button>
+          </div>
         </div>
       </>
     );
@@ -447,72 +407,8 @@ export function Groups(props: {
         무대에 실제 캐릭터로 서요.
       </p>
 
-      {notice && (
-        <div className="card" role="alert">
-          <p>{notice}</p>
-        </div>
-      )}
-      {props.error && (
-        <div className="card" role="alert">
-          <p>그룹을 불러오지 못했어요. {props.error}</p>
-          <button
-            type="button"
-            className="sub-btn wide"
-            disabled={props.loading}
-            onClick={() => void props.onRefresh()}
-          >
-            다시 불러오기
-          </button>
-        </div>
-      )}
-
-      {latestInvite && (
-        <div className="card group-form-card">
-          <span className="cell-label">
-            3단계 · ‘{latestInvite.groupName}’ 그룹코드를 친구에게 보내요
-          </span>
-          <input
-            className="text-input link-input"
-            readOnly
-            value={showInviteCode ? latestInvite.code : maskGroupCode(latestInvite.code)}
-            aria-label="그룹코드"
-            onFocus={(e) => e.target.select()}
-          />
-          <p className="hint block">
-            코드는 지금만 볼 수 있고 옆 사람이 볼 수 있어 기본은 가려 둬요.
-            아래 버튼으로 복사·공유해 친구에게 보내면, 친구가 로그인한 뒤
-            그룹 화면에서 코드를 입력해 가입해요. 가입한 친구는 표시를 켠
-            그룹에서 무대에 함께 앉아요.
-          </p>
-          <div className="sub-row">
-            <button
-              type="button"
-              className="sub-btn"
-              aria-pressed={showInviteCode}
-              onClick={() => setShowInviteCode((v) => !v)}
-            >
-              {showInviteCode ? '코드 가리기' : '코드 보기'}
-            </button>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => void shareGroupCode(latestInvite)}
-            >
-              그룹코드 복사·공유해서 보내기
-            </button>
-            <button
-              type="button"
-              className="sub-btn"
-              onClick={() => setLatestInvite(null)}
-            >
-              닫기
-            </button>
-          </div>
-        </div>
-      )}
-
       <div className="card group-form-card">
-        <span className="cell-label icon-label"><LineIcon name="plus" size={15} /> 새 그룹 만들기</span>
+        <span className="cell-label icon-label"><LineIcon name="plus" size={15} /> 그룹 만들기</span>
         <input
           className="text-input"
           value={createName}
@@ -535,7 +431,7 @@ export function Groups(props: {
               그룹 만드는 중…
             </>
           ) : (
-            '그룹 만들고 그룹코드 받기'
+            '그룹 만들기'
           )}
         </button>
         <span className="cell-label icon-label"><LineIcon name="key" size={15} /> 그룹코드로 가입하기</span>
@@ -577,6 +473,25 @@ export function Groups(props: {
         </button>
       </div>
 
+      {notice && (
+        <div className="card" role="alert">
+          <p>{notice}</p>
+        </div>
+      )}
+      {props.error && (
+        <div className="card" role="alert">
+          <p>그룹을 불러오지 못했어요. {props.error}</p>
+          <button
+            type="button"
+            className="sub-btn wide"
+            disabled={props.loading}
+            onClick={() => void props.onRefresh()}
+          >
+            다시 불러오기
+          </button>
+        </div>
+      )}
+
       {props.loading && groups.length === 0 ? (
         <p className="hint block">그룹을 불러오는 중이에요…</p>
       ) : groups.length === 0 ? (
@@ -597,15 +512,11 @@ export function Groups(props: {
             );
             const capacity = group.capacity || MAX_GROUP_MEMBERS;
             const slots = remainingInviteSlots(group);
-            const expiry = formatInviteExpiry(group.inviteExpiresAt);
-            const expiryAt = inviteExpiryMs(group.inviteExpiresAt);
-            const inviteAlive = expiryAt !== null && expiryAt > Date.now();
+            const inviteCode = group.inviteCode ?? null;
             const busy = busyKey !== null;
             // 생성 중인 임시 카드: 메뉴·토글은 서버 그룹으로 교체된 뒤에만.
             const pending = isTempGroupId(group.id);
             const menuOpen = openMenuId === group.id;
-            const knownInvite =
-              latestInvite?.groupId === group.id ? latestInvite : null;
             const closeMenu = () => setOpenMenuId(null);
             return (
               <div
@@ -642,23 +553,14 @@ export function Groups(props: {
                     </button>
                     {menuOpen && (
                       <div className="group-menu" role="menu" aria-label={`${group.name} 액션`}>
-                        {isOwner && (
-                          <p className="group-menu-info">
-                            {inviteAlive
-                              ? `그룹코드 · ${expiry}`
-                              : expiry
-                                ? `그룹코드 만료됨 · ${expiry.replace('까지', '')}`
-                                : '그룹코드 없음'}
-                          </p>
-                        )}
-                        {knownInvite && (
+                        {inviteCode && (
                           <button
                             type="button"
                             role="menuitem"
                             className="group-menu-item"
                             onClick={() => {
                               closeMenu();
-                              void shareGroupCode(knownInvite);
+                              void shareGroupCode(group.name, inviteCode);
                             }}
                           >
                             그룹코드 복사·공유
@@ -666,66 +568,6 @@ export function Groups(props: {
                         )}
                         {isOwner && (
                           <>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="group-menu-item"
-                              disabled={busy}
-                              onClick={() => {
-                                closeMenu();
-                                rotateInvite(group, inviteAlive);
-                              }}
-                            >
-                              {expiry ? '그룹코드 재발급' : '그룹코드 만들기'}
-                            </button>
-                            {inviteAlive && (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="group-menu-item danger"
-                                disabled={busy}
-                                onClick={() => {
-                                  closeMenu();
-                                  if (
-                                    !window.confirm(
-                                      '그룹코드를 폐기하면 그 코드로는 더 가입할 수 없어요. 폐기할까요?',
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  const prevInvite = latestInvite;
-                                  void run(
-                                    `invite-delete:${group.id}`,
-                                    async () => {
-                                      await api.deleteGroupInvite(group.id);
-                                    },
-                                    {
-                                      successMsg: '그룹코드를 폐기했어요.',
-                                      optimistic: () => {
-                                        props.onGroupsChange((prev) =>
-                                          patchGroup(prev, group.id, {
-                                            inviteExpiresAt: null,
-                                          }),
-                                        );
-                                        if (latestInvite?.groupId === group.id) {
-                                          setLatestInvite(null);
-                                        }
-                                      },
-                                      rollback: () => {
-                                        props.onGroupsChange((prev) =>
-                                          patchGroup(prev, group.id, {
-                                            inviteExpiresAt: group.inviteExpiresAt,
-                                          }),
-                                        );
-                                        setLatestInvite(prevInvite);
-                                      },
-                                    },
-                                  );
-                                }}
-                              >
-                                그룹코드 폐기
-                              </button>
-                            )}
                             <button
                               type="button"
                               role="menuitem"
@@ -966,40 +808,23 @@ export function Groups(props: {
                   </>
                 )}
 
-                {isOwner && !pending && (
-                  <div className="group-code-row">
-                    <span className="group-code-text">
-                      <span className="friend-name icon-label"><LineIcon name="key" size={17} /> 그룹코드</span>
-                      <span className="hint block">
-                        {knownInvite
-                          ? `${maskGroupCode(knownInvite.code)}${expiry ? ` · ${expiry}` : ''}`
-                          : inviteAlive
-                            ? `••••-••••-••••${expiry ? ` · ${expiry}` : ''} · 코드는 만들 때만 보여요`
-                            : expiry
-                              ? `만료됨 · ${expiry.replace('까지', '')}`
-                              : '아직 없어요'}
-                      </span>
+                <div className="group-code-row">
+                  <span className="group-code-text">
+                    <span className="friend-name icon-label"><LineIcon name="key" size={17} /> 그룹코드</span>
+                    <span className="group-code-masked" aria-label={inviteCode ? '그룹코드 (일부 가림)' : undefined}>
+                      {inviteCode ? maskGroupCode(inviteCode) : pending ? '**-****-**' : '불러오는 중…'}
                     </span>
-                    {knownInvite ? (
-                      <button
-                        type="button"
-                        className="sub-btn group-code-btn"
-                        onClick={() => void shareGroupCode(knownInvite)}
-                      >
-                        코드 복사
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="sub-btn group-code-btn"
-                        disabled={busy}
-                        onClick={() => rotateInvite(group, inviteAlive)}
-                      >
-                        {expiry ? '새 코드 받기' : '코드 만들기'}
-                      </button>
-                    )}
-                  </div>
-                )}
+                  </span>
+                  <button
+                    type="button"
+                    className="sub-btn group-code-btn"
+                    disabled={!inviteCode}
+                    aria-label={`${group.name} 그룹코드 복사`}
+                    onClick={() => inviteCode && void copyGroupCode(inviteCode)}
+                  >
+                    복사
+                  </button>
+                </div>
 
                 <div className="group-visible-row">
                   <span className="group-visible-label">

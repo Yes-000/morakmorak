@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { handle } from './worker.js';
 
 function makeEnv(extra = {}) {
@@ -131,14 +132,18 @@ test('회원가입→로그인→내 정보, 비밀번호는 해시로만 저장
   const row = env._sqlite.prepare('SELECT pw_hash FROM users').get();
   assert.match(row.pw_hash, /^pbkdf2-sha256\$100000\$/);
   assert.ok(!row.pw_hash.includes('password-1234'));
-  const session = env._sqlite.prepare('SELECT token_hash FROM sessions').get();
+  const session = env._sqlite.prepare('SELECT token_hash, provider FROM sessions').get();
   assert.notEqual(session.token_hash, json.token); // 원문 토큰 미저장
+  assert.equal(session.provider, 'email');
+  assert.equal(json.user.authProvider, 'email');
   const me = await handle(req('/me', { token: json.token }), env);
   assert.equal(me.status, 200);
+  assert.equal((await me.json()).user.authProvider, 'email');
   const login = await handle(req('/auth/login', {
     method: 'POST', body: { email: 'a@example.com', password: 'password-1234' },
   }), env);
   assert.equal(login.status, 200);
+  assert.equal((await login.json()).user.authProvider, 'email');
 });
 
 test('인증 없는 API 접근 차단', async () => {
@@ -471,7 +476,7 @@ async function myGroups(env, user) {
   return (await res.json()).groups;
 }
 
-test('그룹 생성→초대 가입→목록, 코드는 해시로만 저장, 캐릭터/presence 반영', async () => {
+test('그룹 생성→초대 가입→목록, 고정 코드 재조회 동일, 캐릭터/presence 반영', async () => {
   const env = makeEnv();
   const a = (await register(env, 'a@example.com', '방장')).json;
   const b = (await register(env, 'b@example.com', '멤버')).json;
@@ -493,18 +498,26 @@ test('그룹 생성→초대 가입→목록, 코드는 해시로만 저장, 캐
   assert.equal(created.group.memberCount, 1);
   assert.equal(created.group.role, 'owner');
   assert.equal(created.group.visible, true);
-  assert.ok(created.group.inviteExpiresAt > Date.now() + 6 * 86400_000);
-  const row = env._sqlite.prepare('SELECT invite_code_hash FROM groups').get();
+  assert.equal(created.group.inviteCode, created.inviteCode);
+  assert.equal(created.group.inviteExpiresAt, null); // 고정 코드, 만료 없음
+  const row = env._sqlite.prepare('SELECT invite_code_hash, invite_code_plain, invite_expires_at FROM groups').get();
+  assert.equal(row.invite_code_plain, created.inviteCode);
+  assert.equal(row.invite_expires_at, null);
   assert.ok(row.invite_code_hash && !row.invite_code_hash.includes(created.inviteCode.replace(/-/g, '')));
   // 소문자/하이픈 없이 입력해도 가입 가능
   const joined = await joinGroup(env, b, created.inviteCode.replace(/-/g, '').toLowerCase());
   assert.equal(joined.res.status, 201);
+  assert.equal(joined.json.group.inviteCode, created.inviteCode); // 멤버에게는 코드 포함
   assert.equal(joined.json.group.memberCount, 2);
   assert.equal(joined.json.group.visible, true);
   // 이미 멤버면 409
   assert.equal((await joinGroup(env, b, created.inviteCode)).res.status, 409);
   const groups = await myGroups(env, a);
   assert.equal(groups.length, 1);
+  assert.equal(groups[0].inviteCode, created.inviteCode);
+  // 재조회해도 같은 고정 코드
+  assert.equal((await myGroups(env, b))[0].inviteCode, created.inviteCode);
+  assert.equal((await myGroups(env, a))[0].inviteCode, created.inviteCode);
   const memberB = groups[0].members.find((m) => m.id === b.user.id);
   assert.equal(memberB.characterVariant, 'sprout');
   assert.equal(memberB.characterColor, '#AABBCC');
@@ -516,7 +529,7 @@ test('그룹 생성→초대 가입→목록, 코드는 해시로만 저장, 캐
   env._sqlite.prepare('UPDATE users SET last_active_at = ? WHERE id = ?')
     .run(Date.now() - 2 * 3600_000, b.user.id);
   assert.equal((await myGroups(env, a))[0].members.find((m) => m.id === b.user.id).presence, 'offline');
-  // export에 그룹 포함, 초대 코드/해시는 없음
+  // export에 그룹 포함, 해시는 없음(고정 코드는 본인 데이터라 포함)
   res = await handle(req('/me/export', { token: a.token }), env);
   const exported = await res.json();
   assert.equal(exported.groups.length, 1);
@@ -543,7 +556,8 @@ test('그룹 생성 멱등성: clientRequestId 재요청·동시 클릭은 기�
   const retryJson = await retry.json();
   assert.equal(retryJson.group.id, firstJson.group.id);
   assert.equal(retryJson.group.name, '멱등 그룹');
-  assert.equal(retryJson.inviteCode, null); // 평문 코드는 해시만 있어 재발급 불가
+  assert.equal(retryJson.inviteCode, firstJson.inviteCode); // 멱등 재요청에도 고정 코드 반환
+  assert.equal(retryJson.group.inviteCode, firstJson.inviteCode);
   assert.equal(retryJson.deduplicated, true);
   assert.equal(attempts(a), 1); // 재시도는 하루 생성 제한 쿼터를 태우지 않는다
   // 다른 키 + 동명: 의도적인 동명 그룹은 즉시 새로 만들 수 있다
@@ -710,35 +724,29 @@ test('표시 그룹 2개 제한: 기본값과 visibility 토글 원자 검증', 
   assert.equal(j3.json.group.visible, false);
 });
 
-test('초대 만료/재발급/폐기, 가입 시도 도배 제한, 차단 관계 가입 거부', async () => {
+test('고정 그룹코드: 만료 없이 가입, 재발급/폐기는 410, 차단·도배 제한 유지', async () => {
   const env = makeEnv();
   const a = (await register(env, 'a@example.com')).json;
   const b = (await register(env, 'b@example.com')).json;
   const c = (await register(env, 'c@example.com')).json;
   const { json: created } = await createGroup(env, a);
   const gid = created.group.id;
-  // 만료
+  // 구 만료 시각이 지나 있어도 고정 코드는 만료 없이 가입된다
   env._sqlite.prepare('UPDATE groups SET invite_expires_at = ? WHERE id = ?').run(Date.now() - 1000, gid);
   let joined = await joinGroup(env, b, created.inviteCode);
-  assert.equal(joined.res.status, 410);
-  assert.equal(joined.json.error, 'invite_expired');
-  // 재발급: 옛 코드 무효, 새 코드 유효
+  assert.equal(joined.res.status, 201);
+  assert.equal(joined.json.group.inviteCode, created.inviteCode);
+  // 재발급/폐기는 410이고 코드는 그대로다
   let res = await handle(req(`/groups/${gid}/invite/rotate`, { method: 'POST', token: a.token, body: {} }), env);
-  assert.equal(res.status, 200);
-  const rotated = await res.json();
-  assert.notEqual(rotated.inviteCode, created.inviteCode);
-  assert.equal((await joinGroup(env, b, created.inviteCode)).res.status, 404);
-  assert.equal((await joinGroup(env, b, rotated.inviteCode)).res.status, 201);
-  // 폐기
+  assert.equal(res.status, 410);
+  assert.equal((await res.json()).error, 'invite_code_fixed');
   res = await handle(req(`/groups/${gid}/invite`, { method: 'DELETE', token: a.token }), env);
-  assert.equal(res.status, 200);
-  assert.equal((await joinGroup(env, c, rotated.inviteCode)).res.status, 404);
+  assert.equal(res.status, 410);
+  assert.equal((await myGroups(env, a))[0].inviteCode, created.inviteCode);
   assert.equal((await myGroups(env, a))[0].inviteExpiresAt, null);
-  // 방장이 차단한 사람은 새 코드로도 가입 불가
+  // 방장이 차단한 사람은 고정 코드로도 가입 불가
   await handle(req('/blocks', { method: 'POST', token: a.token, body: { targetId: c.user.id } }), env);
-  res = await handle(req(`/groups/${gid}/invite/rotate`, { method: 'POST', token: a.token, body: {} }), env);
-  const code2 = (await res.json()).inviteCode;
-  joined = await joinGroup(env, c, code2);
+  joined = await joinGroup(env, c, created.inviteCode);
   assert.equal(joined.res.status, 403);
   assert.equal(joined.json.error, 'blocked');
   // 가입 시도 하루 20회 제한(틀린 코드 반복)
@@ -746,6 +754,92 @@ test('초대 만료/재발급/폐기, 가입 시도 도배 제한, 차단 관계
   let last;
   for (let i = 0; i < 21; i++) last = await joinGroup(env, d, 'AAAA-AAAA-AAAA');
   assert.equal(last.res.status, 429);
+});
+
+test('기존 그룹 백필: plain NULL이면 목록 조회 시 한 번만 새 고정 코드 생성', async () => {
+  const env = makeEnv();
+  const a = (await register(env, 'a@example.com')).json;
+  const b = (await register(env, 'b@example.com')).json;
+  const { json: created } = await createGroup(env, a);
+  const gid = created.group.id;
+  // 구 그룹 상태 재현: 평문 없음 + 만료 시각 지남(해시는 옛 코드)
+  env._sqlite.prepare('UPDATE groups SET invite_code_plain = NULL, invite_expires_at = ? WHERE id = ?')
+    .run(Date.now() - 1000, gid);
+  const first = (await myGroups(env, a))[0];
+  assert.match(first.inviteCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+  assert.notEqual(first.inviteCode, created.inviteCode);
+  assert.equal(first.inviteExpiresAt, null);
+  const row = env._sqlite.prepare(
+    'SELECT invite_code_plain, invite_expires_at FROM groups WHERE id = ?').get(gid);
+  assert.equal(row.invite_code_plain, first.inviteCode);
+  assert.equal(row.invite_expires_at, null);
+  // 두 번째 조회부터는 같은 코드로 고정
+  assert.equal((await myGroups(env, a))[0].inviteCode, first.inviteCode);
+  // 옛 코드는 무효, 백필된 코드로는 만료 없이 가입
+  assert.equal((await joinGroup(env, b, created.inviteCode)).res.status, 404);
+  const joined = await joinGroup(env, b, first.inviteCode);
+  assert.equal(joined.res.status, 201);
+  assert.equal(joined.json.group.inviteCode, first.inviteCode);
+});
+
+test('authProvider: OAuth 교환은 provider 기록, 구 세션은 pw/identity로 추론', async () => {
+  const env = makeEnv();
+  const sha256 = (v) => createHash('sha256').update(v).digest('hex');
+  const now = Date.now();
+  const insertUser = (id, email, pwHash, name) => env._sqlite.prepare(
+    `INSERT INTO users (id, email, pw_hash, display_name, friend_code, activity_detail_default_v2, created_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?)`).run(id, email, pwHash, name, 'MORAK-' + id.slice(0, 6).toUpperCase(), now);
+  // 구글 소셜 사용자 + provider가 실린 교환 코드
+  insertUser('google-user-1', null, null, '구글친구');
+  env._sqlite.prepare('INSERT INTO identities (provider, provider_user_id, user_id) VALUES (?, ?, ?)')
+    .run('google', 'g-1', 'google-user-1');
+  env._sqlite.prepare('INSERT INTO exchange_codes (code_hash, user_id, provider, expires_at) VALUES (?, ?, ?, ?)')
+    .run(sha256('exchange-google'), 'google-user-1', 'google', now + 60_000);
+  let res = await handle(req('/auth/exchange', {
+    method: 'POST', body: { code: 'exchange-google' },
+  }), env);
+  assert.equal(res.status, 200);
+  const exchanged = await res.json();
+  assert.equal(exchanged.user.authProvider, 'google');
+  assert.equal(env._sqlite.prepare(
+    'SELECT provider FROM sessions WHERE user_id = ?').get('google-user-1').provider, 'google');
+  res = await handle(req('/me', { token: exchanged.token }), env);
+  assert.equal((await res.json()).user.authProvider, 'google');
+  // 쿠키 세션 교환도 provider를 이어받는다
+  res = await handle(req('/auth/session-cookie', {
+    method: 'POST', token: exchanged.token, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).user.authProvider, 'google');
+  assert.equal(env._sqlite.prepare(
+    'SELECT provider FROM sessions WHERE user_id = ?').get('google-user-1').provider, 'google');
+  // 구 교환 코드(provider NULL): identity로 추론
+  insertUser('kakao-user-1', null, null, '카카오친구');
+  env._sqlite.prepare('INSERT INTO identities (provider, provider_user_id, user_id) VALUES (?, ?, ?)')
+    .run('kakao', 'k-1', 'kakao-user-1');
+  env._sqlite.prepare('INSERT INTO exchange_codes (code_hash, user_id, provider, expires_at) VALUES (?, ?, NULL, ?)')
+    .run(sha256('exchange-legacy'), 'kakao-user-1', now + 60_000);
+  res = await handle(req('/auth/exchange', {
+    method: 'POST', body: { code: 'exchange-legacy' },
+  }), env);
+  assert.equal((await res.json()).user.authProvider, 'kakao');
+  // 구 세션(provider NULL) 추론: pw 있으면 email, 없으면 identity provider
+  const legacySession = (token, userId) => env._sqlite.prepare(
+    'INSERT INTO sessions (token_hash, user_id, provider, created_at, expires_at) VALUES (?, ?, NULL, ?, ?)')
+    .run(sha256(token), userId, now, now + 3600_000);
+  const emailUser = (await register(env, 'legacy@example.com')).json;
+  legacySession('legacy-email-token-0001', emailUser.user.id);
+  res = await handle(req('/me', { token: 'legacy-email-token-0001' }), env);
+  assert.equal((await res.json()).user.authProvider, 'email');
+  legacySession('legacy-kakao-token-0001', 'kakao-user-1');
+  res = await handle(req('/me', { token: 'legacy-kakao-token-0001' }), env);
+  assert.equal((await res.json()).user.authProvider, 'kakao');
+  // pw와 identity가 둘 다 있는 구 세션은 email로 추론
+  env._sqlite.prepare('INSERT INTO identities (provider, provider_user_id, user_id) VALUES (?, ?, ?)')
+    .run('google', 'g-legacy', emailUser.user.id);
+  legacySession('legacy-both-token-00001', emailUser.user.id);
+  res = await handle(req('/me', { token: 'legacy-both-token-00001' }), env);
+  assert.equal((await res.json()).user.authProvider, 'email');
 });
 
 test('방장 승계: 나가기/계정 삭제 시 최선임 멤버, 혼자면 그룹 삭제', async () => {

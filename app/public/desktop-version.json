@@ -1,9 +1,9 @@
 {
-  "version": "0.14.21",
+  "version": "0.14.22",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "0ee5062eec3400e130cd03370367994047a2622d47b571b7083aa165a8d62f3e",
-  "size": 739073,
+  "sha256": "0610ce8e031f14c71a911b4994ae9d194b9e0f1c5a33cf0ceece81ee8f74b690",
+  "size": 747804,
   "electronVersion": "39.8.10",
-  "notes": "보안 강화와 첫 사용자 안내, 알림·접근성 개선, 데스크톱 자동 업데이트",
-  "signature": "+Vle3iFkmrb+l9jjKhN6ECcde9AlBqbDZmK2F8PdArMJiUE2cJ6Xr3AMXnHIWl0P4VyxkSYN9LzMiME3/tndBA=="
+  "notes": "로그인 방식 표시, 밝게/어둡게 테마, 고정 그룹코드",
+  "signature": "LvZ3TRTc9BKLwA8RQXY1EZwYGhu72XQPdVFw2Df8fSeiE4FgJZapNccZZiphtP6pOyUTbOnkyiyCIfaUkjsqBw=="
 }

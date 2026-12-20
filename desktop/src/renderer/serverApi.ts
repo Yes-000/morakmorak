@@ -52,8 +52,12 @@ export interface ServerGroup {
   memberCount: number;
   capacity: number;
   visible: boolean;
-  /** 그룹코드 만료 시각(ms). 코드가 없으면 null. 평문 코드는 응답에 없다 */
-  inviteExpiresAt: number | null;
+  /**
+   * 고정 평문 그룹코드. 그룹 목록 응답에 실려 오며 만료·재발급·폐기가
+   * 없다. 화면에는 마스킹해 보여주고 복사할 때만 전체를 쓴다.
+   * 아직 못 받았으면(만드는 중 등) null.
+   */
+  inviteCode: string | null;
   members: ServerGroupMember[];
 }
 
@@ -322,7 +326,10 @@ export function parseServerGroup(item: unknown): ServerGroup | null {
     memberCount: typeof g.memberCount === 'number' ? g.memberCount : members.length,
     capacity: typeof g.capacity === 'number' ? g.capacity : GROUP_CAPACITY,
     visible: g.visible !== false,
-    inviteExpiresAt: typeof g.inviteExpiresAt === 'number' ? g.inviteExpiresAt : null,
+    inviteCode:
+      typeof g.inviteCode === 'string' && g.inviteCode.trim()
+        ? g.inviteCode.trim()
+        : null,
     members,
   };
 }
@@ -339,16 +346,20 @@ export async function fetchServerGroups(): Promise<ServerGroup[]> {
 /**
  * 그룹 만들기: POST /groups {name, clientRequestId}.
  * clientRequestId는 멱등 키라 같은 요청을 다시 보내도 그룹이 하나만 생긴다.
- * inviteCode 평문은 이 응답에서만 오고, 중복 요청이면 null이다.
+ * 고정 그룹코드는 그룹 객체(group.inviteCode)에 실려 온다. 최상위
+ * inviteCode로 따로 오는 응답 모양도 받아 그룹에 합친다.
  */
 export async function createServerGroup(
   name: string,
   clientRequestId: string,
-): Promise<{ group: ServerGroup; inviteCode: string | null }> {
+): Promise<ServerGroup> {
   const r = await call('/groups', { method: 'POST', body: { name, clientRequestId } });
   const group = parseServerGroup(r.group);
   if (!group) throw new Error('group_missing');
-  return { group, inviteCode: typeof r.inviteCode === 'string' ? r.inviteCode : null };
+  if (!group.inviteCode && typeof r.inviteCode === 'string' && r.inviteCode.trim()) {
+    group.inviteCode = r.inviteCode.trim();
+  }
+  return group;
 }
 
 /** 그룹코드로 가입: POST /groups/join {code} */
@@ -375,26 +386,6 @@ export async function setServerGroupVisibility(id: string, visible: boolean): Pr
     method: 'PUT',
     body: { visible },
   });
-}
-
-/** 그룹코드 새로 만들기(방장만): 기존 코드는 쓸 수 없게 된다. */
-export async function rotateGroupInvite(
-  id: string,
-): Promise<{ inviteCode: string; inviteExpiresAt: number | null }> {
-  const r = await call(`/groups/${encodeURIComponent(id)}/invite/rotate`, {
-    method: 'POST',
-    body: {},
-  });
-  if (typeof r.inviteCode !== 'string') throw new Error('invite_missing');
-  return {
-    inviteCode: r.inviteCode,
-    inviteExpiresAt: typeof r.inviteExpiresAt === 'number' ? r.inviteExpiresAt : null,
-  };
-}
-
-/** 그룹코드 폐기(방장만): 그 코드로는 더 가입할 수 없다. */
-export async function revokeGroupInvite(id: string): Promise<void> {
-  await call(`/groups/${encodeURIComponent(id)}/invite`, { method: 'DELETE' });
 }
 
 /** 서버 연결 상태: GET /health */

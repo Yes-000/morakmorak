@@ -45,6 +45,13 @@ export interface DisplayInfo {
   current: boolean;
 }
 
+/** 앱 안 소셜 로그인 창 결과. 성공하면 1회용 교환 코드만 돌아온다. */
+export interface SocialLoginResult {
+  code?: string;
+  error?: string;
+  cancelled?: boolean;
+}
+
 export interface MorakBridge {
   getActivity(): Promise<MyActivity>;
   onActivity(cb: (a: MyActivity) => void): () => void;
@@ -80,6 +87,11 @@ export interface MorakBridge {
   getAuthToken(): Promise<string | null>;
   setAuthToken(token: string): Promise<boolean>;
   clearAuthToken(): Promise<void>;
+  /**
+   * 소셜 로그인을 외부 브라우저가 아니라 앱 안 로그인 창에서 진행한다.
+   * 완료되면 1회용 교환 코드를 돌려주고, 렌더러가 세션으로 바꾼다.
+   */
+  openSocialLogin(provider: 'kakao' | 'google'): Promise<SocialLoginResult>;
 }
 
 declare global {

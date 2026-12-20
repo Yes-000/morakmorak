@@ -16,7 +16,7 @@ const group: ServerGroup = {
   memberCount: 2,
   capacity: 5,
   visible: true,
-  inviteExpiresAt: Date.now() + 6.5 * 86_400_000,
+  inviteCode: 'AB34CD56YZ78',
   members: [
     {
       id: 'me', name: '은상', role: 'owner', presence: 'online',
@@ -53,7 +53,18 @@ describe('서버 그룹 카드', () => {
     expect(html).toContain('member-tag-me');
     expect(html).toContain('is-me');
     expect(html).toContain('그룹코드');
-    expect(html).toContain('6일 뒤 만료');
+    // 고정 코드는 중간 ** 마스킹(AB**YZ 꼴) + 옆 복사 버튼으로만 보인다
+    expect(html).toContain('AB**78');
+    expect(html).not.toContain('AB34CD56YZ78');
+    expect(html).toContain('group-code-copy');
+    expect(html).toContain('그룹코드 복사');
+    // 재발급·폐기·만료 UI는 없다
+    expect(html).not.toContain('재발급');
+    expect(html).not.toContain('폐기');
+    expect(html).not.toContain('만료');
+    // 만들기·그룹코드 가입은 접힘 밖, 그룹 카드보다 위에 항상 보인다
+    expect(html.indexOf('그룹 만들기')).toBeLessThan(html.indexOf('group-card'));
+    expect(html.indexOf('그룹코드로 참여')).toBeLessThan(html.indexOf('group-card'));
     expect(html).toContain('화면 표시');
     expect(html).toContain('지은');
     expect(html).toContain('방장');
@@ -293,6 +304,13 @@ describe('설정 항목 배치', () => {
     expect(renderCategory('info')).toContain('개인정보처리방침');
     const general = renderCategory('general');
     expect(general).toContain('테마');
+    // 테마는 밝게(기본)/어둡게만 고른다
+    expect(general).toContain('밝게');
+    expect(general).toContain('어둡게');
+    expect(general).toContain('기본은 밝게예요');
+    expect(general).not.toContain('>시스템<');
+    expect(general).not.toContain('>라이트<');
+    expect(general).not.toContain('>다크<');
     expect(general).not.toContain('캐릭터 크기 · 투명도');
     expect(general).not.toContain('개인정보처리방침');
   });

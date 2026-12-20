@@ -26,7 +26,7 @@
 // - 개수 기록은 기본 비공개. 친구별 share_grants 동의가 있을 때만 조회 가능.
 //   공유를 끄면 즉시 차단된다(조회 시점에 검사).
 // - 캐릭터 위치/드래그는 서버로 보내지 않는다(로컬 전용).
-// - 그룹(정원 5명, 표시 최대 2개): 초대 코드는 해시만 저장+7일 만료,
+// - 그룹(정원 5명, 표시 최대 2개): 그룹코드는 그룹마다 고정(만료·재발급·폐기 없음),
 //   비멤버에게는 그룹 존재를 숨기고(404), 개수 공유는 그룹이어도 친구+동의만.
 //   생성은 clientRequestId 멱등 키(없으면 10초 안 동명)로 중복 클릭을 막는다.
 // - 닉네임은 users.display_name 단일 원본. 그룹 멤버/친구/이벤트 from_name은
@@ -51,7 +51,7 @@
 //   (my_custom_characters)에만 저장돼 원본/타인에 영향이 없고, 적용은
 //   users.custom_character_source/id 참조라 숨김·삭제되면 그룹에서 프리셋으로 폴백.
 // - 로그인 무차별 대입: 이메일+IP 기준 15분 창 10회 실패 시 잠금(429).
-// - 그룹코드 무차별 대입: 가입 실패(형식 오류/없는 코드/만료) 누적 시
+// - 그룹코드 무차별 대입: 가입 실패(형식 오류/없는 코드) 누적 시
 //   사용자+IP 15분 창 10회, IP 단독 30회면 일시 잠금(429 join_locked).
 //   IP는 PEPPER와 함께 해시해 저장하므로 원문 IP는 DB에 남지 않는다.
 //   하루 시도 상한(20회/사용자)과 별도로 동작한다.
@@ -92,11 +92,10 @@ const LOGIN_MAX_FAILS = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 256 * 1024;
 // 그룹 규칙: 정원 5명(방장 포함), 화면 표시 그룹 사용자당 최대 2개,
-// 전체 멤버십 상한 20, 초대 코드 7일 만료.
+// 전체 멤버십 상한 20, 그룹코드는 고정(만료 없음).
 const GROUP_CAPACITY = 5;
 const GROUP_VISIBLE_LIMIT = 2;
 const GROUP_MEMBERSHIP_LIMIT = 20;
-const GROUP_INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 const GROUP_JOIN_ATTEMPTS_PER_DAY = 20;
 const GROUP_CREATES_PER_DAY = 5;
 // 그룹코드 추측 방지: 실패만 센다(성공/이미 멤버/정원 초과는 코드가 맞은
@@ -459,11 +458,24 @@ function customCharacterFromRow(row) {
   };
 }
 
-async function createSession(db, userId) {
+const AUTH_PROVIDERS = new Set(['kakao', 'google', 'email']);
+function normalizeAuthProvider(v) {
+  return AUTH_PROVIDERS.has(v) ? v : null;
+}
+// 로그인 수단 결정: 세션에 기록된 provider가 우선이고, 구 세션(provider
+// NULL)은 비밀번호가 있으면 'email', 없고 소셜 identity가 있으면 그
+// provider로 추론한다. 어느 쪽도 없으면 null.
+function authProviderOf(row) {
+  const explicit = normalizeAuthProvider(row?.auth_provider ?? row?.authProvider);
+  if (explicit) return explicit;
+  if (row?.pw_hash || row?.has_pw === 1 || row?.has_pw === true) return 'email';
+  return normalizeAuthProvider(row?.identity_provider);
+}
+async function createSession(db, userId, provider = null) {
   const token = randomToken(32);
   const now = Date.now();
-  await db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-    .bind(await sha256Hex(token), userId, now, now + SESSION_TTL_MS).run();
+  await db.prepare('INSERT INTO sessions (token_hash, user_id, provider, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(await sha256Hex(token), userId, normalizeAuthProvider(provider), now, now + SESSION_TTL_MS).run();
   return token;
 }
 async function authUser(db, request, origin) {
@@ -473,6 +485,8 @@ async function authUser(db, request, origin) {
     `SELECT u.id, u.email, u.email_verified_at, u.display_name, u.friend_code, u.status, u.last_active_at,
        u.character_variant, u.character_color, u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url,
        u.custom_character_source, u.custom_character_id,
+       (u.pw_hash IS NOT NULL) AS has_pw, s.provider AS auth_provider,
+       (SELECT i.provider FROM identities i WHERE i.user_id = u.id ORDER BY i.provider LIMIT 1) AS identity_provider,
        ${CUSTOM_CHARACTER_JOIN_COLUMNS}, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id
      ${CUSTOM_CHARACTER_JOINS}
@@ -501,6 +515,8 @@ function publicUser(row) {
   const detailShare = row.activity_detail_share === 1;
   return {
     id: row.id, email: row.email ?? null, name: row.display_name, displayName: row.display_name,
+    // 이번 세션을 만든 로그인 수단('kakao'|'google'|'email'|null)
+    authProvider: authProviderOf(row),
     // 이메일 소유 확인 여부. 미확인도 로그인은 막지 않는다(기존 사용자 보호).
     // 재설정 메일 링크를 밟으면 그 시점에 확인된 것으로 친다.
     emailVerified: Boolean(row.email_verified_at),
@@ -928,8 +944,9 @@ function presenceOf(lastActiveAt, now) {
   if (age < 60 * 60_000) return 'away';
   return 'offline';
 }
-// 초대 코드: 혼동 문자 뺀 32자 알파벳 12자(60비트), XXXX-XXXX-XXXX 표시.
-// DB에는 정규화(하이픈/공백 제거, 대문자) 코드의 해시만 저장한다.
+// 그룹코드: 혼동 문자 뺀 32자 알파벳 12자(60비트), XXXX-XXXX-XXXX 표시.
+// 그룹마다 고정이라 평문(invite_code_plain)과 정규화 코드의 해시를 함께
+// 저장한다. 해시는 가입 조회용, 평문은 멤버에게만 응답으로 나간다.
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newInviteCode() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
@@ -947,7 +964,7 @@ async function freshInvite(db, pepper) {
     const code = newInviteCode();
     const hash = await inviteCodeHash(code, pepper);
     const exists = await db.prepare('SELECT id FROM groups WHERE invite_code_hash = ?').bind(hash).first();
-    if (!exists) return { code, hash, expiresAt: Date.now() + GROUP_INVITE_TTL_MS };
+    if (!exists) return { code, hash };
   }
   throw new Error('code');
 }
@@ -984,11 +1001,43 @@ async function groupAttemptAllowed(db, userId, kind, limit) {
 // 내 멤버십과 함께 그룹 행 조회. 비멤버/없는 그룹은 둘 다 null(404로 일관).
 async function myGroupRow(db, groupId, userId) {
   return db.prepare(
-    `SELECT g.id, g.name, g.owner_id, g.invite_code_hash, g.invite_expires_at,
+    `SELECT g.id, g.name, g.owner_id, g.invite_code_hash, g.invite_code_plain,
        g.created_at, g.updated_at, gm.role, gm.visible, gm.joined_at
      FROM groups g JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ?
      WHERE g.id = ?`)
     .bind(userId, groupId).first();
+}
+// 고정 그룹코드 보장: 평문이 있으면 그대로, 구 그룹(plain NULL)이면 한
+// 번만 새 코드를 생성해 plain+hash를 채우고 만료를 제거한다. 그 뒤로는
+// 같은 코드가 계속 고정된다(동시 백필 경합이면 먼저 쓴 쪽 코드를 읽는다).
+async function ensureGroupInviteCode(db, pepper, row) {
+  if (row.invite_code_plain) return row.invite_code_plain;
+  for (let i = 0; i < 10; i++) {
+    const invite = await freshInvite(db, pepper);
+    let res;
+    try {
+      res = await db.prepare(
+        `UPDATE groups SET invite_code_plain = ?, invite_code_hash = ?,
+           invite_expires_at = NULL, updated_at = ?
+         WHERE id = ? AND invite_code_plain IS NULL`)
+        .bind(invite.code, invite.hash, Date.now(), row.id).run();
+    } catch {
+      // 해시 유니크 경합 등: 아래 재조회로 확정된 코드가 있는지 본다.
+      res = null;
+    }
+    if (res?.meta?.changes === 1) {
+      row.invite_code_plain = invite.code;
+      return invite.code;
+    }
+    const current = await db.prepare('SELECT invite_code_plain FROM groups WHERE id = ?')
+      .bind(row.id).first();
+    if (current?.invite_code_plain) {
+      row.invite_code_plain = current.invite_code_plain;
+      return current.invite_code_plain;
+    }
+    if (!current) return null; // 그룹이 사라짐
+  }
+  return null;
 }
 function shapeGroup(row, members, now) {
   return {
@@ -999,7 +1048,9 @@ function shapeGroup(row, members, now) {
     memberCount: members.length,
     capacity: GROUP_CAPACITY,
     visible: row.visible === 1,
-    inviteExpiresAt: row.invite_expires_at ?? null,
+    // 고정 그룹코드 평문(멤버에게만 이 shape가 나간다). 만료는 없다.
+    inviteCode: row.invite_code_plain ?? null,
+    inviteExpiresAt: null,
     members: members.map((m) => ({
       id: m.id,
       name: m.display_name,
@@ -1012,13 +1063,15 @@ function shapeGroup(row, members, now) {
     })),
   };
 }
-async function listMyGroups(db, userId) {
+async function listMyGroups(db, userId, pepper) {
   const rows = (await db.prepare(
-    `SELECT g.id, g.name, g.owner_id, g.invite_expires_at, gm.role, gm.visible
+    `SELECT g.id, g.name, g.owner_id, g.invite_code_plain, gm.role, gm.visible
      FROM group_members gm JOIN groups g ON g.id = gm.group_id
      WHERE gm.user_id = ? ORDER BY gm.joined_at ASC, gm.rowid ASC`)
     .bind(userId).all()).results;
   if (rows.length === 0) return [];
+  // 구 그룹(plain NULL)은 목록 조회 시 한 번만 고정 코드로 백필한다.
+  for (const row of rows) await ensureGroupInviteCode(db, pepper, row);
   // 플레이스홀더 개수만 동적(값은 전부 바인딩), 멤버십 상한 20이라 길이 bounded
   const marks = rows.map(() => '?').join(',');
   const members = (await db.prepare(
@@ -1034,9 +1087,10 @@ async function listMyGroups(db, userId) {
   const now = Date.now();
   return rows.map((r) => shapeGroup(r, byGroup.get(r.id) ?? [], now));
 }
-async function myGroup(db, groupId, userId) {
+async function myGroup(db, groupId, userId, pepper) {
   const row = await myGroupRow(db, groupId, userId);
   if (!row) return null;
+  await ensureGroupInviteCode(db, pepper, row);
   const members = (await db.prepare(
     `SELECT gm.role, u.id, u.display_name, u.character_variant, u.character_color, u.last_active_at,
        u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url, u.custom_character_source, ${CUSTOM_CHARACTER_JOIN_COLUMNS}
@@ -1068,9 +1122,9 @@ async function duplicateGroupId(db, userId, clientRequestId, name, now) {
 }
 // 동시 클릭 경합에서는 승자가 그룹 행을 넣은 직후 멤버 행을 넣기 전이라
 // myGroup이 잠깐 null일 수 있어 짧게 기다린다(최대 약 1초).
-async function waitMyGroup(db, groupId, userId) {
+async function waitMyGroup(db, groupId, userId, pepper) {
   for (let i = 0; i < 20; i++) {
-    const group = await myGroup(db, groupId, userId);
+    const group = await myGroup(db, groupId, userId, pepper);
     if (group) return group;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -1079,8 +1133,8 @@ async function waitMyGroup(db, groupId, userId) {
 // 중복 그룹을 반환용으로 확정한다. 멤버 행이 끝내 없는 그룹은 생성 도중
 // 중단된 고아 행이므로 정리해 재생성을 허용하고, 그 외(멤버는 있으나 본인이
 // 아님)는 null을 돌려 호출부가 409로 거르게 한다.
-async function resolveDuplicateGroup(db, userId, groupId) {
-  const group = await waitMyGroup(db, groupId, userId);
+async function resolveDuplicateGroup(db, userId, groupId, pepper) {
+  const group = await waitMyGroup(db, groupId, userId, pepper);
   if (group) return group;
   await db.prepare(
     `DELETE FROM groups WHERE id = ?
@@ -1091,11 +1145,11 @@ async function resolveDuplicateGroup(db, userId, groupId) {
 // 제한(하루 생성 수/멤버십 상한)에 걸린 요청도, 동시 클릭의 승자가 방금 만든
 // 같은 그룹이 있으면 거부 대신 그 그룹을 받아야 한다. 승자의 INSERT가 아직
 // 끝나지 않았을 수 있어 중복 그룹이 나타나는지 최대 약 1초 기다린다.
-async function waitDuplicateGroup(db, userId, clientRequestId, name) {
+async function waitDuplicateGroup(db, userId, clientRequestId, name, pepper) {
   for (let i = 0; i < 20; i++) {
     const dupId = await duplicateGroupId(db, userId, clientRequestId, name, Date.now());
     if (dupId) {
-      const group = await resolveDuplicateGroup(db, userId, dupId);
+      const group = await resolveDuplicateGroup(db, userId, dupId, pepper);
       if (group) return group;
     }
     await new Promise((r) => setTimeout(r, 50));
@@ -1564,8 +1618,8 @@ async function oauthCallback(request, env, provider, origin) {
   }
   // 토큰을 URL에 직접 싣지 않고 1회용 교환 코드만 전달
   const exchange = randomToken(24);
-  await db.prepare('INSERT INTO exchange_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)')
-    .bind(await sha256Hex(exchange), userId, Date.now() + EXCHANGE_TTL_MS).run();
+  await db.prepare('INSERT INTO exchange_codes (code_hash, user_id, provider, expires_at) VALUES (?, ?, ?, ?)')
+    .bind(await sha256Hex(exchange), userId, provider, Date.now() + EXCHANGE_TTL_MS).run();
   const sep = saved.redirect_uri.includes('?') ? '&' : '?';
   return Response.redirect(saved.redirect_uri + sep + 'code=' + encodeURIComponent(exchange), 302);
 }
@@ -1731,15 +1785,20 @@ export async function handle(request, env) {
       const body = await readJsonBody(request);
       if (!body || typeof body.code !== 'string' || body.code.length > 200) return fail(400, 'bad_request', origin);
       const codeHash = await sha256Hex(body.code);
-      const row = await db.prepare('SELECT user_id, expires_at FROM exchange_codes WHERE code_hash = ?')
+      const row = await db.prepare('SELECT user_id, provider, expires_at FROM exchange_codes WHERE code_hash = ?')
         .bind(codeHash).first();
       await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?').bind(codeHash).run();
       if (!row || row.expires_at < Date.now()) return fail(401, 'invalid_code', origin);
-      const user = await db.prepare('SELECT id, email, email_verified_at, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id FROM users WHERE id = ?')
+      const user = await db.prepare(`SELECT id, email, email_verified_at, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id,
+          (pw_hash IS NOT NULL) AS has_pw,
+          (SELECT i.provider FROM identities i WHERE i.user_id = users.id ORDER BY i.provider LIMIT 1) AS identity_provider
+        FROM users WHERE id = ?`)
         .bind(row.user_id).first();
       if (!user) return fail(401, 'invalid_code', origin);
+      // 구 교환 코드(provider NULL)는 pw_hash/identity로 추론한다.
+      user.auth_provider = normalizeAuthProvider(row.provider) ?? authProviderOf(user);
       user.custom_character = await appliedCustomCharacter(db, user);
-      return sessionResponse(200, await createSession(db, user.id), publicUser(user), origin, request);
+      return sessionResponse(200, await createSession(db, user.id, user.auth_provider), publicUser(user), origin, request);
     }
 
     if (method === 'POST' && path === '/auth/register') {
@@ -1759,13 +1818,13 @@ export async function handle(request, env) {
         .bind(id, email, await hashPassword(body.password, env.PEPPER),
           cleanName(body.name), await newFriendCode(db),
           await recoveryHash(recoveryCode, env.PEPPER), Date.now()).run();
-      const user = { id, email, display_name: cleanName(body.name), friend_code: null };
+      const user = { id, email, display_name: cleanName(body.name), friend_code: null, auth_provider: 'email' };
       const saved = await db.prepare('SELECT friend_code FROM users WHERE id = ?').bind(id).first();
       user.friend_code = saved.friend_code;
       // 메일 연동이 있으면 인증 메일을 보낸다. 실패해도 가입은 막지 않는다
       // (설정에서 다시 보내기 가능, 복구 코드는 그대로 유효).
       const verificationEmailSent = await sendVerificationMail(env, db, user);
-      return sessionResponse(201, await createSession(db, id), publicUser(user), origin, request,
+      return sessionResponse(201, await createSession(db, id, 'email'), publicUser(user), origin, request,
         { recoveryCode, verificationEmailSent });
     }
 
@@ -1802,9 +1861,10 @@ export async function handle(request, env) {
         return fail(401, 'invalid_credentials', origin);
       }
       if (user.status === 'suspended') return fail(403, 'account_suspended', origin);
+      user.auth_provider = 'email';
       user.custom_character = await appliedCustomCharacter(db, user);
       await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(attemptKey).run();
-      return sessionResponse(200, await createSession(db, user.id), publicUser(user), origin, request);
+      return sessionResponse(200, await createSession(db, user.id, 'email'), publicUser(user), origin, request);
     }
 
     // 이하 전부 인증 필요
@@ -1825,7 +1885,7 @@ export async function handle(request, env) {
     // 새 세션을 쿠키로 발급하고 옛 세션은 폐기해 localStorage에 남은 원문을 무효화한다.
     if (method === 'POST' && path === '/auth/session-cookie') {
       const old = requestToken(request, origin);
-      const token = await createSession(db, me.id);
+      const token = await createSession(db, me.id, authProviderOf(me));
       if (old && old !== token) {
         await db.prepare('DELETE FROM sessions WHERE token_hash = ?')
           .bind(await sha256Hex(old)).run();
@@ -1995,8 +2055,7 @@ export async function handle(request, env) {
         .bind(me.id).all();
       const grants = await db.prepare('SELECT viewer_id, enabled FROM share_grants WHERE owner_id = ?')
         .bind(me.id).all();
-      // 초대 코드는 해시만 있어 내보낼 수 없음(평문은 발급 응답에서만)
-      const groups = await listMyGroups(db, me.id);
+      const groups = await listMyGroups(db, me.id, env.PEPPER);
       // 첨부는 메타데이터만 내보낸다(원본 바이트 제외)
       const attachments = await db.prepare(
         `SELECT id, file_name, mime_type, size, group_id, recipient_id, created_at, expires_at
@@ -2396,30 +2455,29 @@ export async function handle(request, env) {
       const clientRequestId = parsedKey.id;
       // 멱등 재요청은 하루 생성 제한·멤버십 상한보다 먼저 처리한다:
       // 재시도가 쿼터를 태우거나, 이미 만든 그룹을 상한 때문에 못 받으면 안 된다.
-      // 초대 코드 평문은 해시만 저장해 재발급할 수 없으므로 inviteCode는 null이고,
-      // 코드가 필요하면 클라이언트가 초대 재발급(rotate)을 호출한다.
+      // 그룹코드는 고정이라 멱등 재요청에도 같은 inviteCode를 돌려준다.
       const dupId = await duplicateGroupId(db, me.id, clientRequestId, name, Date.now());
       if (dupId) {
-        const group = await resolveDuplicateGroup(db, me.id, dupId);
-        if (group) return json(200, { group, inviteCode: null, deduplicated: true }, origin);
+        const group = await resolveDuplicateGroup(db, me.id, dupId, env.PEPPER);
+        if (group) return json(200, { group, inviteCode: group.inviteCode, deduplicated: true }, origin);
         // 고아 행이 정리됐으면 아래에서 새로 만들고, 정리되지 않았으면
         // 아래 원자 INSERT가 0행으로 걸러 409 already_created가 된다.
       }
       if (!(await groupAttemptAllowed(db, me.id, 'create', GROUP_CREATES_PER_DAY))) {
-        const group = await waitDuplicateGroup(db, me.id, clientRequestId, name);
+        const group = await waitDuplicateGroup(db, me.id, clientRequestId, name, env.PEPPER);
         if (group) {
           await refundGroupCreateAttempt(db, me.id);
-          return json(200, { group, inviteCode: null, deduplicated: true }, origin);
+          return json(200, { group, inviteCode: group.inviteCode, deduplicated: true }, origin);
         }
         return fail(429, 'rate_limited', origin);
       }
       const mine = await db.prepare('SELECT COUNT(*) c FROM group_members WHERE user_id = ?')
         .bind(me.id).first();
       if (mine.c >= GROUP_MEMBERSHIP_LIMIT) {
-        const group = await waitDuplicateGroup(db, me.id, clientRequestId, name);
+        const group = await waitDuplicateGroup(db, me.id, clientRequestId, name, env.PEPPER);
         if (group) {
           await refundGroupCreateAttempt(db, me.id);
-          return json(200, { group, inviteCode: null, deduplicated: true }, origin);
+          return json(200, { group, inviteCode: group.inviteCode, deduplicated: true }, origin);
         }
         return fail(409, 'membership_limit', origin);
       }
@@ -2433,19 +2491,19 @@ export async function handle(request, env) {
       try {
         inserted = clientRequestId
           ? await db.prepare(
-            `INSERT INTO groups (id, name, owner_id, invite_code_hash, invite_expires_at,
+            `INSERT INTO groups (id, name, owner_id, invite_code_hash, invite_code_plain, invite_expires_at,
                client_request_id, created_at, updated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?
+             SELECT ?, ?, ?, ?, ?, NULL, ?, ?, ?
              WHERE NOT EXISTS (SELECT 1 FROM groups WHERE owner_id = ? AND client_request_id = ?)`)
-            .bind(groupId, name, me.id, invite.hash, invite.expiresAt,
+            .bind(groupId, name, me.id, invite.hash, invite.code,
               clientRequestId, now, now, me.id, clientRequestId).run()
           : await db.prepare(
-            `INSERT INTO groups (id, name, owner_id, invite_code_hash, invite_expires_at,
+            `INSERT INTO groups (id, name, owner_id, invite_code_hash, invite_code_plain, invite_expires_at,
                client_request_id, created_at, updated_at)
-             SELECT ?, ?, ?, ?, ?, NULL, ?, ?
+             SELECT ?, ?, ?, ?, ?, NULL, NULL, ?, ?
              WHERE NOT EXISTS (SELECT 1 FROM groups
                WHERE owner_id = ? AND name = ? AND created_at >= ?)`)
-            .bind(groupId, name, me.id, invite.hash, invite.expiresAt,
+            .bind(groupId, name, me.id, invite.hash, invite.code,
               now, now, me.id, name, now - GROUP_CREATE_DEDUPE_WINDOW_MS).run();
       } catch (e) {
         // 유니크 인덱스에 걸린 경합이면 중복으로 처리하고, 아니면 그대로 던진다.
@@ -2458,8 +2516,8 @@ export async function handle(request, env) {
       if (!inserted.meta || inserted.meta.changes === 0) {
         await refundGroupCreateAttempt(db, me.id);
         const racedId = await duplicateGroupId(db, me.id, clientRequestId, name, Date.now());
-        const group = racedId ? await resolveDuplicateGroup(db, me.id, racedId) : null;
-        if (group) return json(200, { group, inviteCode: null, deduplicated: true }, origin);
+        const group = racedId ? await resolveDuplicateGroup(db, me.id, racedId, env.PEPPER) : null;
+        if (group) return json(200, { group, inviteCode: group.inviteCode, deduplicated: true }, origin);
         return fail(409, 'already_created', origin);
       }
       // 멤버십 상한과 표시 기본값(표시 2개 미만일 때만 1)을 단일 문장으로 원자 검증
@@ -2474,12 +2532,11 @@ export async function handle(request, env) {
         await db.prepare('DELETE FROM groups WHERE id = ?').bind(groupId).run();
         return fail(409, 'membership_limit', origin);
       }
-      // 초대 코드 평문은 이 응답에서만 나간다(DB엔 해시)
-      return json(201, { group: await myGroup(db, groupId, me.id), inviteCode: invite.code }, origin);
+      return json(201, { group: await myGroup(db, groupId, me.id, env.PEPPER), inviteCode: invite.code }, origin);
     }
 
     if (method === 'GET' && path === '/groups') {
-      return json(200, { groups: await listMyGroups(db, me.id) }, origin);
+      return json(200, { groups: await listMyGroups(db, me.id, env.PEPPER) }, origin);
     }
 
     if (method === 'POST' && path === '/groups/join') {
@@ -2509,16 +2566,13 @@ export async function handle(request, env) {
       }
       const hash = await inviteCodeHash(normalized, env.PEPPER);
       const group = await db.prepare(
-        'SELECT id, owner_id, invite_expires_at FROM groups WHERE invite_code_hash = ?')
+        'SELECT id, owner_id FROM groups WHERE invite_code_hash = ?')
         .bind(hash).first();
       if (!group) {
         await recordJoinFailure();
         return fail(404, 'invalid_invite', origin);
       }
-      if (!group.invite_expires_at || group.invite_expires_at < Date.now()) {
-        await recordJoinFailure();
-        return fail(410, 'invite_expired', origin);
-      }
+      // 그룹코드는 고정이라 만료 검사가 없다(구 그룹의 만료 시각도 무시).
       if (await myGroupRow(db, group.id, me.id)) return fail(409, 'already_member', origin);
       // 차단 관계는 방장 기준으로 검사(어느 방향이든)
       if (await isBlockedEither(db, me.id, group.owner_id)) return fail(403, 'blocked', origin);
@@ -2539,10 +2593,10 @@ export async function handle(request, env) {
          WHERE (SELECT COUNT(*) FROM group_members WHERE group_id = ?) < ?
            AND (SELECT COUNT(*) FROM group_members WHERE user_id = ?) < ?
            AND NOT EXISTS (SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?)
-           AND EXISTS (SELECT 1 FROM groups WHERE id = ? AND invite_code_hash = ? AND invite_expires_at > ?)`)
+           AND EXISTS (SELECT 1 FROM groups WHERE id = ? AND invite_code_hash = ?)`)
         .bind(group.id, me.id, me.id, GROUP_VISIBLE_LIMIT, now,
           group.id, GROUP_CAPACITY, me.id, GROUP_MEMBERSHIP_LIMIT,
-          group.id, me.id, group.id, hash, now).run();
+          group.id, me.id, group.id, hash).run();
       if (!joined.meta || joined.meta.changes === 0) {
         // 경합으로 실패한 경우 사유를 다시 진단
         if (await myGroupRow(db, group.id, me.id)) return fail(409, 'already_member', origin);
@@ -2550,36 +2604,31 @@ export async function handle(request, env) {
           .bind(group.id).first();
         if (nowMembers.c >= GROUP_CAPACITY) return fail(409, 'group_full', origin);
         const stillValid = await db.prepare(
-          'SELECT id FROM groups WHERE id = ? AND invite_code_hash = ? AND invite_expires_at > ?')
-          .bind(group.id, hash, Date.now()).first();
+          'SELECT id FROM groups WHERE id = ? AND invite_code_hash = ?')
+          .bind(group.id, hash).first();
         if (!stillValid) return fail(404, 'invalid_invite', origin);
         return fail(409, 'membership_limit', origin);
       }
       // 가입 성공 시 본인 실패 카운트는 지운다(IP 단독 카운트는 남긴다)
       await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(joinFailKey).run();
-      return json(201, { group: await myGroup(db, group.id, me.id) }, origin);
+      return json(201, { group: await myGroup(db, group.id, me.id, env.PEPPER) }, origin);
     }
 
+    // 그룹코드는 고정이라 재발급/폐기가 없다. 구 클라이언트에는 410으로
+    // 알리되, 비멤버 404·비방장 403 숨김 규칙은 그대로 유지한다.
     const groupInviteRotate = path.match(/^\/groups\/([A-Za-z0-9-]{8,64})\/invite\/rotate$/);
     if (method === 'POST' && groupInviteRotate) {
       const row = await myGroupRow(db, groupInviteRotate[1], me.id);
       if (!row) return fail(404, 'not_found', origin);
       if (row.owner_id !== me.id) return fail(403, 'forbidden', origin);
-      const invite = await freshInvite(db, env.PEPPER);
-      await db.prepare(
-        'UPDATE groups SET invite_code_hash = ?, invite_expires_at = ?, updated_at = ? WHERE id = ?')
-        .bind(invite.hash, invite.expiresAt, Date.now(), row.id).run();
-      return json(200, { inviteCode: invite.code, inviteExpiresAt: invite.expiresAt }, origin);
+      return fail(410, 'invite_code_fixed', origin);
     }
     const groupInviteRevoke = path.match(/^\/groups\/([A-Za-z0-9-]{8,64})\/invite$/);
     if (method === 'DELETE' && groupInviteRevoke) {
       const row = await myGroupRow(db, groupInviteRevoke[1], me.id);
       if (!row) return fail(404, 'not_found', origin);
       if (row.owner_id !== me.id) return fail(403, 'forbidden', origin);
-      await db.prepare(
-        'UPDATE groups SET invite_code_hash = NULL, invite_expires_at = NULL, updated_at = ? WHERE id = ?')
-        .bind(Date.now(), row.id).run();
-      return json(200, { ok: true }, origin);
+      return fail(410, 'invite_code_fixed', origin);
     }
 
     const groupVisibility = path.match(/^\/groups\/([A-Za-z0-9-]{8,64})\/visibility$/);
@@ -2688,7 +2737,7 @@ export async function handle(request, env) {
       if (row.owner_id !== me.id) return fail(403, 'forbidden', origin);
       await db.prepare('UPDATE groups SET name = ?, updated_at = ? WHERE id = ?')
         .bind(cleanGroupName(body.name), Date.now(), row.id).run();
-      return json(200, { group: await myGroup(db, row.id, me.id) }, origin);
+      return json(200, { group: await myGroup(db, row.id, me.id, env.PEPPER) }, origin);
     }
     if (method === 'DELETE' && groupOne) {
       const row = await myGroupRow(db, groupOne[1], me.id);

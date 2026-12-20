@@ -39,7 +39,9 @@ data class GroupMember(
 /**
  * 그룹 한 개. 정원은 본인 포함 [GroupLogic.CAPACITY]명,
  * 오버레이 표시는 최대 [GroupLogic.MAX_VISIBLE_GROUPS]개 그룹까지다.
- * inviteExpiresAt은 서버가 준 만료 시각 문자열(없으면 null).
+ * inviteCode는 고정 평문 그룹코드(만료·재발급·폐기 없음)다.
+ * 그룹 목록 응답에 포함되며, 화면에는 마스킹해 보여주고 복사는 원본으로 한다.
+ * 캐시(JSON)에는 저장하지 않아 목록을 받기 전에는 null일 수 있다.
  */
 data class MorakGroup(
     val id: String,
@@ -49,7 +51,7 @@ data class MorakGroup(
     val memberCount: Int,
     val capacity: Int,
     val visible: Boolean,
-    val inviteExpiresAt: String?,
+    val inviteCode: String?,
     val members: List<GroupMember>,
 ) {
     val isOwner: Boolean get() = role == "owner"
@@ -93,6 +95,8 @@ object Auth {
         val email: String?,
         val name: String,
         val friendCode: String,
+        /** 로그인 방식: 'kakao'|'google'|'email'|null(서버 계약). */
+        val authProvider: String? = null,
         /** 서버에 적용 중인 자체 제작 캐릭터(로그인 응답). 없으면 null. */
         val customCharacter: AppliedCustomCharacter? = null,
     )
@@ -146,6 +150,7 @@ object Auth {
             .putString("user_email", user.email)
             .putString("user_name", user.name)
             .putString("user_code", user.friendCode)
+            .putString("user_auth_provider", user.authProvider)
             .apply()
     }
 
@@ -158,6 +163,9 @@ object Auth {
             prefs.getString("user_email", null),
             prefs.getString("user_name", "") ?: "",
             prefs.getString("user_code", "") ?: "",
+            authProvider = AccountLogic.normalizeAuthProvider(
+                prefs.getString("user_auth_provider", null),
+            ),
         )
     }
 
@@ -208,6 +216,9 @@ object Auth {
             if (u.isNull("email")) null else u.optString("email"),
             u.optString("name"),
             u.optString("friendCode"),
+            authProvider = AccountLogic.normalizeAuthProvider(
+                if (u.isNull("authProvider")) null else u.optString("authProvider"),
+            ),
             customCharacter = parseAppliedCustom(u.optJSONObject("customCharacter")),
         )
     }
@@ -241,6 +252,28 @@ object Auth {
         return parseUser(json).also { saveUser(context, it) }
     }
 
+    /** 내 계정 정보 새로고침(로그인 방식 등). 저장까지 맞춘다. */
+    fun refreshMe(context: Context): User {
+        val json = call(context, "/me")
+        return parseUser(json).also { saveUser(context, it) }
+    }
+
+    /**
+     * 계정 삭제(DELETE /me). 이메일 계정은 비밀번호 재확인,
+     * 소셜 계정은 확인 문구로 삭제한다(서버 계약).
+     * 성공하면 로컬 토큰·그룹 캐시도 함께 지운다.
+     */
+    fun deleteAccount(context: Context, password: String?) {
+        val body = if (password != null) {
+            JSONObject().put("password", password)
+        } else {
+            JSONObject().put("confirm", "DELETE")
+        }
+        call(context, "/me", "DELETE", body)
+        ActivitySyncer.reset()
+        clear(context)
+    }
+
     fun logout(context: Context) {
         try { call(context, "/auth/logout", "POST", JSONObject()) } catch (e: Exception) { /* 무시 */ }
         // 다음 계정에 이전 계정의 활동 동기화 확인 기록이 남지 않게 한다.
@@ -248,10 +281,48 @@ object Auth {
         clear(context)
     }
 
-    /** 카카오/구글 키 등록 여부. */
-    fun providers(context: Context): Pair<Boolean, Boolean> {
+    data class Providers(
+        val kakao: Boolean,
+        val google: Boolean,
+        /** 재설정 메일 발송 연동 여부. false면 복구 코드가 본선이다. */
+        val emailMail: Boolean,
+    )
+
+    /** 카카오/구글 키 등록 여부와 재설정 메일 연동 여부. */
+    fun providers(context: Context): Providers {
         val json = call(context, "/auth/providers")
-        return json.optBoolean("kakao") to json.optBoolean("google")
+        return Providers(
+            kakao = json.optBoolean("kakao"),
+            google = json.optBoolean("google"),
+            emailMail = json.optBoolean("emailMail"),
+        )
+    }
+
+    /**
+     * 복구 코드로 비밀번호 재설정. 새 복구 코드를 돌려준다.
+     * 기존 세션은 서버에서 전부 폐기된다.
+     */
+    fun resetPassword(
+        context: Context,
+        email: String,
+        recoveryCode: String,
+        newPassword: String,
+    ): String? {
+        val json = call(
+            context, "/auth/reset-password", "POST",
+            JSONObject().put("email", email)
+                .put("recoveryCode", recoveryCode)
+                .put("newPassword", newPassword),
+        )
+        return json.optString("recoveryCode").ifBlank { null }
+    }
+
+    /** 재설정 링크 메일 요청. 계정 존재 여부와 무관하게 성공으로 온다. */
+    fun requestPasswordResetMail(context: Context, email: String) {
+        call(
+            context, "/auth/password-reset/request", "POST",
+            JSONObject().put("email", email),
+        )
     }
 
     /** 공지·최소 버전 확인. (공지 제목, 최소 버전 코드) */
@@ -267,8 +338,8 @@ object Auth {
 
     // ---------- 그룹 ----------
     //
-    // 정원 본인 포함 5명, 표시 그룹 최대 2개. 그룹코드는 생성·재발급
-    // 직후 응답으로만 받고 저장하지 않는다(공유·복사는 그 자리에서).
+    // 정원 본인 포함 5명, 표시 그룹 최대 2개. 그룹코드는 고정 평문이라
+    // 그룹 목록 응답에 포함된다. 캐시에는 저장하지 않는다(평문 보관 금지).
     // 모든 메서드는 백그라운드 스레드에서 호출할 것.
 
     private fun enc(segment: String): String =
@@ -349,7 +420,6 @@ object Auth {
         val members = (0 until membersJson.length()).mapNotNull { i ->
             membersJson.optJSONObject(i)?.let { parseMember(it) }
         }.filter { it.id.isNotBlank() }
-        val expires = json.opt("inviteExpiresAt")
         return MorakGroup(
             id = json.optString("id"),
             name = json.optString("name"),
@@ -358,16 +428,13 @@ object Auth {
             memberCount = json.optInt("memberCount", members.size),
             capacity = json.optInt("capacity", GroupLogic.CAPACITY),
             visible = json.optBoolean("visible", false),
-            inviteExpiresAt = when (expires) {
-                is String -> expires.takeIf { it.isNotBlank() }
-                is Number -> expires.toLong().toString()
-                else -> null
-            },
+            inviteCode = if (json.isNull("inviteCode")) null
+            else json.optString("inviteCode").trim().takeIf { it.isNotBlank() },
             members = members,
         )
     }
 
-    /** 그룹을 캐시 저장용 JSON으로. 그룹코드는 들어 있지 않다. */
+    /** 그룹을 캐시 저장용 JSON으로. 고정 그룹코드도 평문이라 캐시에 넣지 않는다. */
     fun groupToJson(group: MorakGroup): JSONObject {
         val members = JSONArray()
         group.members.forEach { m ->
@@ -409,7 +476,6 @@ object Auth {
             .put("ownerId", group.ownerId).put("role", group.role)
             .put("memberCount", group.memberCount).put("capacity", group.capacity)
             .put("visible", group.visible)
-            .put("inviteExpiresAt", group.inviteExpiresAt ?: JSONObject.NULL)
             .put("members", members)
     }
 
@@ -430,7 +496,8 @@ object Auth {
     }
 
     /**
-     * 그룹 생성. (그룹, 그룹코드) — 코드는 이때만 보여주고 저장하지 않는다.
+     * 그룹 생성. (그룹, 그룹코드) — 고정 코드라 이후 목록 응답에도
+     * 포함되고, 그룹 카드에서 언제든 복사할 수 있다.
      * [clientRequestId]는 멱등키다. 같은 키로 다시 보내면 서버가 같은
      * 그룹을 돌려줘, 렉·재시도로 그룹이 중복 생성되지 않는다.
      * 호출 쪽은 한 번의 시도(같은 이름 재시도 포함)에 같은 키를 유지하고,
@@ -445,25 +512,20 @@ object Auth {
             context, "/groups", "POST",
             JSONObject().put("name", name).put("clientRequestId", clientRequestId),
         )
-        return extractGroup(json) to
-            json.optString("inviteCode").takeIf { it.isNotBlank() }
+        val code = json.optString("inviteCode").trim()
+            .takeIf { it.isNotBlank() }
+        val group = extractGroup(json)?.let {
+            if (it.inviteCode == null && code != null) {
+                it.copy(inviteCode = code)
+            } else it
+        }
+        return group to (code ?: group?.inviteCode)
     }
 
     /** 그룹코드로 가입. */
     fun joinGroup(context: Context, code: String): MorakGroup? {
         val json = call(context, "/groups/join", "POST", JSONObject().put("code", code))
         return extractGroup(json)
-    }
-
-    /** 그룹코드 재발급(방장). 새 코드를 돌려준다. */
-    fun rotateInvite(context: Context, groupId: String): String? {
-        val json = call(context, "/groups/${enc(groupId)}/invite/rotate", "POST", JSONObject())
-        return json.optString("inviteCode").takeIf { it.isNotBlank() }
-    }
-
-    /** 그룹코드 폐기(방장). */
-    fun revokeInvite(context: Context, groupId: String) {
-        call(context, "/groups/${enc(groupId)}/invite", "DELETE")
     }
 
     /** 그룹 이름 변경(방장). */
@@ -1000,6 +1062,10 @@ object Auth {
         "join_locked" -> "그룹코드 입력이 여러 번 틀려 잠시 잠겼어요. 15분 뒤에 다시 해주세요."
         "account_suspended" -> "정지된 계정이에요."
         "provider_not_configured" -> "아직 준비 중인 로그인 방식이에요."
+        "confirm_required" -> "삭제 확인이 필요해요. 다시 시도해 주세요."
+        "invalid_recovery_code" -> "복구 코드가 맞지 않아요."
+        "mail_not_configured" ->
+            "메일 발송이 아직 준비 중이에요. 복구 코드로 재설정해 주세요."
         "unauthorized", "invalid_token", "session_expired" ->
             "로그인이 만료됐어요. 다시 로그인해 주세요."
         "group_full", "capacity_exceeded", "group_capacity_exceeded" ->
@@ -1007,7 +1073,6 @@ object Auth {
         "already_member" -> "이미 이 그룹에 들어와 있어요."
         "invite_invalid", "invalid_invite", "invite_not_found" ->
             "그룹코드가 맞지 않아요. 코드를 다시 확인해 주세요."
-        "invite_expired" -> "그룹코드가 만료됐어요. 방장에게 새 그룹코드를 받아 주세요."
         "visible_limit", "visibility_limit", "too_many_visible_groups",
         "visible_group_limit", "max_visible_groups" ->
             "표시 그룹은 최대 2개까지예요. 다른 그룹 표시를 먼저 꺼 주세요."

@@ -315,9 +315,9 @@ object Prefs {
     fun setNotifyOutside(ctx: Context, v: Boolean) =
         sp(ctx).edit().putBoolean("notifyOutside", v).apply()
 
-    /** 테마 모드: system(기본)/light/dark. */
+    /** 테마 모드: light(밝게, 기본)/dark(어둡게). */
     fun themeMode(ctx: Context): String =
-        AccessibilityLogic.normalizeThemeMode(sp(ctx).getString("themeMode", "system"))
+        AccessibilityLogic.normalizeThemeMode(sp(ctx).getString("themeMode", "light"))
     fun setThemeMode(ctx: Context, v: String) =
         sp(ctx).edit()
             .putString("themeMode", AccessibilityLogic.normalizeThemeMode(v))

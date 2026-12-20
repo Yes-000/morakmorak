@@ -11,8 +11,6 @@ import {
   memberActivity,
   memberActivityLink,
   visibleRealMembers,
-  formatInviteExpiry,
-  inviteExpiryMs,
   appendGroup,
   isTempGroupId,
   mergeServerGroups,
@@ -46,7 +44,7 @@ function group(id: string, partial: Partial<ServerGroup> = {}): ServerGroup {
     memberCount: 1,
     capacity: 5,
     visible: false,
-    inviteExpiresAt: null,
+    inviteCode: 'ABCD-EFGH-JKLM',
     members: [member('me', { role: 'owner' })],
     ...partial,
   };
@@ -229,29 +227,6 @@ describe('그룹 멤버 활동 공유', () => {
   });
 });
 
-describe('그룹코드 만료 날짜 표시', () => {
-  it('숫자 타임스탬프를 "12월 26일까지"로 보여준다', () => {
-    const ms = new Date(2026, 11, 26, 16, 9).getTime();
-    expect(formatInviteExpiry(ms)).toBe('12월 26일까지');
-  });
-
-  it('숫자 문자열·초 단위·ISO 문자열도 같은 날짜로 읽는다', () => {
-    const ms = new Date(2026, 11, 26, 16, 9).getTime();
-    expect(formatInviteExpiry(String(ms))).toBe('12월 26일까지');
-    expect(formatInviteExpiry(Math.floor(ms / 1000))).toBe('12월 26일까지');
-    expect(formatInviteExpiry(new Date(ms).toISOString())).toBe('12월 26일까지');
-    expect(inviteExpiryMs(String(ms))).toBe(ms);
-  });
-
-  it('없거나 깨진 값은 null이라 숫자 타임스탬프가 화면에 새지 않는다', () => {
-    expect(formatInviteExpiry(null)).toBeNull();
-    expect(formatInviteExpiry(undefined)).toBeNull();
-    expect(formatInviteExpiry('')).toBeNull();
-    expect(formatInviteExpiry('not-a-date')).toBeNull();
-    expect(inviteExpiryMs(0)).toBeNull();
-  });
-});
-
 describe('낙관적 업데이트 목록 연산', () => {
   it('임시 카드를 붙이고 서버 그룹으로 그 자리에서 교체한다', () => {
     const temp = group('temp:abc', { name: '새 그룹' });
@@ -329,8 +304,9 @@ describe('낙관적 업데이트 목록 연산', () => {
 });
 
 describe('그룹코드 마스킹', () => {
-  it('마지막 두 글자만 남기고 가린다', () => {
-    expect(maskGroupCode('ABCD-EFGH-JKLM')).toBe('••••-••••-••LM');
-    expect(maskGroupCode('')).toBe('••••-••••-••••');
+  it('처음·마지막 두 글자만 남기고 중간은 **로 가리며 대시는 유지한다', () => {
+    expect(maskGroupCode('ABCD-EFGH-JKLM')).toBe('AB**-****-**LM');
+    expect(maskGroupCode('ABYZ')).toBe('ABYZ');
+    expect(maskGroupCode('')).toBe('**-****-**');
   });
 });

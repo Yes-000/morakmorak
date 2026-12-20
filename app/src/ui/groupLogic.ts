@@ -158,29 +158,6 @@ export function visibleRealMembers(
 }
 
 /**
- * 그룹코드 만료 시각을 ms epoch로 정규화한다.
- * 서버가 숫자(ms)·숫자 문자열·ISO 문자열 어느 형태로 줘도 읽고,
- * 초 단위 epoch로 오면 ms로 올린다. 읽을 수 없으면 null.
- */
-export function inviteExpiryMs(
-  value: string | number | null | undefined,
-): number | null {
-  if (value === null || value === undefined || value === '') return null;
-  let ms: number;
-  if (typeof value === 'number') {
-    ms = value;
-  } else if (/^\d+$/.test(value.trim())) {
-    ms = Number(value.trim());
-  } else {
-    ms = Date.parse(value);
-  }
-  if (!Number.isFinite(ms) || ms <= 0) return null;
-  // 초 단위 epoch(10자리 안팎)는 ms로 환산한다.
-  if (ms < 100_000_000_000) ms *= 1000;
-  return ms;
-}
-
-/**
  * 낙관적 업데이트용 순수 목록 연산.
  * 클릭 즉시 화면(App의 groups 상태)에 먼저 반영하고, 서버가 실패하면
  * 같은 연산의 역연산으로 되돌린다. 전부 새 배열을 돌려주고 입력은
@@ -241,7 +218,7 @@ export function restoreGroup(
   return result;
 }
 
-/** 한 그룹의 일부 필드만 바꾼다(이름변경·표시토글·코드 폐기 등). */
+/** 한 그룹의 일부 필드만 바꾼다(이름변경·표시토글 등). */
 export function patchGroup(
   groups: readonly ServerGroup[],
   groupId: string,
@@ -296,31 +273,22 @@ export function mergeServerGroups(
   return [...serverGroups, ...temps];
 }
 
-/** 만료 날짜를 "12월 26일까지"처럼 사람이 읽는 날짜로. 없으면 null. */
-export function formatInviteExpiry(
-  value: string | number | null | undefined,
-): string | null {
-  const ms = inviteExpiryMs(value);
-  if (ms === null) return null;
-  const d = new Date(ms);
-  return `${d.getMonth() + 1}월 ${d.getDate()}일까지`;
-}
-
 /**
- * 그룹코드 마스킹 표기. 구분자(-)는 남기고 마지막 두 글자만 보여준다.
+ * 그룹코드 마스킹 표기. 처음 두 글자와 마지막 두 글자만 남기고 중간은
+ * **로 가리며, 구분자(-)는 그대로 둔다(예: AB**-****-**YZ).
  * 옆 사람이 화면을 봐도 코드 전체가 드러나지 않게 하기 위함이다.
+ * 복사 버튼은 마스킹과 무관하게 전체 코드를 복사한다.
  */
 export function maskGroupCode(code: string): string {
   const chars = [...code.trim()];
-  if (chars.length === 0) return '••••-••••-••••';
-  let visible = 0;
+  if (chars.length === 0) return '**-****-**';
+  const total = chars.filter((c) => c !== '-').length;
+  let seen = 0;
   return chars
-    .map((c, i) => {
+    .map((c) => {
       if (c === '-') return '-';
-      // 뒤에서 두 글자까지만 그대로 둔다.
-      const rest = chars.slice(i + 1).filter((x) => x !== '-').length;
-      if (rest < 2 && visible < 2) { visible += 1; return c; }
-      return '•';
+      seen += 1;
+      return seen <= 2 || seen > total - 2 ? c : '*';
     })
     .join('');
 }

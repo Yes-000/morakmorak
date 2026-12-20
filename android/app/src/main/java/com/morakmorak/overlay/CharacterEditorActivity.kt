@@ -63,6 +63,8 @@ class CharacterEditorActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        UiTheme.applyTheme(this)
+        setTheme(UiTheme.activityThemeRes())
         super.onCreate(savedInstanceState)
         UiTheme.applyTheme(this)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_NEW
@@ -389,7 +391,7 @@ class CharacterEditorActivity : Activity() {
     private fun onSizeSelected(size: Int) {
         if (size == editor.artSize) return
         if (size < editor.artSize && editor.coloredCount() > 0) {
-            AlertDialog.Builder(this)
+            AlertDialog.Builder(this, UiTheme.dialogThemeRes())
                 .setTitle("${size}×${size}로 줄일까요?")
                 .setMessage("가는 선이나 작은 점이 뭉개질 수 있어요. 되돌리기로 되돌릴 수 있어요.")
                 .setPositiveButton("줄이기") { _, _ ->
@@ -527,7 +529,7 @@ class CharacterEditorActivity : Activity() {
         box.addView(hexEdit)
         paintSwatch()
 
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle(if (editIndex == null) "색 추가" else "색 바꾸기")
             .setView(box)
             .setPositiveButton("확인") { _, _ ->
@@ -638,7 +640,7 @@ class CharacterEditorActivity : Activity() {
             if (mode == MODE_NEW) Prefs.setEditorDraft(this, art)
             return
         }
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(this, UiTheme.dialogThemeRes())
             .setTitle("공유판에 등록할까요?")
             .setMessage(
                 "등록하면 심사 대기 상태가 돼요. 승인되기 전에는 " +

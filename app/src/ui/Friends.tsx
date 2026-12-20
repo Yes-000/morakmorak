@@ -36,7 +36,7 @@ export function Friends(props: {
   onRefreshGroups: (opts?: { silent?: boolean }) => Promise<boolean>;
   /** 낙관적 업데이트용 그룹 목록 업데이터(App 상태). */
   onGroupsChange: GroupsChange;
-  onOpenAccount: () => void;
+  onOpenAccount: (mode?: 'login' | 'register') => void;
   /** 그룹 진입점 클릭 신호. 바뀌면 그룹 섹션으로 스크롤하고 강조한다. */
   groupsFocusNonce?: number;
   /** 닉네임 저장(검증+서버 동기화). */
@@ -77,20 +77,23 @@ export function Friends(props: {
     <section className="screen">
       <h1 className="settings-title">그룹</h1>
 
-      <button type="button" className="group-entry-card group-entry-big" onClick={scrollToGroups}>
-        <span className="group-entry-icon" aria-hidden="true"><LineIcon name="users" size={26} /></span>
-        <span className="group-entry-text">
-          <strong>실제 친구 그룹</strong>
-          <span>
-            {props.authUser
-              ? props.groups.length > 0
-                ? `내 그룹 ${props.groups.length}개 · 표시를 켜면 무대에서 만나요`
-                : '그룹을 만들어 그룹코드를 보내거나, 받은 코드로 가입해요'
-              : '로그인하면 실제 친구와 그룹을 만들어 무대에서 만나요'}
-          </span>
-        </span>
-        <span className="group-entry-arrow" aria-hidden="true"><LineIcon name="chevronRight" size={22} /></span>
-      </button>
+      <div
+        ref={groupsSectionRef}
+        id="real-groups"
+        className={groupsHighlight ? 'groups-anchor highlight' : 'groups-anchor'}
+      >
+      <Groups
+        user={props.authUser}
+        groups={props.groups}
+        loading={props.groupsLoading}
+        error={props.groupsError}
+        onRefresh={props.onRefreshGroups}
+        onGroupsChange={props.onGroupsChange}
+        onOpenAccount={props.onOpenAccount}
+        showToast={props.showToast}
+      />
+      </div>
+
 
       <h2>내 상태</h2>
       <div className="card">
@@ -278,23 +281,6 @@ export function Friends(props: {
         </div>
         </>
       )}
-      <div
-        ref={groupsSectionRef}
-        id="real-groups"
-        className={groupsHighlight ? 'groups-anchor highlight' : 'groups-anchor'}
-      >
-      <Groups
-        user={props.authUser}
-        groups={props.groups}
-        loading={props.groupsLoading}
-        error={props.groupsError}
-        onRefresh={props.onRefreshGroups}
-        onGroupsChange={props.onGroupsChange}
-        onOpenAccount={props.onOpenAccount}
-        showToast={props.showToast}
-      />
-      </div>
-
       <h2>주민 모임</h2>
       <p className="hint block">
         주민 모임은 무대에 사는 주민들의 모임이에요. 실제 친구와는 위의 실제

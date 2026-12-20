@@ -137,6 +137,8 @@ export default function App() {
   const effectivePresence = useEffectivePresence(prefs);
   const [screen, setScreen] = useState<Screen>('home');
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
+  const [accountAuthMode, setAccountAuthMode] = useState<'login' | 'register' | undefined>(undefined);
+  const [accountAuthModeNonce, setAccountAuthModeNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ title: string; body: string } | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink>(parsePendingLink);
@@ -349,7 +351,14 @@ export default function App() {
   useEffect(() => {
     const sync = () => {
       const u = loadToken() ? loadUser() : null;
-      setAuthUser((prev) => (prev?.id === u?.id ? prev : u));
+      setAuthUser((prev) =>
+        prev?.id === u?.id &&
+        prev?.authProvider === u?.authProvider &&
+        prev?.name === u?.name &&
+        prev?.email === u?.email
+          ? prev
+          : u,
+      );
     };
     sync();
     const id = window.setInterval(sync, 2000);
@@ -725,6 +734,15 @@ export default function App() {
     setScreen('settings');
   }
 
+  /** 계정 탭을 로그인/회원가입 모드로 연다(프로필·그룹 버튼). */
+  function openAccount(mode?: 'login' | 'register') {
+    if (mode) {
+      setAccountAuthMode(mode);
+      setAccountAuthModeNonce((n) => n + 1);
+    }
+    openSettings('account');
+  }
+
   // 표시 켠 그룹 멤버(본인 제외·중복 제거)가 무대 실제 캐릭터가 된다.
   const realMembers = useMemo(
     () => visibleRealMembers(groups, authUser?.id),
@@ -1036,7 +1054,7 @@ export default function App() {
           authUser={demo ? null : authUser}
           appliedCustom={appliedCustom}
           onAppliedChange={handleAppliedChange}
-          onOpenAccount={() => openSettings('account')}
+          onOpenAccount={openAccount}
           onNotice={showToast}
           presetLabel={
             VARIANTS.find((v) => v.id === prefs.variant)?.label ?? prefs.variant
@@ -1139,7 +1157,7 @@ export default function App() {
           groupsError={groupsError}
           onRefreshGroups={refreshGroups}
           onGroupsChange={setGroups}
-          onOpenAccount={() => openSettings('account')}
+          onOpenAccount={openAccount}
           groupsFocusNonce={groupsFocusNonce}
           onSaveNickname={handleSaveNickname}
         />
@@ -1150,6 +1168,9 @@ export default function App() {
         <Settings
           prefs={prefs}
           initialTab={settingsTab}
+          accountAuthMode={accountAuthMode}
+          accountAuthModeNonce={accountAuthModeNonce}
+          onLogout={handleLogout}
           effectivePresence={effectivePresence}
           onPrefs={patchPrefs}
           profileName={state.profile.name}
@@ -1249,7 +1270,7 @@ export default function App() {
           onSaveNickname={handleSaveNickname}
           onOpenCharacters={() => openCharacters('mine')}
           onOpenSettings={() => openSettings('profile')}
-          onOpenAccount={() => openSettings('account')}
+          onOpenAccount={openAccount}
           onOpenRecord={() => openSettings('record')}
           onLogout={handleLogout}
           onNotice={showToast}

@@ -30,6 +30,8 @@ class AttachmentMenuActivity : Activity() {
     private var destroyed: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        UiTheme.applyTheme(this)
+        setTheme(UiTheme.activityThemeRes())
         super.onCreate(savedInstanceState)
         UiTheme.applyTheme(this)
         val parsed = AttachmentIntentExtras.parse(intent)
@@ -81,7 +83,7 @@ class AttachmentMenuActivity : Activity() {
             with(UiTheme) { allowShadowOverflow() }
         }
         dialog = AlertDialog.Builder(
-            this, android.R.style.Theme_Material_Light_Dialog_Alert,
+            this, UiTheme.dialogThemeRes(),
         )
             // 파일명이 아주 길어 다이얼로그가 화면보다 커져도
             // 메뉴 항목까지 스크롤해 닿을 수 있게 한다.

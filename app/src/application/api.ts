@@ -28,9 +28,12 @@ const COOKIE_SESSION_KEY = 'morakmorak:cookie-session';
 const USER_KEY = 'morakmorak:auth-user';
 const EVENT_CURSOR_KEY = 'morakmorak:event-cursor';
 
+export type AuthProvider = 'kakao' | 'google' | 'email';
 export interface AuthUser {
   id: string;
   email: string | null;
+  /** 이번 세션을 만든 로그인 수단. 구 서버/미상이면 null·없음. */
+  authProvider?: AuthProvider | null;
   /** 이메일 소유 확인 여부(미확인도 로그인 가능). */
   emailVerified?: boolean;
   name: string;
@@ -169,7 +172,8 @@ export interface ServerGroup {
   capacity: 5;
   /** 내 무대에 표시 중인지(개인 설정, 최대 2개). */
   visible: boolean;
-  inviteExpiresAt: string | number | null;
+  /** 그룹마다 고정된 그룹코드(멤버에게만 온다). 만료 없음. */
+  inviteCode?: string | null;
   members: ServerGroupMember[];
 }
 
@@ -400,7 +404,7 @@ export const api = {
   // clientRequestId: 중복 클릭·재시도에도 그룹이 한 번만 만들어지게 하는
   // 멱등키(UUID). 같은 의도의 재시도는 같은 키를 다시 보낸다.
   createGroup: (name: string, clientRequestId: string) =>
-    // 멱등 재요청(중복 생성 방지)이면 inviteCode가 null로 온다.
+    // 멱등 재요청(중복 생성 방지)에도 고정 inviteCode가 그대로 온다.
     call<{ group: ServerGroup; inviteCode: string | null }>('/groups', {
       method: 'POST', body: { name, clientRequestId },
     }),
@@ -408,12 +412,6 @@ export const api = {
     call<{ group?: ServerGroup; ok?: boolean }>('/groups/join', {
       method: 'POST', body: { code },
     }),
-  rotateGroupInvite: (id: string) =>
-    call<{ inviteCode: string; inviteExpiresAt?: number }>(`/groups/${encodeURIComponent(id)}/invite/rotate`, {
-      method: 'POST', body: {},
-    }),
-  deleteGroupInvite: (id: string) =>
-    call(`/groups/${encodeURIComponent(id)}/invite`, { method: 'DELETE' }),
   renameGroup: (id: string, name: string) =>
     call<{ group: ServerGroup }>(`/groups/${encodeURIComponent(id)}`, {
       method: 'PATCH', body: { name },
@@ -734,9 +732,9 @@ export const ERROR_MESSAGES: Record<string, string> = {
   visible_limit: '표시 그룹은 최대 2개예요. 다른 그룹 표시를 먼저 꺼 주세요.',
   group_full: '그룹 정원이 찼어요. 정원 5명이라 본인 외 최대 4명까지 초대할 수 있어요.',
   member_limit: '그룹 정원이 찼어요. 정원 5명이라 본인 외 최대 4명까지 초대할 수 있어요.',
-  invalid_invite: '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.',
-  invite_invalid: '그룹코드를 확인해 주세요. 만료됐거나 폐기된 코드일 수 있어요.',
-  invite_expired: '그룹코드가 만료됐어요. 방장에게 새 그룹코드를 받아 주세요.',
+  invalid_invite: '그룹코드를 확인해 주세요.',
+  invite_invalid: '그룹코드를 확인해 주세요.',
+  invite_code_fixed: '그룹코드는 고정이라 바꿀 수 없어요.',
   already_member: '이미 이 그룹의 멤버예요.',
   not_member: '이 그룹의 멤버가 아니에요.',
   not_owner: '방장만 할 수 있어요.',

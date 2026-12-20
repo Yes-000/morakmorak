@@ -55,5 +55,5 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit"
   },
-  "version": "0.14.21"
+  "version": "0.14.22"
 }

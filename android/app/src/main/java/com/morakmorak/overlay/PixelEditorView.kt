@@ -209,6 +209,7 @@ class PixelEditorView(context: Context) : View(context) {
                 canvas.drawLine(left, top + pos, left + boardSize(), top + pos, gridPaint)
             }
         }
+        borderPaint.color = UiTheme.CARD_BORDER
         canvas.drawRect(
             RectF(left, top, left + boardSize(), top + boardSize()),
             borderPaint,

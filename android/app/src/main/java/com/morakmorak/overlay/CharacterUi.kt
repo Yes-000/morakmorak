@@ -97,7 +97,7 @@ internal object CharacterUi {
         setPadding(dp(12), dp(7), dp(12), dp(7))
         minHeight = dp(36)
         textSize = 14f
-        setHintTextColor(0xFFA79C8F.toInt())
+        setHintTextColor(UiTheme.MUTED)
         if (layoutParams == null) {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
