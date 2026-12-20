@@ -29,11 +29,11 @@
 | # | 블로커 | 상태 |
 |---|---|---|
 | B1 | **targetSdk 34 → 36**: 2026-08-31부터 신규 앱·업데이트는 Android 16(API 36) 이상 필수. 현재 매니페스트/빌드는 34라 그대로는 업로드 거부 | build-aab.sh가 36으로 빌드하나, **실기기에서 edge-to-edge·포그라운드 서비스 동작 검증 필요** |
-| B2 | **자체 업데이트 권한**: REQUEST_INSTALL_PACKAGES는 패키지 설치가 핵심이 아닌 앱에서 심사 거절 사유 | build-aab.sh가 스토어 빌드에서 제거. 단 업데이트 버튼 UI가 남아 있어 스토어 빌드 분기(버튼 숨김/Play로 안내) 권장 |
-| B3 | **계정 삭제 웹 URL 없음** | 초안 준비됨. 이메일 기입 후 배포 필요 |
-| B4 | **개인정보처리방침에 개발자 이름·연락 이메일 없음** | privacy.html 보완·재배포 필요 |
+| B2 | **자체 업데이트 권한**: REQUEST_INSTALL_PACKAGES는 패키지 설치가 핵심이 아닌 앱에서 심사 거절 사유 | build-aab.sh가 스토어 빌드에서 제거하고, 2026-12-20에 업데이트 버튼 분기(스토어 빌드는 Play 안내, 자체 설치 차단) 구현 완료 |
+| B3 | **계정 삭제 웹 URL 없음** | 해결(2026-12-20 확인): https://morakmorak.pages.dev/account-deletion.html 배포됨, 문의 이메일 기재됨 |
+| B4 | **개인정보처리방침에 개발자 이름·연락 이메일 없음** | 해결(2026-12-20 확인): privacy.html·terms.html 배포됨, 문의 이메일 기재됨 |
 | B5 | **건강 앱 조직 계정 리스크**: 의료·인체연구 앱은 조직 계정 필수. 감연 기록이 건강 앱 선언에서 어떻게 분류되느냐에 따라 개인 계정이 거절될 수 있음 | 아래 1장 참고. 카테고리는 소셜로, 의료 효능 주장 금지 |
-| B6 | 버전 불일치: AndroidManifest 0.14.5(34) vs app/build.gradle 0.14.2(31) | 제출 빌드 전 동기화 필요 |
+| B6 | 버전 불일치 | 2026-12-20 기준 AndroidManifest·app/build.gradle 모두 0.14.22(51)로 동기화됨. 릴리스마다 재확인 |
 | B7 | 디버그 키 서명: 현재 APK는 debug.keystore 서명. Play 업로드 불가 | 업로드 키 신규 생성 + Play 앱 서명 사용 (아래 4장) |
 
 ---
@@ -82,12 +82,17 @@
 | 개인정보처리방침 URL | 공개 접근 가능해야 함 | https://morakmorak.pages.dev/privacy.html (B4 보완 필요) |
 
 스크린샷 주의:
-- 준비된 8장은 웹 UI 캡처 기반이다. 이름 변경 전 캡처라 화면에 옛 이름이
-  보이면 UnM(유엔엠) 반영 후 다시 캡처할 것. 피처 그래픽의 앱 이름은
-  UnM(유엔엠)으로 교체했다. Android 앱 화면과 거의 같지만,
-  **제출 전 실기기 Android 캡처로 교체하는 것을 권장**한다(오버레이 장면은 실기기만 가능).
-  특히 1번 스크린샷은 다른 앱 위에 캐릭터가 뜬 오버레이 장면이 가장 설득력 있다.
-- 02번에는 닉네임 "은상"과 개수 기록이 보인다. 공개해도 되는 테스트 데이터인지 확인할 것.
+- 8장은 2026-12-20에 v0.14.22 웹 UI를 실제 캡처한 것으로 교체했다
+  (홈/그룹 5명/캐릭터 에디터/랭킹/기록/프로필/다크모드 홈/공유판,
+  1080×1920, 테스트 데이터만 사용 — 닉네임 유니·모모·라라·토토·푸푸,
+  이메일 demo@unm.example, 그룹코드는 마스킹 표시). 아이콘 512와 피처
+  그래픽은 최신 UnM 로고(새싹+떡+말풍선, 웹 icon.svg·Android 런처와 동일
+  세대)임을 확인했다.
+- Android 앱 화면과 거의 같지만, **제출 전 실기기 Android 캡처로 교체하는
+  것을 권장**한다(오버레이 장면은 실기기만 가능). 특히 1번 스크린샷은 다른
+  앱 위에 캐릭터가 뜬 오버레이 장면이 가장 설득력 있다.
+- 포그라운드 서비스 시연 영상 대본·촬영 체크리스트: `store/demo-video-script.md`
+  (촬영·업로드는 실기기에서 사용자 몫).
 
 ## 3. 데이터 안전·앱 콘텐츠 선언
 
@@ -154,10 +159,8 @@ STORE_PASS='...' KEY_PASS='...' \
 ## 6. 출시 체크리스트
 
 ### 계정·정책
-- [ ] Play Console 개인 계정 생성, $25 결제, 신원 확인 완료
-- [ ] 공개 문의 이메일 결정, listing/privacy/account-deletion에 기입
-- [ ] privacy.html에 개발자 이름·연락 이메일 추가 후 재배포
-- [ ] account-deletion.html 배포, URL 접속 확인
+- [x] Play Console 개인 계정 생성(yoo00), 신원/주소 서류 제출해 구글 검토 중(2026-12-20). 연락처 전화번호 인증은 미완
+- [x] 공개 문의 이메일 결정, privacy/terms/account-deletion에 기입·배포 완료(2026-12-20 확인)
 - [ ] 데이터 안전 양식 입력 (`store/data-safety.md` 그대로)
 - [ ] 콘텐츠 등급·대상 연령(18+)·광고 없음·건강 앱 선언 완료
 - [ ] 포그라운드 서비스 선언 + 시연 영상 링크
@@ -166,9 +169,9 @@ STORE_PASS='...' KEY_PASS='...' \
   패키지명 등 내부 식별자는 그대로 유지)
 
 ### 빌드
-- [ ] 버전 동기화: AndroidManifest와 app/build.gradle 일치, versionCode 증가
-- [ ] targetSdk 36 실기기 검증: edge-to-edge, 오버레이, FGS, 알림, 소셜 로그인 복귀
-- [ ] 스토어 빌드에서 업데이트 버튼 분기(숨김 또는 Play 안내)
+- [x] 버전 동기화: AndroidManifest와 app/build.gradle 일치 (0.14.22/51, 2026-12-20). 제출 빌드 때 versionCode 증가 재확인
+- [ ] targetSdk 36 실기기 검증: `verification/08-targetsdk36-device-checklist.md` 실행 (edge-to-edge, 오버레이, FGS, 알림, 소셜 로그인 복귀)
+- [x] 스토어 빌드에서 업데이트 버튼 분기(Play 안내) — 2026-12-20 구현, 실기기 확인은 위 체크리스트 T5
 - [ ] 업로드 키 생성·백업, build-aab.sh로 서명 AAB 생성
 - [ ] 심사 전용 테스트 계정 발급, 앱 액세스 안내문에 기입
 
@@ -202,6 +205,14 @@ STORE_PASS='...' KEY_PASS='...' \
     Android 16 동작 변경(edge-to-edge 강제 등) 실기기 검증이 남아 있다(B1).
   - d8이 Kotlin 메타데이터 경고를 대량 출력해 스크립트에서 로그로 돌리도록 했다.
 
+- 2026-12-20: 0.14.22(51) 디버그 키 검증 빌드 성공
+  (`/tmp/unm-store-verify.aab`, 1.2MB, 업로드용 아님).
+  bundletool `validate` 통과, `dump manifest` 확인: versionCode 51 /
+  0.14.22, minSdk 26, **targetSdk 36**, REQUEST_INSTALL_PACKAGES 없음.
+  단위 테스트 전부 통과(스토어 분기 판정 `UpdatePolicyTest` 9건 포함).
+  compileSdk는 여전히 34라 Android 16 실기기 검증이 남아 있다
+  (`verification/08-targetsdk36-device-checklist.md`).
+
 ## 출처 (2026-12-19 확인)
 
 - Play Console 계정·신원 확인: https://support.google.com/googleplay/android-developer/answer/13628312 ,
@@ -211,3 +222,7 @@ STORE_PASS='...' KEY_PASS='...' \
 - 건강 앱 카테고리: https://support.google.com/googleplay/android-developer/answer/13996367
 - 비공개 테스트 12명·14일: Play Console Help "App testing requirements for new personal developer accounts"
   (2024-12에 20명→12명으로 완화)
+
+## 애플 앱스토어
+
+iOS 준비는 `store/APPLE_PREP.md` 참고(컴패니언 앱 형태, $99/년, Sign in with Apple 필요). 등록·결제는 하지 않았다.
