@@ -31,8 +31,8 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(36)
-        minimumHeight = dp(36)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
         textSize = 14f
         minWidth = 0
         minimumWidth = 0
@@ -48,8 +48,8 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(36)
-        minimumHeight = dp(36)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
         textSize = 13.5f
         minWidth = 0
         minimumWidth = 0
@@ -78,8 +78,8 @@ internal object CharacterUi {
         isAllCaps = false
         stateListAnimator = null
         elevation = 0f
-        minHeight = dp(36)
-        minimumHeight = dp(36)
+        minHeight = dp(48)
+        minimumHeight = dp(48)
         minWidth = 0
         minimumWidth = 0
         setSingleLine(false)
@@ -95,7 +95,7 @@ internal object CharacterUi {
         }
         elevation = 0f
         setPadding(dp(12), dp(7), dp(12), dp(7))
-        minHeight = dp(36)
+        minHeight = dp(48)
         textSize = 14f
         setHintTextColor(UiTheme.MUTED)
         if (layoutParams == null) {

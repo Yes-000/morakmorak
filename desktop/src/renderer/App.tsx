@@ -118,9 +118,19 @@ import {
   enqueueInteraction,
 } from '../shared/interaction';
 import { checkAttachment } from '../shared/attachment';
+import {
+  enqueueChat,
+  flushChatQueue,
+  loadChatQueue,
+  newClientRequestId,
+  retryFailedChat,
+  saveChatQueue,
+  type ChatQueueItem,
+} from '../shared/chatQueue';
 import { checkNickname } from '../shared/nickname';
 import {
   AUTH_CHANGED_EVENT,
+  SERVER_DATA_PURGED_EVENT,
   SERVER_GROUP_KEY,
   buildActivityDetail,
   validDetailUrl,
@@ -135,6 +145,7 @@ import {
   shouldSyncActivity,
   type ActivitySyncState,
   pollServerEvents,
+  sendGroupChat,
   sendGroupFileEvent,
   sendGroupGrow,
   uploadAttachment,
@@ -319,6 +330,13 @@ export function App() {
   const [chatHistory, setChatHistory] = useState<ChatEntry[]>(() =>
     ephemeral ? seedChat() : loadChatHistory(),
   );
+  // 채팅 재전송 큐: 서버 전송에 실패한 그룹 채팅을 남겨 자동 재시도한다.
+  const [chatQueue, setChatQueue] = useState<ChatQueueItem[]>(() =>
+    ephemeral ? [] : loadChatQueue(localStorage),
+  );
+  const chatQueueRef = useRef(chatQueue);
+  chatQueueRef.current = chatQueue;
+  const chatFlushingRef = useRef(false);
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep | null>(() => {
     if (!shouldShowOnboarding(ephemeral ? true : loadData().onboarded, forceOnboarding)) return null;
     return 'character';
@@ -372,9 +390,8 @@ export function App() {
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [barsRange, setBarsRange] = useState<7 | 30>(7);
   const [deleteArmed, setDeleteArmed] = useState(false);
-  // 서버 그룹(목록·파일/grow 전송 대상). 만들기·가입·나가기·삭제·표시·
-  // 그룹코드는 ServerGroups가 이 창 안에서 끝낸다. 서버 채팅 수신은
-  // 데스크톱에 아직 없다.
+  // 서버 그룹(목록·채팅/파일/grow 전송 대상). 만들기·가입·나가기·삭제·
+  // 표시·그룹코드는 ServerGroups가 이 창 안에서 끝낸다.
   const [serverGroups, setServerGroups] = useState<ServerGroup[]>([]);
   const [serverGroupsState, setServerGroupsState] = useState<
     'logged-out' | 'loading' | 'ready' | 'error'
@@ -1376,6 +1393,65 @@ export function App() {
     [stageFriends, presenceOf, later, showFriendBubble, appendHistory, sound, ui.quiet],
   );
 
+  // 로그아웃하면 서버파생 기록·그룹·큐를 화면에서도 바로 비운다.
+  useEffect(() => {
+    const onPurged = () => {
+      setChatHistory([]);
+      setChatQueue([]);
+      setServerGroups([]);
+      setServerGroupId('');
+      setLocalFileUrls({});
+    };
+    window.addEventListener(SERVER_DATA_PURGED_EVENT, onPurged);
+    return () => window.removeEventListener(SERVER_DATA_PURGED_EVENT, onPurged);
+  }, []);
+
+  /** 큐에 쌓인 그룹 채팅을 서버로 보낸다. 실패하면 남아 자동 재시도된다. */
+  const flushChat = useCallback(async (items: ChatQueueItem[]) => {
+    if (chatFlushingRef.current || ephemeral || !isLoggedIn()) return;
+    chatFlushingRef.current = true;
+    try {
+      const result = await flushChatQueue(items, async (item) => {
+        await sendGroupChat(item.targetId, item.text, item.clientRequestId);
+      });
+      const unchanged =
+        result.sent === 0 &&
+        result.items.length === items.length &&
+        result.items.every((item, index) => item === items[index]);
+      if (unchanged) return;
+      setChatQueue(result.items);
+      saveChatQueue(localStorage, result.items);
+      if (result.newlyFailed > 0) {
+        setCopyFeedback('채팅을 보내지 못했어요. 채팅창 아래에서 다시 보낼 수 있어요.');
+      }
+    } finally {
+      chatFlushingRef.current = false;
+    }
+  }, [ephemeral]);
+
+  // 큐 자동 재시도: 로그인 직후·온라인 복귀·다음 재시도 시각 타이머.
+  useEffect(() => {
+    if (ephemeral || !isLoggedIn()) return;
+    void flushChat(chatQueueRef.current);
+    const onOnline = () => void flushChat(chatQueueRef.current);
+    window.addEventListener('online', onOnline);
+    const pending = chatQueueRef.current.filter((i) => i.status === 'pending');
+    const nextAt = pending.length
+      ? Math.min(...pending.map((i) => i.nextRetryAt))
+      : null;
+    const timer =
+      nextAt !== null
+        ? window.setTimeout(
+            () => void flushChat(chatQueueRef.current),
+            Math.max(1000, nextAt - Date.now()),
+          )
+        : undefined;
+    return () => {
+      window.removeEventListener('online', onOnline);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [ephemeral, chatQueue, flushChat]);
+
   const sendChat = useCallback(
     (text: string) => {
       lastActiveRef.current = Date.now();
@@ -1384,9 +1460,23 @@ export function App() {
         newEntry({ fromId: 'me', fromName: data.myName || '나', kind: 'text', text }),
       );
       sound('send');
-      residentReplyFlow(text);
+      // 로그인+서버 그룹 선택 시에는 웹과 같이 그룹 채팅으로 서버 전송한다.
+      // 실패하면 재전송 큐에 남는다. 그 외에는 이 기기 기록+주민 답장만.
+      if (isLoggedIn() && serverGroupId) {
+        const items = enqueueChat(chatQueueRef.current, {
+          clientRequestId: newClientRequestId(),
+          targetKind: 'group',
+          targetId: serverGroupId,
+          text,
+        });
+        setChatQueue(items);
+        saveChatQueue(localStorage, items);
+        void flushChat(items);
+      } else {
+        residentReplyFlow(text);
+      }
     },
-    [showMyBubble, appendHistory, data.myName, sound, residentReplyFlow],
+    [showMyBubble, appendHistory, data.myName, sound, residentReplyFlow, serverGroupId, flushChat],
   );
 
   const sendSticker = useCallback(
@@ -2205,7 +2295,35 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [chatOpen, chatFocused, chatPopoverOpen, historyOpen]);
 
+  const failedChatCount = chatQueue.filter((i) => i.status === 'failed').length;
   const chatBar = (
+    <>
+      {failedChatCount > 0 && (
+        <div className="chat-queue-banner" role="alert" data-interactive="true">
+          보내지 못한 채팅 {failedChatCount}개가 있어요.{' '}
+          <button
+            type="button"
+            onClick={() => {
+              const items = retryFailedChat(chatQueueRef.current);
+              setChatQueue(items);
+              saveChatQueue(localStorage, items);
+              void flushChat(items);
+            }}
+          >
+            다시 보내기
+          </button>{' '}
+          <button
+            type="button"
+            onClick={() => {
+              const items = chatQueueRef.current.filter((i) => i.status !== 'failed');
+              setChatQueue(items);
+              saveChatQueue(localStorage, items);
+            }}
+          >
+            버리기
+          </button>
+        </div>
+      )}
       <ChatBar
         residentsOnly={!hasRegistered}
         history={chatHistory}
@@ -2221,6 +2339,7 @@ export function App() {
         onPopoverChange={setChatPopoverOpen}
         draggable={!(miniOpen && showQuit)}
       />
+    </>
   );
 
   return (

@@ -17,6 +17,7 @@ import {
   type PixelCharacter,
 } from '../shared/customCharacter';
 import { GROUP_CAPACITY } from '../shared/groupCode';
+import { stripFileMetadata } from '../shared/exif';
 
 export const API_BASE = 'https://morakmorak-api.minminy1346.workers.dev';
 export const WEB_BASE = 'https://morakmorak.pages.dev';
@@ -24,6 +25,23 @@ export const TOKEN_KEY = 'morakmorak:auth-token';
 export const USER_KEY = 'morakmorak:auth-user';
 export const SERVER_GROUP_KEY = 'morakmorak:server-group-id';
 export const AUTH_CHANGED_EVENT = 'morak:auth-changed';
+/**
+ * 로그아웃 시 지우는 서버파생 데이터 키.
+ * 받은 채팅 기록·이벤트 커서·선택 그룹·재전송 큐처럼 서버에서 왔거나
+ * 서버로 갈 데이터다. 개수 기록·설정·캐릭터 같은 로컬 데이터는 남긴다.
+ */
+export const SERVER_DERIVED_KEYS = [
+  TOKEN_KEY,
+  USER_KEY,
+  SERVER_GROUP_KEY,
+  'morakmorak:event-cursor',
+  'morakmorak-desktop:chat:v1',
+  'morakmorak:chat-queue:v1',
+  'morakmorak:group-codes',
+  'morakmorak:interaction-outbox',
+] as const;
+/** 서버파생 데이터를 지웠을 때 같은 창에 알리는 이벤트(기록 화면 비우기용). */
+export const SERVER_DATA_PURGED_EVENT = 'unm:server-data-purged';
 
 export interface ServerGroupMember {
   id: string;
@@ -109,13 +127,30 @@ export async function saveAuthToken(token: string): Promise<void> {
 export async function clearAuthToken(): Promise<void> {
   tokenCache = null;
   tokenInitDone = true;
-  try { localStorage.removeItem(TOKEN_KEY); } catch { /* 무시 */ }
+  try {
+    for (const key of SERVER_DERIVED_KEYS) localStorage.removeItem(key);
+  } catch { /* 무시 */ }
   const bridge = typeof window !== 'undefined' ? window.morak : undefined;
   if (bridge) await bridge.clearAuthToken().catch(() => undefined);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SERVER_DATA_PURGED_EVENT));
+  }
 }
 
 export function isLoggedIn(): boolean {
   return Boolean(loadToken());
+}
+
+/** 서버 오류. message는 오류 코드 그대로라 기존 표시 로직과 호환된다. */
+export class ApiError extends Error {
+  constructor(
+    public code: string,
+    public status: number,
+    public retryAfterSeconds?: number,
+    public serverMessage?: string,
+  ) {
+    super(code);
+  }
 }
 
 async function call(
@@ -134,8 +169,27 @@ async function call(
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new Error(String(data.error ?? `http_${res.status}`));
+  if (!res.ok) {
+    const headerRetry = Number(res.headers.get('Retry-After'));
+    const retryAfterSeconds =
+      Number.isFinite(headerRetry) && headerRetry > 0
+        ? headerRetry
+        : typeof data.retryAfterSeconds === 'number' && data.retryAfterSeconds > 0
+          ? data.retryAfterSeconds
+          : undefined;
+    throw new ApiError(
+      String(data.error ?? `http_${res.status}`),
+      res.status,
+      retryAfterSeconds,
+      typeof data.message === 'string' ? data.message : undefined,
+    );
+  }
   return data;
+}
+
+/** 오류 코드만 보고한다(본문·스택 수집 없음, 통계 동의자만 서버가 받는다). */
+export async function reportError(code: string): Promise<void> {
+  await call('/errors', { method: 'POST', body: { code } });
 }
 
 /** 닉네임 동기화: PUT /me/profile {displayName} */
@@ -429,6 +483,21 @@ export async function sendGroupGrow(groupId: string): Promise<void> {
   });
 }
 
+/**
+ * 그룹 채팅을 서버로 전송한다(웹과 같은 계약).
+ * clientRequestId는 재전송 큐의 멱등 키로, 재시도에도 같은 값을 보낸다.
+ */
+export async function sendGroupChat(
+  groupId: string,
+  text: string,
+  clientRequestId: string,
+): Promise<void> {
+  await call(`/groups/${encodeURIComponent(groupId)}/events`, {
+    method: 'POST',
+    body: { type: 'chat', body: text, clientRequestId },
+  });
+}
+
 export interface UploadTarget {
   groupId?: string;
   recipientId?: string;
@@ -444,6 +513,8 @@ export async function uploadAttachment(
   mimeType: string,
   target: UploadTarget,
 ): Promise<string> {
+  // 사진 메타데이터(EXIF 위치·기기 정보)는 보내기 전에 지운다.
+  file = await stripFileMetadata(file);
   const token = loadToken();
   const headers: Record<string, string> = {
     'Content-Type': mimeType,

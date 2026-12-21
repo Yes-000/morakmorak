@@ -35,9 +35,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,     -- 토큰 원문은 저장하지 않는다
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider TEXT,                   -- 로그인 수단 'kakao'|'google'|'email' (구 세션은 NULL=추론)
+  session_id TEXT,                 -- 기기별 목록/폐기용 공개 식별자(토큰 해시와 별개)
+  device_label TEXT,               -- 기기 라벨(플랫폼/클라이언트 표시용, 원문 UA 아님)
+  auth_at INTEGER,                 -- 마지막 인증(로그인/재인증) 시각. 관리자 민감 작업 판정용
+  last_seen_at INTEGER,            -- 마지막 사용 시각(presence 갱신 주기에 맞춰 갱신)
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_session_id ON sessions(session_id);
 CREATE TABLE IF NOT EXISTS login_attempts (
   key TEXT PRIMARY KEY,            -- sha256(email|ip)
   count INTEGER NOT NULL,
@@ -48,12 +53,14 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   provider TEXT NOT NULL,
   redirect_uri TEXT NOT NULL,      -- 클라이언트 복귀 주소(allowlist 검증됨)
   code_verifier TEXT,              -- PKCE (google)
+  device_code_challenge TEXT,      -- 기기 바인딩: 클라이언트 PKCE S256 challenge(교환 시 verifier 검증)
   expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS exchange_codes (
   code_hash TEXT PRIMARY KEY,      -- 소셜 로그인 후 1회용 교환 코드
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider TEXT,                   -- OAuth 제공자 'kakao'|'google' (구 코드는 NULL=추론)
+  device_code_challenge TEXT,      -- oauth_states에서 전파된 기기 바인딩 challenge(NULL=구버전)
   expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS friendships (
@@ -102,6 +109,16 @@ CREATE TABLE IF NOT EXISTS group_members (
   PRIMARY KEY (group_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id, visible);
+-- 강퇴 차단: 방장이 강퇴하면 여기에 등록되어 같은 그룹코드로 재가입할 수 없다.
+-- 방장만 목록 조회/해제할 수 있다. 자발적 나가기는 차단하지 않는다.
+CREATE TABLE IF NOT EXISTS group_bans (
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  banned_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_bans_user ON group_bans(user_id);
 -- 그룹 가입/생성 도배 제한용 시도 기록(24시간 창, cleanup이 정리)
 CREATE TABLE IF NOT EXISTS group_join_attempts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,8 +153,12 @@ CREATE TABLE IF NOT EXISTS events (
   body TEXT,
   group_id TEXT REFERENCES groups(id) ON DELETE SET NULL, -- 그룹 이벤트면 그룹 id, 직접 이벤트면 NULL
   attachment_id TEXT REFERENCES attachments(id) ON DELETE SET NULL, -- type='file'일 때만
+  client_request_id TEXT,          -- 전송 멱등 키(클라이언트 발급). 같은 발신자+키 재요청은 기존 이벤트 반환
   created_at INTEGER NOT NULL
 );
+-- 멱등 키 유니크: 그룹 fan-out은 수신자별 행이라 to_id까지 포함한다(NULL 키는 충돌 없음)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_events_client_request
+  ON events(from_id, client_request_id, to_id) WHERE client_request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_events_to ON events(to_id, id);
 CREATE INDEX IF NOT EXISTS idx_events_group ON events(group_id);
 CREATE INDEX IF NOT EXISTS idx_events_attachment ON events(attachment_id);
@@ -312,3 +333,17 @@ CREATE INDEX IF NOT EXISTS idx_login_attempts_window ON login_attempts(window_st
 -- PK(owner_id, date)라 정리 때 스캔이 일어나지만 테이블 상한이
 -- 사용자수×보관일수로 묶이고, 개수 업로드(+1)마다 인덱스 쓰기를
 -- 추가하는 쪽이 무료 쓰기 한도에 더 비싸다.
+
+-- 마이그레이션 원장: deploy.mjs가 명명 마이그레이션 적용 여부/체크섬을 기록한다.
+-- 체크섬이 바뀐 마이그레이션은 배포를 중단시킨다(이미 적용된 SQL 수정 금지).
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id TEXT PRIMARY KEY,
+  checksum TEXT NOT NULL,
+  applied_at INTEGER NOT NULL,
+  note TEXT                        -- 'applied' | 'already_present' | 'table_absent_schema_creates'
+);
+-- 보관기간 cleanup 인덱스(2026-12-21 감사)
+CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_status_created ON reports(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_friendships_status_created ON friendships(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_notices_active_created ON notices(active, created_at);

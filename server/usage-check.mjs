@@ -15,7 +15,7 @@
 // 주의는 (a) 현재 사용량 70% 이상, 또는 (b) 오늘(UTC) 경과 비율로
 // 하루 끝까지 투영하면 한도를 넘을 것으로 보일 때(하루 25% 경과 뒤부터,
 // 이른 시간대 돌발 사용으로 오경보하지 않게) 낸다. 위험은 현재 90% 이상.
-// 한도값은 worker.js CONFIG.freeTier와 같은 값으로 유지한다.
+// 한도값은 lib/config.js CONFIG.freeTier와 같은 값으로 유지한다.
 import { pathToFileURL } from 'node:url';
 
 export const LIMITS = {

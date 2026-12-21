@@ -13,6 +13,7 @@ import type {
   MyCustomCharacter,
   SharedCharacter,
 } from '../domain/customCharacter';
+import { stripFileMetadata } from './exif';
 
 export type {
   AppliedCustomCharacter,
@@ -27,6 +28,22 @@ const TOKEN_KEY = 'morakmorak:auth-token'; // 구버전 마이그레이션 전�
 const COOKIE_SESSION_KEY = 'morakmorak:cookie-session';
 const USER_KEY = 'morakmorak:auth-user';
 const EVENT_CURSOR_KEY = 'morakmorak:event-cursor';
+/**
+ * 로그아웃 시 지우는 서버파생 데이터 키.
+ * 받은 채팅 기록·이벤트 커서·재전송 큐·그룹코드 캐시처럼 서버에서 왔거나
+ * 서버로 갈 데이터다. 개수 기록·설정·캐릭터 같은 로컬 데이터는 남긴다.
+ */
+export const SERVER_DERIVED_KEYS = [
+  TOKEN_KEY,
+  COOKIE_SESSION_KEY,
+  USER_KEY,
+  EVENT_CURSOR_KEY,
+  'morakmorak:chat:v1',
+  'morakmorak:chat-queue:v1',
+  'morakmorak:group-codes',
+] as const;
+/** 서버파생 데이터를 지웠을 때 같은 탭에 알리는 이벤트(기록 화면 비우기용). */
+export const SERVER_DATA_PURGED_EVENT = 'unm:server-data-purged';
 /** 로그인/로그아웃/계정 삭제 시 같은 탭에 알리는 이벤트(주기 동기화 대체). */
 export const AUTH_CHANGED_EVENT = 'unm:auth-changed';
 
@@ -254,11 +271,14 @@ export function updateStoredUserCharacter(
 export function clearAuth() {
   memoryToken = null;
   try {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(COOKIE_SESSION_KEY);
-    localStorage.removeItem(USER_KEY);
-    localStorage.removeItem(EVENT_CURSOR_KEY);
+    for (const key of SERVER_DERIVED_KEYS) localStorage.removeItem(key);
   } catch { /* 무시 */ }
+  try {
+    sessionStorage.removeItem('morakmorak:reset-token');
+  } catch { /* 무시 */ }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SERVER_DATA_PURGED_EVENT));
+  }
 }
 
 /**
@@ -295,10 +315,31 @@ export async function migrateLegacyToken(): Promise<void> {
 export class ApiError extends Error {
   /** 서버가 그대로 보여주라고 준 안내 문구(메일 실패 등). 없으면 undefined */
   serverMessage?: string;
-  constructor(public code: string, public status: number, serverMessage?: string) {
+  /** 429일 때 다시 시도해도 되는 시점까지의 초(Retry-After). 없으면 undefined */
+  retryAfterSeconds?: number;
+  constructor(
+    public code: string,
+    public status: number,
+    serverMessage?: string,
+    retryAfterSeconds?: number,
+  ) {
     super(code);
     this.serverMessage = serverMessage;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+/** 응답에서 Retry-After(헤더 우선, 본문 retryAfterSeconds 폴백)를 읽는다. */
+export function parseRetryAfter(
+  headerValue: string | null,
+  bodyValue: unknown,
+): number | undefined {
+  const fromHeader = headerValue ? Number(headerValue) : NaN;
+  if (Number.isFinite(fromHeader) && fromHeader > 0) return fromHeader;
+  if (typeof bodyValue === 'number' && Number.isFinite(bodyValue) && bodyValue > 0) {
+    return bodyValue;
+  }
+  return undefined;
 }
 
 /** 메일 발송 결과 안내(서버 mailGuidance). message를 그대로 화면에 보여준다. */
@@ -332,6 +373,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
       String(data.error ?? 'unknown'),
       res.status,
       typeof data.message === 'string' ? data.message : undefined,
+      parseRetryAfter(res.headers.get('Retry-After'), data.retryAfterSeconds),
     );
   }
   return data as T;
@@ -417,7 +459,13 @@ export const api = {
     call('/counts', { method: 'PUT', body: { date, count } }),
   friendCount: (id: string, date: string) =>
     call<{ shared: boolean; count?: number | null }>(`/friends/${id}/count?date=${date}`),
-  sendEvent: (to: string, type: ServerEventType, body?: string, attachmentId?: string) =>
+  sendEvent: (
+    to: string,
+    type: ServerEventType,
+    body?: string,
+    attachmentId?: string,
+    clientRequestId?: string,
+  ) =>
     call('/events', {
       method: 'POST',
       body: {
@@ -425,6 +473,8 @@ export const api = {
         type,
         ...(body !== undefined ? { body } : {}),
         ...(attachmentId !== undefined ? { attachmentId } : {}),
+        // 채팅 재전송 큐의 멱등 키. 같은 의도의 재시도는 같은 키를 보낸다.
+        ...(clientRequestId !== undefined ? { clientRequestId } : {}),
       },
     }),
   // 실제 친구 그룹(정원 5명, 표시 그룹 최대 2개)
@@ -457,13 +507,20 @@ export const api = {
     ),
   deleteGroup: (id: string) =>
     call(`/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  sendGroupEvent: (id: string, type: ServerEventType, body?: string, attachmentId?: string) =>
+  sendGroupEvent: (
+    id: string,
+    type: ServerEventType,
+    body?: string,
+    attachmentId?: string,
+    clientRequestId?: string,
+  ) =>
     call(`/groups/${encodeURIComponent(id)}/events`, {
       method: 'POST',
       body: {
         type,
         ...(body !== undefined ? { body } : {}),
         ...(attachmentId !== undefined ? { attachmentId } : {}),
+        ...(clientRequestId !== undefined ? { clientRequestId } : {}),
       },
     }),
   setMyCharacter: (variant: string, color: string) =>
@@ -609,6 +666,8 @@ export const api = {
     mimeType: string,
     target: { groupId: string } | { recipientId: string },
   ): Promise<AttachmentMeta> {
+    // 사진 메타데이터(EXIF 위치·기기 정보)는 보내기 전에 지운다.
+    file = await stripFileMetadata(file);
     // 헤더 값은 latin1만 안전하다. 한글 파일명은 인코딩해서 보낸다.
     const headerName = /^[\x00-\x7f]*$/.test(file.name)
       ? file.name

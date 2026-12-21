@@ -118,20 +118,27 @@ object Auth {
         return gen.generateKey()
     }
 
-    fun saveToken(context: Context, token: String) {
+    /** Keystore 키로 암호화해 저장한다(토큰·PKCE verifier 공용). */
+    private fun saveSecret(context: Context, key: String, value: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("token_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .putString("token_enc", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString(
+                "${key}_iv",
+                Base64.encodeToString(cipher.iv, Base64.NO_WRAP),
+            )
+            .putString(
+                "${key}_enc",
+                Base64.encodeToString(encrypted, Base64.NO_WRAP),
+            )
             .apply()
     }
 
-    fun loadToken(context: Context): String? {
+    private fun loadSecret(context: Context, key: String): String? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val iv = prefs.getString("token_iv", null) ?: return null
-        val enc = prefs.getString("token_enc", null) ?: return null
+        val iv = prefs.getString("${key}_iv", null) ?: return null
+        val enc = prefs.getString("${key}_enc", null) ?: return null
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
@@ -142,6 +149,54 @@ object Auth {
         } catch (e: Exception) {
             null
         }
+    }
+
+    fun saveToken(context: Context, token: String) =
+        saveSecret(context, "token", token)
+
+    fun loadToken(context: Context): String? = loadSecret(context, "token")
+
+    // ---------- 딥링크 기기 바인딩(PKCE) ----------
+    //
+    // 소셜 로그인 시작 때 verifier를 만들어 암호화해 보관하고,
+    // 해시(code_challenge)만 start URL에 싣는다. 딥링크 code를
+    // 교환할 때 code_verifier를 제출해 이 기기에서 시작한
+    // 로그인인지 서버가 확인한다. 계약: 파라미터명은
+    // code_challenge / code_verifier.
+
+    /** 새 verifier를 만들어 보관하고 code_challenge를 돌려준다. */
+    private fun beginOAuthBinding(context: Context): String {
+        val bytes = ByteArray(PkceLogic.VERIFIER_BYTES)
+        java.security.SecureRandom().nextBytes(bytes)
+        val verifier = PkceLogic.verifierFromBytes(bytes)
+        saveSecret(context, "oauth_verifier", verifier)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("oauth_verifier_at", System.currentTimeMillis())
+            .apply()
+        return PkceLogic.challengeFor(verifier)
+    }
+
+    /** 보관 중인 verifier. 없거나 만료됐으면 지우고 null. */
+    private fun takeOAuthVerifier(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val createdAt = prefs.getLong("oauth_verifier_at", 0L)
+        val verifier = loadSecret(context, "oauth_verifier")
+        if (!PkceLogic.isValidVerifier(verifier) ||
+            !PkceLogic.isFresh(createdAt, System.currentTimeMillis())
+        ) {
+            clearOAuthVerifier(context)
+            return null
+        }
+        return verifier
+    }
+
+    /** 로그인 취소·교환 완료 뒤 verifier를 지운다. */
+    fun clearOAuthVerifier(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove("oauth_verifier_iv")
+            .remove("oauth_verifier_enc")
+            .remove("oauth_verifier_at")
+            .apply()
     }
 
     fun saveUser(context: Context, user: User) {
@@ -177,8 +232,11 @@ object Auth {
 
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
-        // 로그아웃하면 표시 그룹 캐시·이벤트 커서도 함께 지운다.
-        Prefs.clearGroupCache(context)
+        // 로그아웃하면 서버 파생 로컬 데이터(그룹·채팅·커서·재전송 큐)와
+        // 첨부 원본 캐시를 함께 지운다. 본인 로컬 기록(감연 등)은 남는다.
+        Prefs.clearServerDerivedData(context)
+        AttachmentCache.clearAll(context)
+        PendingAttachment.clearAll(context)
     }
 
     // ---------- API ----------
@@ -261,8 +319,22 @@ object Auth {
         return parseUser(json).also { saveUser(context, it) }
     }
 
+    /**
+     * 딥링크 code 교환. 이 기기에서 시작한 로그인이면 보관 중인
+     * code_verifier를 함께 제출한다(기기 바인딩). 서버가 응답한
+     * 뒤에는 성공·실패 모두 verifier를 지운다. 네트워크 오류로
+     * 응답 자체를 못 받은 경우에만 남겨 재시도를 허용한다.
+     */
     fun exchange(context: Context, code: String): User {
-        val json = call(context, "/auth/exchange", "POST", JSONObject().put("code", code))
+        val body = JSONObject().put("code", code)
+        takeOAuthVerifier(context)?.let { body.put("code_verifier", it) }
+        val json = try {
+            call(context, "/auth/exchange", "POST", body)
+        } catch (e: ApiException) {
+            clearOAuthVerifier(context)
+            throw e
+        }
+        clearOAuthVerifier(context)
         saveToken(context, json.getString("token"))
         return parseUser(json).also { saveUser(context, it) }
     }
@@ -349,8 +421,17 @@ object Auth {
         return notice to json.optInt("minVersionCode", 0)
     }
 
-    fun socialStartUrl(provider: String): String =
-        "$API_BASE/auth/oauth/$provider/start?redirect=morakmorak%3A%2F%2Fauth"
+    /**
+     * 소셜 로그인 시작 URL. 이 기기의 code_challenge를 실어
+     * 딥링크 복귀 code가 이 기기에서만 교환되게 묶는다.
+     * 부를 때마다 새 verifier를 만들므로 이전 시도는 무효가 된다.
+     */
+    fun socialStartUrl(context: Context, provider: String): String {
+        val challenge = beginOAuthBinding(context)
+        return "$API_BASE/auth/oauth/$provider/start" +
+            "?redirect=morakmorak%3A%2F%2Fauth" +
+            "&code_challenge=$challenge&code_challenge_method=S256"
+    }
 
     // ---------- 그룹 ----------
     //
@@ -579,16 +660,24 @@ object Auth {
      * 그룹 이벤트 전송. type은 ball(공)·grow(커지기)·chat(채팅)·file(첨부),
      * body는 채팅일 때만 본문, attachmentId는 파일일 때만 첨부 id다.
      */
+    /**
+     * [clientRequestId]는 멱등키다. 채팅 재전송 큐가 같은 키로
+     * 다시 보내도 서버에 한 번만 기록된다.
+     */
     fun sendGroupEvent(
         context: Context,
         groupId: String,
         type: String,
         body: String? = null,
         attachmentId: String? = null,
+        clientRequestId: String? = null,
     ) {
         val payload = JSONObject().put("type", type)
         if (body != null) payload.put("body", body)
         if (attachmentId != null) payload.put("attachmentId", attachmentId)
+        if (clientRequestId != null) {
+            payload.put("clientRequestId", clientRequestId)
+        }
         call(context, "/groups/${enc(groupId)}/events", "POST", payload)
     }
 
@@ -728,20 +817,46 @@ object Auth {
         bytes: ByteArray,
     ): AttachmentMeta {
         require(groupId != null || recipientId != null) { "첨부 대상이 없어요" }
+        // 사진 메타데이터(EXIF 등)는 어떤 경로로 왔든 보내기 전에
+        // 지운다. 선택 단계에서 이미 지웠으면 그대로 통과한다.
+        // 정리할 수 없는 사진은 원본을 보내지 않는다.
+        val (sendBytes, sendMime, sendName) =
+            if (ImageSanitizer.needsSanitize(mimeType)) {
+                val sanitized = ImageSanitizer.sanitize(bytes, mimeType)
+                    ?: throw ApiException("invalid_attachment")
+                if (sanitized.bytes.size > AttachmentLogic.MAX_BYTES) {
+                    throw ApiException("attachment_too_large")
+                }
+                val name = if (sanitized.mimeType == mimeType) {
+                    fileName
+                } else {
+                    val stem = fileName.substringBeforeLast('.')
+                    val ext = when (sanitized.mimeType) {
+                        "image/jpeg" -> "jpg"
+                        "image/png" -> "png"
+                        "image/webp" -> "webp"
+                        else -> fileName.substringAfterLast('.', "")
+                    }
+                    if (ext.isBlank()) stem else "$stem.$ext"
+                }
+                Triple(sanitized.bytes, sanitized.mimeType, name)
+            } else {
+                Triple(bytes, mimeType, fileName)
+            }
         val conn = URL("$API_BASE/attachments").openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = 15000
         conn.readTimeout = 30000
         conn.doOutput = true
-        conn.setFixedLengthStreamingMode(bytes.size)
-        conn.setRequestProperty("Content-Type", mimeType)
+        conn.setFixedLengthStreamingMode(sendBytes.size)
+        conn.setRequestProperty("Content-Type", sendMime)
         conn.setRequestProperty("X-Platform", "android")
-        conn.setRequestProperty("x-file-name", enc(fileName))
-        conn.setRequestProperty("x-mime-type", mimeType)
+        conn.setRequestProperty("x-file-name", enc(sendName))
+        conn.setRequestProperty("x-mime-type", sendMime)
         groupId?.let { conn.setRequestProperty("x-group-id", it) }
         recipientId?.let { conn.setRequestProperty("x-recipient-id", it) }
         loadToken(context)?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
-        conn.outputStream.use { it.write(bytes) }
+        conn.outputStream.use { it.write(sendBytes) }
         val status = conn.responseCode
         val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
             ?.bufferedReader()?.readText() ?: "{}"

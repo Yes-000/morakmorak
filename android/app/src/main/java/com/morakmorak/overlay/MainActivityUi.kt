@@ -41,8 +41,8 @@ internal fun Context.stylePrimary(btn: Button): Button = btn.apply {
     isAllCaps = false
     stateListAnimator = null
     elevation = 0f
-    minHeight = dp(36)
-    minimumHeight = dp(36)
+    minHeight = dp(48)
+    minimumHeight = dp(48)
     minWidth = 0
     minimumWidth = 0
     // 좁은 칸에서는 …로 자르지 않고 줄바꿈해 라벨을 전부 보여준다.
@@ -63,8 +63,8 @@ internal fun Context.styleSoft(btn: Button): Button = btn.apply {
     isAllCaps = false
     stateListAnimator = null
     elevation = 0f
-    minHeight = dp(36)
-    minimumHeight = dp(36)
+    minHeight = dp(48)
+    minimumHeight = dp(48)
     minWidth = 0
     minimumWidth = 0
     setSingleLine(false)
@@ -96,8 +96,8 @@ internal fun Context.styleChip(btn: Button, selected: Boolean): Button = btn.app
     isAllCaps = false
     stateListAnimator = null
     elevation = 0f
-    minHeight = dp(36)
-    minimumHeight = dp(36)
+    minHeight = dp(48)
+    minimumHeight = dp(48)
     minWidth = 0
     minimumWidth = 0
     setSingleLine(false)
@@ -116,7 +116,7 @@ internal fun Context.styleInput(edit: EditText): EditText = edit.apply {
     }
     elevation = 0f
     setPadding(dp(12), dp(7), dp(12), dp(7))
-    minHeight = dp(36)
+    minHeight = dp(48)
     minWidth = 0
     textSize = 15f
     setTextColor(UiTheme.TEXT)
@@ -160,7 +160,7 @@ internal fun Context.softenTree(view: View) {
             view.setSingleLine(false)
             view.ellipsize = null
             view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-            if (view.minHeight < dp(40)) view.minHeight = dp(40)
+            if (view.minHeight < dp(48)) view.minHeight = dp(48)
             val checked = intArrayOf(android.R.attr.state_checked)
             val unchecked = intArrayOf()
             view.thumbTintList = ColorStateList(

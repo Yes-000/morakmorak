@@ -4,13 +4,21 @@ plugins {
 }
 android {
     namespace "com.morakmorak.overlay"
+    // compileSdk는 로컬 SDK(tools/sdk/platforms/android-34) 기준 34다.
+    // targetSdk는 Play 요건(2026-08-31부터 신규 앱·업데이트 API 36 이상)에
+    // 맞춰 36으로 표기한다. 실제 스토어 AAB는 build-aab.sh가
+    // --target-sdk-version 36으로 만들고, 직접배포 APK(build-manual.sh)는
+    // 실기기 검증(verification/08-targetsdk36-device-checklist.md) 전까지
+    // 34를 유지한다. Gradle로 스토어 빌드를 하려면 SDK 36 설치와
+    // AGP 상향이 먼저 필요하다(현재 AGP 8.5.2 / compileSdk 34).
     compileSdk 34
     defaultConfig {
         applicationId "com.morakmorak.overlay"
         minSdk 26
-        targetSdk 34
-        versionCode 50
-        versionName "0.14.21"
+        targetSdk 36
+        // AndroidManifest.xml과 항상 일치시킬 것 (직접배포 인앱 업데이트 기준).
+        versionCode 56
+        versionName "0.14.28"
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

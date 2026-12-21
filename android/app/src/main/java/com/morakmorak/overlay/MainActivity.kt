@@ -20,7 +20,6 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -336,6 +335,8 @@ class MainActivity : Activity() {
     private fun handleAuthDeepLink(intent: Intent?) {
         val loginError = intent?.data?.getQueryParameter("login_error")
         if (loginError != null) {
+            // 취소·실패한 시도의 verifier는 남기지 않는다.
+            Auth.clearOAuthVerifier(this)
             toast(if (loginError == "access_denied") "로그인을 취소했어요"
                   else "소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요")
             returnToPanelIfNeeded()
@@ -370,66 +371,9 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    /**
-     * 패널에서 시작한 소셜 로그인이면 앱에 머물지 않고 패널 프로필로
-     * 돌아간다. 딥링크 수신 자체는 액티비티만 할 수 있어 거치는 길이다.
-     */
-    private fun returnToPanelIfNeeded() {
-        if (!OverlayService.socialLoginFromPanel) return
-        OverlayService.socialLoginFromPanel = false
-        if (!OverlayService.isRunning) return
-        runCatching {
-            startService(
-                Intent(this, OverlayService::class.java)
-                    .setAction(OverlayService.ACTION_OPEN_SETTINGS)
-                    .putExtra(OverlayService.EXTRA_SETTINGS_TAB, "PROFILE"),
-            )
-        }
-        finish()
-    }
-
     override fun onDestroy() {
         destroyed = true
         super.onDestroy()
-    }
-
-    /** 고급/부가 섹션 접기: 제목을 누르면 펼친다(기본 접힘). */
-    private fun collapsible(
-        root: LinearLayout,
-        title: String,
-        build: (LinearLayout) -> Unit,
-    ) {
-        val section = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = android.view.View.GONE
-        }
-        build(section)
-        var open = false
-        fun chevron(open: Boolean) = LineIconDrawable(
-            if (open) LineIcon.CHEVRON_DOWN else LineIcon.CHEVRON_RIGHT,
-            UiTheme.ACCENT, dp(18),
-        )
-        val header = TextView(this).apply {
-            text = title
-            setCompoundDrawablesWithIntrinsicBounds(chevron(false), null, null, null)
-            compoundDrawablePadding = dp(6)
-            textSize = 15f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setTextColor(UiTheme.ACCENT)
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            minHeight = dp(40)
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                open = !open
-                section.visibility =
-                    if (open) android.view.View.VISIBLE else android.view.View.GONE
-                setCompoundDrawablesWithIntrinsicBounds(chevron(open), null, null, null)
-            }
-        }
-        root.addView(header)
-        root.addView(section)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -663,6 +607,11 @@ class MainActivity : Activity() {
                 this.pose = pose
                 pixel = 3
                 seasonTint = NowPackage.seasonTintArgb(LocalDate.now().monthValue)
+                // TalkBack: 이름과 탭 동작을 알린다(그림 자체는 장식).
+                contentDescription = "$name 캐릭터, 두 번 탭하면 반응해요"
+                importantForAccessibility =
+                    android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                isFocusable = true
             }
             stageViews.add(view)
             stage.addView(
@@ -746,8 +695,8 @@ class MainActivity : Activity() {
             setOnClickListener { startOverlay() }
         }
         stylePrimary(launchBtn)
-        launchBtn.minHeight = dp(42)
-        launchBtn.minimumHeight = dp(42)
+        launchBtn.minHeight = dp(48)
+        launchBtn.minimumHeight = dp(48)
         root.addView(launchBtn)
         val overlaySubRow = ChipFlowLayout(this)
         val permissionBtn = Button(this).apply {
@@ -794,7 +743,7 @@ class MainActivity : Activity() {
             toast = { toast(it) },
             onSocialLogin = { provider ->
                 startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(Auth.socialStartUrl(provider))),
+                    Intent(Intent.ACTION_VIEW, Uri.parse(Auth.socialStartUrl(this, provider))),
                 )
             },
             onLoggedIn = { user, recoveryCode ->
@@ -954,8 +903,15 @@ class MainActivity : Activity() {
         val usageBtn = Button(this).apply {
             text = "사용정보 접근 켜기"
             setOnClickListener {
-                runCatching { startActivity(UsageAccess.settingsIntent()) }
-                    .onFailure { toast("설정 화면을 열지 못했어요") }
+                // Play prominent disclosure: 설정으로 보내기 전에
+                // 무엇을 왜 읽는지 앱 안에서 먼저 설명하고 동의받는다.
+                PermissionDisclosure.show(
+                    this@MainActivity,
+                    PermissionDisclosure.Kind.USAGE_ACCESS,
+                ) {
+                    runCatching { startActivity(UsageAccess.settingsIntent()) }
+                        .onFailure { toast("설정 화면을 열지 못했어요") }
+                }
             }
         }
         styleSoft(usageBtn)
@@ -1520,6 +1476,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 // 라벨 아래 여백을 둬 글자 밑부분이 박스 경계에 붙지 않는다.
                 setPadding(dp(2), dp(5), dp(2), dp(5))
+                minimumHeight = dp(48)
                 isClickable = true
                 isFocusable = true
                 contentDescription = "$label 탭"
@@ -1597,17 +1554,6 @@ class MainActivity : Activity() {
             awayMinutes = Prefs.awayMinutes(this),
         )
     }
-
-    private fun poseForPresence(presence: String): Pose = when (presence) {
-        PresenceJudge.AWAY -> Pose.DOZE
-        PresenceJudge.OFFLINE -> Pose.SLEEP
-        else -> Pose.IDLE
-    }
-
-    private fun myVariantLabel(): String =
-        Prefs.appliedCustom(this)?.art?.name
-            ?: PixelData.variantLabels[Prefs.myVariant(this)]
-            ?: Prefs.myVariant(this)
 
     private fun paintEmojiButtonsMain() {
         val cur = Prefs.statusEmoji(this)
@@ -1707,58 +1653,6 @@ class MainActivity : Activity() {
             view.customArt = applied?.art
             view.invalidate()
         }
-    }
-
-    /**
-     * 로그인 직후 서버 캐릭터 상태를 로컬에 맞춘다(백그라운드 스레드).
-     * 서버에 적용 중인 자체 캐릭터가 있으면 그걸 쓰고, 없는데 로컬에만
-     * 있으면 다시 적용을 시도한다(숨김·삭제됐으면 프리셋으로 돌아간다).
-     * 둘 다 없으면 로컬 프리셋을 서버에 올린다. 프리셋을 무조건 올리면
-     * 서버의 자체 캐릭터 적용이 지워지므로 순서가 중요하다.
-     */
-    private fun adoptServerCharacter(user: Auth.User) {
-        val server = user.customCharacter
-        val local = Prefs.appliedCustom(this)
-        when {
-            server != null -> Prefs.setAppliedCustom(this, server)
-            local != null -> {
-                runCatching {
-                    Auth.applyCustomCharacter(this, local.source, local.id)
-                }.onSuccess { Prefs.setAppliedCustom(this, it) }
-                    .onFailure {
-                        Prefs.setAppliedCustom(this, null)
-                        runCatching {
-                            Auth.updateMyCharacter(
-                                this, Prefs.myVariant(this), Prefs.myBodyColor(this),
-                            )
-                        }
-                    }
-            }
-            else -> runCatching {
-                Auth.updateMyCharacter(
-                    this, Prefs.myVariant(this), Prefs.myBodyColor(this),
-                )
-            }
-        }
-    }
-
-    private fun timeText(ms: Long): String =
-        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
-            .format(DateTimeFormatter.ofPattern("HH:mm"))
-
-    /** 오늘 기록 한 줄. 캠페인 OFF·가림 모드에서는 숫자를 내지 않는다. */
-    private fun todaySummaryText(): String {
-        if (!Prefs.campaignOn(this)) {
-            return "감연 캠페인이 꺼져 있어요"
-        }
-        if (Prefs.coverMode(this)) return "가림 모드라 숫자를 숨겼어요"
-        val now = System.currentTimeMillis()
-        val records = Prefs.quitRecords(this)
-        val today = QuitDomain.todayCount(records, now, ZoneId.systemDefault())
-            ?: return "오늘 아직 기록이 없어요"
-        val last = QuitDomain.lastPlusToday(records, now, ZoneId.systemDefault())
-        return "오늘 ${today}개비" +
-            (last?.let { " · 마지막 ${timeText(it)}" } ?: "")
     }
 
     private fun paintMyChar(view: CharacterView?) {
@@ -2223,8 +2117,8 @@ class MainActivity : Activity() {
             setOnClickListener { onRecordPlus() }
         }
         stylePrimary(plusBtn)
-        plusBtn.minHeight = dp(44)
-        plusBtn.minimumHeight = dp(44)
+        plusBtn.minHeight = dp(48)
+        plusBtn.minimumHeight = dp(48)
         recordPlusBtn = plusBtn
         val minusBtn = Button(this).apply {
             text = "-1  잘못 눌렀을 때"
@@ -2232,8 +2126,8 @@ class MainActivity : Activity() {
             setOnClickListener { onRecordMinus() }
         }
         styleSoft(minusBtn)
-        minusBtn.minHeight = dp(44)
-        minusBtn.minimumHeight = dp(44)
+        minusBtn.minHeight = dp(48)
+        minusBtn.minimumHeight = dp(48)
         recordMinusBtn = minusBtn
         plusRow.addView(plusBtn)
         plusRow.addView(minusBtn)
@@ -2405,25 +2299,6 @@ class MainActivity : Activity() {
 
     // ---------- 계정 · 그룹 ----------
 
-    /** 가입 직후 복구 코드를 보여준다. 복사해 보관하게 한다. */
-    private fun showRecoveryCodeDialog(code: String) {
-        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
-            .setTitle("복구 코드를 보관해 주세요")
-            .setMessage(
-                "복구 코드: $code\n\n비밀번호를 잊었을 때 이 코드로 " +
-                    "재설정할 수 있어요. 안전한 곳에 보관해 주세요.",
-            )
-            .setPositiveButton("복사") { _, _ ->
-                getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(
-                        android.content.ClipData.newPlainText("UnM 복구 코드", code),
-                    )
-                toast("복구 코드를 복사했어요")
-            }
-            .setNegativeButton("닫기", null)
-            .show().also { wrapDialogTitle(it) }
-    }
-
     /**
      * 계정 삭제 확인(맨 아래 버튼). 이메일 계정은 비밀번호 재확인,
      * 소셜 계정은 확인 다이얼로그로 삭제한다.
@@ -2481,7 +2356,7 @@ class MainActivity : Activity() {
 
     /** 로그아웃: 프로필 계정 칸 버튼이 쓴다. */
     private fun doLogout() {
-        Prefs.clearGroupCache(this)
+        Prefs.clearServerDerivedData(this)
         currentGroups = emptyList()
         renderGroups()
         refreshOverlay()
@@ -2555,27 +2430,10 @@ class MainActivity : Activity() {
         paintCustomSection()
     }
 
-    /**
-     * 내 캐릭터 종류·색(프리셋)을 서버에 동기화한다(로그인 중일 때만, 실패는 조용히).
-     * 자체 캐릭터 적용 중에는 프리셋을 보내지 않는다(서버 적용이 지워진다).
-     * 프리셋으로 돌아갈 때는 호출 전에 적용을 먼저 지운다.
-     */
-    private fun syncMyCharacter() {
-        if (Auth.loadUser(this) == null) return
-        if (Prefs.appliedCustom(this) != null) return
-        Prefs.touchMyCharacterChanged(this)
-        val variant = Prefs.myVariant(this)
-        val color = Prefs.myBodyColor(this)
-        Thread { runCatching { Auth.updateMyCharacter(this, variant, color) } }.start()
-    }
-
     // ---------- 그룹 낙관적 업데이트 ----------
     // 클릭 즉시 currentGroups·캐시·오버레이에 반영하고 서버 응답을 기다리지
     // 않는다. 성공하면 재조회(refreshGroups) 없이 로컬 상태가 그대로 확정되고,
     // 실패하면 해당 변경만 되돌린다(그사이의 다른 변경은 건드리지 않는다).
-
-    private fun isPendingGroup(group: MorakGroup): Boolean =
-        group.id.startsWith(PENDING_GROUP_PREFIX)
 
     /** 로컬 그룹 목록을 확정 반영한다. 임시 그룹은 캐시에 저장하지 않는다. */
     private fun applyGroupsLocally(
@@ -2619,17 +2477,6 @@ class MainActivity : Activity() {
             },
         )
     }
-
-    private fun myMemberSnapshot(me: Auth.User, role: String) = GroupMember(
-        id = me.id,
-        name = Prefs.myName(this),
-        role = role,
-        characterVariant = Prefs.myVariant(this),
-        characterColor = Prefs.myBodyColor(this),
-        presence = "online",
-        activityShare = Prefs.shareActivity(this),
-        customCharacter = Prefs.appliedCustom(this),
-    )
 
     private fun buildGroupUi(root: LinearLayout) {
         val groupTitle = TextView(this).apply {
@@ -2684,7 +2531,7 @@ class MainActivity : Activity() {
         val createEdit = EditText(this).apply {
             hint = "새 그룹 이름"
             setSingleLine(true)
-            minHeight = dp(40)
+            minHeight = dp(48)
         }
         createRow.addView(
             createEdit,
@@ -2803,7 +2650,7 @@ class MainActivity : Activity() {
         val joinEdit = EditText(this).apply {
             hint = "그룹코드"
             setSingleLine(true)
-            minHeight = dp(40)
+            minHeight = dp(48)
         }
         joinRow.addView(
             joinEdit,
@@ -3061,7 +2908,7 @@ class MainActivity : Activity() {
                 alpha = if (pending) 0.4f else 1f
                 setOnClickListener { showGroupMenu(group, myId, isOwner) }
             },
-            LinearLayout.LayoutParams(dp(40), dp(40))
+            LinearLayout.LayoutParams(dp(48), dp(48))
                 .apply { setMargins(dp(8), 0, 0, 0) },
         )
         card.addView(headerRow)
@@ -3150,7 +2997,7 @@ class MainActivity : Activity() {
             textSize = 14f
             isChecked = group.visible
             isEnabled = !pending
-            minHeight = dp(40)
+            minHeight = dp(48)
             setPadding(0, dp(4), 0, dp(2))
         }
         visibleSwitch.setOnCheckedChangeListener { _, want ->
@@ -3333,29 +3180,6 @@ class MainActivity : Activity() {
             .show().also { wrapDialogTitle(it) }
     }
 
-    /** 긴 그룹명·닉네임이 다이얼로그 제목에서 …로 잘리지 않게 줄바꿈한다. */
-    private fun wrapDialogTitle(dialog: android.app.AlertDialog) {
-        dialog.findViewById<TextView>(android.R.id.title)?.apply {
-            setSingleLine(false)
-            ellipsize = null
-            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        }
-        dialog.findViewById<TextView>(android.R.id.message)?.apply {
-            setSingleLine(false)
-            ellipsize = null
-            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        }
-    }
-
-    private fun confirmDialog(title: String, message: String, action: () -> Unit) {
-        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton("확인") { _, _ -> action() }
-            .setNegativeButton("취소", null)
-            .show().also { wrapDialogTitle(it) }
-    }
-
     private fun renameGroupDialog(group: MorakGroup) {
         val edit = EditText(this).apply {
             setText(group.name)
@@ -3392,56 +3216,6 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("취소", null)
             .show().also { wrapDialogTitle(it) }
-    }
-
-    /** 생성 직후 그룹코드를 보여준다. 이후에는 카드 행에서 복사한다. */
-    private fun showInviteCode(groupName: String, code: String) {
-        android.app.AlertDialog.Builder(this, UiTheme.dialogThemeRes())
-            .setTitle("3단계 · 그룹코드를 친구에게 보내요")
-            .setMessage(
-                "\"$groupName\" 그룹코드\n$code\n\n" +
-                    "공유·복사해서 친구에게 보내 주세요. 친구가 로그인한 뒤 " +
-                    "그룹 화면의 \"그룹코드로 가입하기\"에 입력하면 옆자리에 앉아요.\n\n" +
-                    "그룹은 본인 포함 최대 ${GroupLogic.CAPACITY}명이라 " +
-                    "최대 ${GroupLogic.MAX_INVITEES}명까지 초대할 수 있어요. " +
-                    "코드는 바뀌지 않아 그룹 카드에서 언제든 다시 복사할 수 있어요.",
-            )
-            .setPositiveButton("공유") { _, _ ->
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(
-                        Intent.EXTRA_TEXT,
-                        "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
-                            "앱에서 로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
-                            "이 코드를 입력해 주세요.",
-                    )
-                }
-                startActivity(Intent.createChooser(intent, "그룹코드 공유"))
-            }
-            .setNeutralButton("복사") { _, _ ->
-                val clip = android.content.ClipData.newPlainText(
-                    "UnM 그룹코드",
-                    "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
-                        "앱에서 로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
-                        "이 코드를 입력해 주세요.",
-                )
-                getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(clip)
-                toast("그룹코드와 안내 문구를 복사했어요")
-            }
-            .setNegativeButton("닫기", null)
-            .show().also { wrapDialogTitle(it) }
-    }
-
-    /** 오버레이가 떠 있으면 이름·캐릭터·크기 변경을 바로 반영한다. */
-    private fun refreshOverlay() {
-        if (!OverlayService.isRunning) return
-        runCatching {
-            startService(
-                Intent(this, OverlayService::class.java)
-                    .setAction(OverlayService.ACTION_REFRESH),
-            )
-        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -3494,18 +3268,6 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    private fun requestOverlayPermission() {
-        if (Settings.canDrawOverlays(this)) {
-            toast("이미 허용돼 있어요")
-            return
-        }
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$packageName"),
-        )
-        startActivity(intent)
-    }
-
     private fun startOverlay() {
         if (!Settings.canDrawOverlays(this)) {
             toast("먼저 \"다른 앱 위에 표시\" 권한을 허용해 주세요")
@@ -3520,22 +3282,6 @@ class MainActivity : Activity() {
         else startService(intent)
         toast("캐릭터가 떴어요. 홈으로 나가 보세요")
     }
-
-    /** 앱 밖 알림을 켤 때 알림 권한을 요청한다(안드로이드 13+). */
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                REQUEST_NOTIFICATIONS,
-            )
-        }
-    }
-
-    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
         /** 오버레이 설정의 그룹 카드에서 그룹 탭으로 바로 이동할 때 쓴다. */
@@ -3552,8 +3298,5 @@ class MainActivity : Activity() {
         private const val TAB_PROFILE = 4
         /** 도트 에디터·캐릭터 공유 화면 요청 코드. */
         private const val REQUEST_CHARACTER = 42
-        private const val REQUEST_NOTIFICATIONS = 43
-        /** 생성 응답 전 임시 그룹 id 접두사. 캐시·서버에는 저장하지 않는다. */
-        private const val PENDING_GROUP_PREFIX = "__pending_group__"
     }
 }

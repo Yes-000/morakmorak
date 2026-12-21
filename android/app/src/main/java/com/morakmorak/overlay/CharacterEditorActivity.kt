@@ -444,7 +444,7 @@ class CharacterEditorActivity : Activity() {
                 }
                 row.addView(
                     swatch,
-                    LinearLayout.LayoutParams(0, dp(36), 1f)
+                    LinearLayout.LayoutParams(0, dp(48), 1f)
                         .apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
                 )
             }
@@ -452,7 +452,7 @@ class CharacterEditorActivity : Activity() {
             repeat(8 - chunk.size) {
                 row.addView(
                     TextView(this),
-                    LinearLayout.LayoutParams(0, dp(36), 1f)
+                    LinearLayout.LayoutParams(0, dp(48), 1f)
                         .apply { setMargins(dp(4), dp(4), dp(4), dp(4)) },
                 )
             }

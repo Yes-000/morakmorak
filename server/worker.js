@@ -2,7 +2,8 @@
 //
 // 보안 원칙
 // - 비밀번호: PBKDF2-SHA256 100,000회(Workers WebCrypto 상한) + 사용자별 salt
-//   + 서버 시크릿 PEPPER. 평문/원문 토큰은 DB에 저장하지 않는다(해시만).
+//   + 서버 시크릿 PEPPER. 해시 포맷 v2(반복횟수 포함), 구 해시는 로그인 시 업그레이드.
+//   평문/원문 토큰은 DB에 저장하지 않는다(해시만). IP/이메일 제한 키도 PEPPER 해시다.
 // - 세션: 32바이트 무작위 토큰, DB에는 SHA-256 해시, 30일 만료, 로그아웃 시 폐기.
 // - 모든 SQL은 파라미터 바인딩(?). 문자열 결합 쿼리 없음 → SQL 인젝션 차단.
 // - 인증은 Authorization: Bearer(앱/데스크톱) 또는 httpOnly 세션 쿠키(웹).
@@ -61,9 +62,17 @@
 // - 채팅 도배 방지: 사용자별 10초 8개/분당 30개(인메모리) + 같은 대상에게
 //   5초 안 같은 본문 중복 차단 + DB 행 기준 분당 30행. 429에는
 //   Retry-After 헤더와 retryAfterSeconds/message 안내를 함께 준다.
-// - 한도/제한값은 파일 상단 CONFIG 객체에 모았다(유료 전환 시 값만 변경).
+// - 한도/제한값은 lib/config.js의 CONFIG 객체에 모았다(유료 전환 시 값만 변경).
 // - 공개 응답(health/providers/app-config/notices)만 짧은 캐시 헤더를
 //   주고, 개인 응답과 첨부 다운로드는 no-store를 유지한다.
+// - 메일 발송은 계정/이메일 해시/IP/전역 일일 상한을 모두 통과해야 한다.
+// - 강퇴한 사용자는 group_bans로 재가입이 막히고 방장만 해제할 수 있다.
+// - OAuth 교환코드는 클라이언트 PKCE challenge로 기기에 바인딩할 수 있다.
+// - 채팅 등 이벤트는 clientRequestId 멱등 키로 재시도 중복을 막는다.
+// - 첨부 이미지는 저장 전에 EXIF 등 메타데이터를 서버에서 제거한다.
+// - 관리자 변경 작업은 최근 인증(15분)/비밀번호 재인증이 필요하고
+//   감사 로그를 작업 전에 기록한다. 세션은 기기별 목록/폐기가 가능하다.
+// - CORS localhost는 env ALLOW_LOCALHOST_ORIGINS=1일 때만 열린다.
 // - 오류 응답에 내부 정보(스택/SQL)를 넣지 않는다.
 //
 // 환경변수/시크릿 (wrangler secret 또는 대시보드):
@@ -82,227 +91,100 @@
 //   MAIL_APP_URL         선택. 메일 링크 기준 주소(기본 https://morakmorak.pages.dev)
 //   BACKUP_ENCRYPTION_KEY 선택. 백업 암호화 전용 키. 없으면 PEPPER에서 유도.
 //                        바꾸면 기존 백업을 복호화할 수 없으니 교체 시 주의.
+//   ALLOW_LOCALHOST_ORIGINS 선택. '1'이면 localhost CORS/복귀 주소 허용(개발용).
+//   EXTRA_ALLOWED_ORIGINS 선택. 쉼표 구분 추가 https Origin.
+//   OAUTH_REQUIRE_DEVICE_CHALLENGE 선택. '1'이면 기기 바인딩 없는 OAuth 거부.
+//   MAIL_DAILY_LIMIT     선택. 메일 전역 일일 상한(기본 250).
 //   PROXY_SECRET         선택. Pages /api 프록시가 원본 IP를 서명해 넘길 때
 //                        쓰는 공유 비밀. 없으면 프록시 경유 요청의 IP 속도
 //                        제한이 프록시 IP 기준으로 뭉칠 수 있다(OPS.md).
 // 바인딩: DB (D1)
 
-// ---------- 한도/제한값 CONFIG ----------
-// 무료 티어 보호용 상한을 한곳에 모았다. 유료 전환 시 이 객체의 값만
-// 올리면 된다(코드 곳곳의 매직 넘버를 찾지 않는다). 아래 개별 상수는
-// 기존 코드가 쓰는 이름이라 CONFIG 값을 가리키는 별칭으로만 남긴다.
-export const CONFIG = Object.freeze({
-  // Cloudflare 무료 티어 한도(어드민 사용량 표시·경고 임계 기준).
-  // usage-check.mjs의 LIMITS와 같은 값이어야 한다.
-  freeTier: Object.freeze({
-    workersRequestsPerDay: 100_000,
-    d1RowsReadPerDay: 5_000_000,
-    d1RowsWrittenPerDay: 100_000,
-    d1StorageBytes: 5 * 1024 * 1024 * 1024,
-    warnRatio: 0.7,
-    criticalRatio: 0.9,
-  }),
-  sessionTtlMs: 30 * 24 * 3600 * 1000,
-  emailVerifyTtlMs: 24 * 3600 * 1000,
-  emailResetTtlMs: 3600 * 1000,
-  // 메일 발송 남용 방지: 같은 이메일+IP에서 1시간에 3회까지만 실제 발송.
-  // 초과해도 응답은 같은 202라 계정 존재/제한 여부를 드러내지 않는다.
-  mailSendMaxPerHour: 3,
-  mailSendTimeoutMs: 5000,
-  mailSendRetries: 1, // 일시 오류(네트워크/5xx)만 1회 재시도, 4xx는 재시도 없음
-  mailRetryAfterSeconds: 60, // 발송 실패 안내 문구의 재시도 간격
-  oauthStateTtlMs: 10 * 60 * 1000,
-  exchangeTtlMs: 2 * 60 * 1000,
-  pbkdf2Iterations: 100_000, // Workers WebCrypto 상한
-  loginMaxFails: 10,
-  loginWindowMs: 15 * 60 * 1000,
-  maxBodyBytes: 256 * 1024,
-  // IP 기준 분당 요청 상한(인메모리, isolate 단위 완화책)
-  ipRateAuthPerMinute: 30,
-  ipRateGeneralPerMinute: 240,
-  // 채팅 도배 방지(사용자별, 인메모리 슬라이딩 윈도).
-  // 같은 대상에게 짧은 시간 안 같은 본문 재전송은 중복으로 막는다.
-  chatBurstMax: 8,
-  chatBurstWindowMs: 10_000,
-  chatPerMinuteMax: 30,
-  chatDuplicateWindowMs: 5_000,
-  // 이벤트 행 기준 분당 상한(DB 카운트, 그룹 fan-out 행 포함). 직접/그룹 공유.
-  eventRowsPerMinuteMax: 30,
-  friendRequestsPerDayMax: 20,
-  // presence heartbeat 쓰기 간격: online 판정(15분)보다 충분히 짧게 유지
-  presenceWriteIntervalMs: 300_000,
-  activityDayWriteIntervalMs: 3600_000,
-  // 그룹 규칙: 정원 5명(방장 포함), 화면 표시 그룹 사용자당 최대 2개,
-  // 전체 멤버십 상한 20, 그룹코드는 고정(만료 없음).
-  groupCapacity: 5,
-  groupVisibleLimit: 2,
-  groupMembershipLimit: 20,
-  groupJoinAttemptsPerDay: 20,
-  groupCreatesPerDay: 5,
-  // 그룹코드 추측 방지: 실패만 센다(성공/이미 멤버/정원 초과는 코드가 맞은
-  // 경우라 세지 않음). 사용자+IP는 10회, 같은 IP의 다계정 공격은 IP 단독
-  // 30회에서 15분 창 동안 잠근다. 사무실 공유 IP의 정상 오타로는 닿기 어려운 값.
-  groupJoinFailMax: 10,
-  groupJoinIpFailMax: 30,
-  groupJoinFailWindowMs: 15 * 60 * 1000,
-  groupCreateDedupeWindowMs: 10_000,
-  // 자체 캐릭터: 공유판 등록만 심사 대상이라 하루/총량 상한이 있다.
-  customPaletteMax: 36,
-  sharedCharacterDailyLimit: 5,   // 24시간 창, 삭제한 등록도 포함(우회 방지)
-  sharedCharacterTotalLimit: 30,  // 삭제되지 않은 공유 캐릭터 상한
-  myCustomCharacterLimit: 50,     // 내 복사본 상한
-  characterFavoriteLimit: 100,
-  characterReportAutoHide: 5,     // 서로 다른 신고자 누적 시 자동 숨김
-  characterListMaxLimit: 50,
-  // 파일 첨부 상한 (D1 무료 티어 보호). D1 행/BLOB 상한이 2,000,000바이트라
-  // 메타데이터 행 오버헤드를 빼고 1,990,000바이트까지만 받는다(약 2MB).
-  attachmentMaxBytes: 1_990_000,
-  attachmentUserMaxBytes: 20 * 1024 * 1024,
-  attachmentUserMaxCount: 30,
-  attachmentTtlMs: 30 * 24 * 3600 * 1000,
-  // 공개(개인정보 없음) 응답 캐시. 개인 응답은 no-store 유지.
-  cacheHealthSeconds: 5,
-  cacheProvidersSeconds: 60,
-  cacheProvidersSharedSeconds: 300,
-  cacheNoticeSeconds: 30,
-  cacheNoticeSharedSeconds: 60,
-  // 만료 데이터 정리: 한 번에 지우는 행 수와 테이블당 최대 배치.
-  // 백로그가 커도 하루 쓰기 한도를 정리 작업이 다 먹지 않게 나눠 지운다.
-  cleanupBatchRows: 5_000,
-  cleanupMaxBatchesPerTable: 10,
-  retentionCountsDays: 30,
-  retentionBallGrowDays: 7,
-  retentionChatFileDays: 30,
-  retentionActivityDays: 180,
-  retentionDeletedCharacterDays: 30,
-  retentionResolvedReportDays: 180,
-});
+// 순수 유틸/상수는 lib/ 모듈로 분리했다(동작 변경 없음).
+// 배포(deploy.mjs)는 worker.js와 lib/*.js를 다중 모듈로 함께 올린다.
+import {
+  CONFIG,
+  SESSION_TTL_MS,
+  EMAIL_VERIFY_TTL_MS,
+  EMAIL_RESET_TTL_MS,
+  BACKUP_CIPHER_PREFIX,
+  OAUTH_STATE_TTL_MS,
+  EXCHANGE_TTL_MS,
+  LOGIN_MAX_FAILS,
+  LOGIN_WINDOW_MS,
+  MAX_BODY_BYTES,
+  GROUP_CAPACITY,
+  GROUP_VISIBLE_LIMIT,
+  GROUP_MEMBERSHIP_LIMIT,
+  GROUP_JOIN_ATTEMPTS_PER_DAY,
+  GROUP_CREATES_PER_DAY,
+  GROUP_JOIN_FAIL_MAX,
+  GROUP_JOIN_IP_FAIL_MAX,
+  GROUP_JOIN_FAIL_WINDOW_MS,
+  GROUP_CREATE_DEDUPE_WINDOW_MS,
+  CLIENT_REQUEST_ID_RE,
+  CHARACTER_VARIANTS,
+  CHARACTER_COLOR_RE,
+  CUSTOM_CHARACTER_SIZES,
+  CUSTOM_PALETTE_MAX,
+  CUSTOM_PIXEL_ALPHABET,
+  SHARED_CHARACTER_DAILY_LIMIT,
+  SHARED_CHARACTER_TOTAL_LIMIT,
+  MY_CUSTOM_CHARACTER_LIMIT,
+  CHARACTER_FAVORITE_LIMIT,
+  CHARACTER_REPORT_AUTO_HIDE,
+  CHARACTER_LIST_MAX_LIMIT,
+  ATTACHMENT_MAX_BYTES,
+  ATTACHMENT_USER_MAX_BYTES,
+  ATTACHMENT_USER_MAX_COUNT,
+  ATTACHMENT_TTL_MS,
+  allowedOrigins,
+  allowedRedirects,
+  ACTIVITY_DETAIL_NOTICE,
+} from './lib/config.js';
+import {
+  enc,
+  b64url,
+  randomToken,
+  sha256Hex,
+  timingSafeEqual,
+  hashPassword,
+  verifyPassword,
+  needsPasswordUpgrade,
+  newRecoveryCode,
+  recoveryHash,
+  encryptBackup,
+  decryptBackup,
+} from './lib/crypto.js';
+import {
+  sessionCookieHeader,
+  clearSessionCookieHeader,
+  requestToken,
+  sessionResponse,
+  securityHeaders,
+  isAllowedOrigin,
+  originValue,
+  json,
+  fail,
+  fail429,
+} from './lib/http.js';
+import { rateLimited, secondsToNextMinute, chatRateCheck } from './lib/rate-limit.js';
+import {
+  validEmail,
+  validPassword,
+  FORBIDDEN_TEXT_RE,
+  validName,
+  cleanName,
+  validActivityText,
+  validDetailUrl,
+  validGroupName,
+  cleanGroupName,
+} from './lib/validate.js';
+import { sanitizeFileName, attachmentContentOk, parseRangeHeader, attachmentMeta, stripImageMetadata } from './lib/attachment-files.js';
+import { renderCharacterPngDataUrl } from './lib/character-png.js';
 
-const SESSION_TTL_MS = CONFIG.sessionTtlMs;
-const SESSION_COOKIE = 'unm_session';
-const EMAIL_VERIFY_TTL_MS = CONFIG.emailVerifyTtlMs;
-const EMAIL_RESET_TTL_MS = CONFIG.emailResetTtlMs;
-const MAIL_SEND_MAX_PER_HOUR = CONFIG.mailSendMaxPerHour;
-const BACKUP_CIPHER_PREFIX = 'enc:v1:';
-const OAUTH_STATE_TTL_MS = CONFIG.oauthStateTtlMs;
-const EXCHANGE_TTL_MS = CONFIG.exchangeTtlMs;
-const PBKDF2_ITERATIONS = CONFIG.pbkdf2Iterations;
-const LOGIN_MAX_FAILS = CONFIG.loginMaxFails;
-const LOGIN_WINDOW_MS = CONFIG.loginWindowMs;
-const MAX_BODY_BYTES = CONFIG.maxBodyBytes;
-const GROUP_CAPACITY = CONFIG.groupCapacity;
-const GROUP_VISIBLE_LIMIT = CONFIG.groupVisibleLimit;
-const GROUP_MEMBERSHIP_LIMIT = CONFIG.groupMembershipLimit;
-const GROUP_JOIN_ATTEMPTS_PER_DAY = CONFIG.groupJoinAttemptsPerDay;
-const GROUP_CREATES_PER_DAY = CONFIG.groupCreatesPerDay;
-const GROUP_JOIN_FAIL_MAX = CONFIG.groupJoinFailMax;
-const GROUP_JOIN_IP_FAIL_MAX = CONFIG.groupJoinIpFailMax;
-const GROUP_JOIN_FAIL_WINDOW_MS = CONFIG.groupJoinFailWindowMs;
-// 그룹 생성 멱등성: 렉으로 인한 중복 클릭/재시도가 그룹을 여러 개 만들지 않게 한다.
-// - clientRequestId(생성 의도 1건당 클라이언트가 발급하는 키)가 있으면
-//   같은 사용자+같은 키 재요청은 기존 그룹을 반환한다(기간 제한 없음).
-// - 키가 없는 구버전 클라이언트는 10초 안에 본인이 만든 동명 그룹이 있으면
-//   그 그룹을 반환한다. 의도적인 동명 그룹 2개째를 10초 안에 만드는 경우는
-//   사실상 없고, 키를 보내는 클라이언트는 키가 다르면 동명이라도 새로 만든다.
-const GROUP_CREATE_DEDUPE_WINDOW_MS = CONFIG.groupCreateDedupeWindowMs;
-const CLIENT_REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const CHARACTER_VARIANTS = new Set([
-  'cushion', 'tteok', 'sprout', 'cloud', 'bun', 'pudding', 'potato', 'chestnut', 'fishbread', 'hotteok', 'yakgwa', 'macaron', 'donut', 'cupcake', 'jelly', 'cottoncandy',
-]);
-const CHARACTER_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
-// 자체 캐릭터 규칙: 그리드 14/28/56 중 선택, 팔레트 최대 36색(#RRGGBB),
-// 픽셀은 길이 size*size 문자열로 '.'=투명, '0'-'9','a'-'z'가 팔레트 인덱스 0-35.
-const CUSTOM_CHARACTER_SIZES = new Set([14, 28, 56]);
-const CUSTOM_PALETTE_MAX = CONFIG.customPaletteMax;
-const CUSTOM_PIXEL_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
-const SHARED_CHARACTER_DAILY_LIMIT = CONFIG.sharedCharacterDailyLimit;
-const SHARED_CHARACTER_TOTAL_LIMIT = CONFIG.sharedCharacterTotalLimit;
-const MY_CUSTOM_CHARACTER_LIMIT = CONFIG.myCustomCharacterLimit;
-const CHARACTER_FAVORITE_LIMIT = CONFIG.characterFavoriteLimit;
-const CHARACTER_REPORT_AUTO_HIDE = CONFIG.characterReportAutoHide;
-const CHARACTER_LIST_MAX_LIMIT = CONFIG.characterListMaxLimit;
-const ATTACHMENT_MAX_BYTES = CONFIG.attachmentMaxBytes;
-const ATTACHMENT_USER_MAX_BYTES = CONFIG.attachmentUserMaxBytes;
-const ATTACHMENT_USER_MAX_COUNT = CONFIG.attachmentUserMaxCount;
-const ATTACHMENT_TTL_MS = CONFIG.attachmentTtlMs;
-const ALLOWED_ORIGINS = new Set([
-  'https://morakmorak.pages.dev',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-]);
-// 소셜 로그인 후 복귀 주소 allowlist (오픈 리다이렉트 차단)
-const ALLOWED_REDIRECTS = [
-  'https://morakmorak.pages.dev/auth-callback',
-  'morakmorak://auth',
-  'http://localhost:5173/auth-callback',
-];
-
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-function b64url(bytes) {
-  let s = '';
-  const arr = new Uint8Array(bytes);
-  for (let i = 0; i < arr.length; i += 0x8000) {
-    s += String.fromCharCode.apply(null, arr.subarray(i, i + 0x8000));
-  }
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-function fromB64url(str) {
-  const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
-  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-}
-function randomToken(bytes = 32) {
-  return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
-}
-async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-256', enc.encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-function timingSafeEqual(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-async function hashPassword(password, pepper, saltB64) {
-  const salt = saltB64 ? fromB64url(saltB64) : crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey(
-    'raw', enc.encode(password + '\0' + pepper), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS }, key, 256);
-  return `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${b64url(salt)}$${b64url(bits)}`;
-}
-async function verifyPassword(password, pepper, stored) {
-  if (!stored) return false;
-  const parts = stored.split('$');
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2-sha256') return false;
-  const candidate = await hashPassword(password, pepper, parts[2]);
-  return timingSafeEqual(candidate, stored);
-}
-
-// 복구 코드: 헷갈리는 문자(0/O, 1/I/L)를 뺀 20자(약 99비트)를 4자씩 끊어
-// 보여준다. 저장은 정규화(하이픈/공백 제거, 대문자)한 값의 해시만.
-// 구버전 16자 코드도 정규화가 같아 그대로 동작한다.
-const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-function newRecoveryCode() {
-  let raw = '';
-  while (raw.length < 20) {
-    // 248=31*8 이상 바이트는 버려 모듈로 편향을 없앤다.
-    for (const b of crypto.getRandomValues(new Uint8Array(32))) {
-      if (b < 248 && raw.length < 20) raw += RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length];
-    }
-  }
-  return raw.replace(/(.{4})(?=.)/g, '$1-');
-}
-function normalizeRecoveryCode(v) {
-  return String(v).replace(/[\s-]/g, '').toUpperCase();
-}
-async function recoveryHash(code, pepper) {
-  return sha256Hex(normalizeRecoveryCode(code) + '\0' + pepper);
-}
+// 기존 공개 API 유지: CONFIG는 lib/config.js가 원본이다.
+export { CONFIG } from './lib/config.js';
 
 // ---------- 메일 (선택 연동, 없으면 복구 코드가 본선) ----------
 function mailConfigured(env) {
@@ -360,11 +242,82 @@ async function sendMail(env, to, subject, text) {
 // 메일 결과 안내: 클라이언트가 그대로 보여줄 수 있는 문구와 재시도 동선.
 // 계정 존재 여부를 드러내면 안 되는 경로(재설정 요청)에서는 이 객체를
 // 쓰지 않고 모두에게 같은 일반 안내만 돌려준다.
-function mailGuidance(status) {
+// PEPPER 해시 키: 이메일/IP/계정 식별자가 DB 키에 원문으로 남지 않는다.
+async function hashedKey(env, scope, ...parts) {
+  return sha256Hex([scope, ...parts].join('|') + '\0' + env.PEPPER);
+}
+// 메일 발송 제한 예약: 계정/이메일 해시/IP(시간당)+전역(일일) 상한을 모두
+// 통과해야 카운터를 올리고 발송을 허용한다. 하나라도 넘으면 아무것도
+// 올리지 않고 retryAfterSeconds만 돌려준다(호출부가 존재 비노출 유지).
+async function reserveMailSend(env, db, { accountId = null, email = null, ip = null, includeGlobal = true } = {}) {
+  const now = Date.now();
+  const hourMs = 3600_000;
+  const dayMs = 86400_000;
+  const globalLimitRaw = Number(env.MAIL_DAILY_LIMIT);
+  const globalLimit = Number.isInteger(globalLimitRaw) && globalLimitRaw > 0
+    ? globalLimitRaw : CONFIG.mailGlobalPerDay;
+  const scopes = [];
+  if (accountId) scopes.push({
+    key: await hashedKey(env, 'mail-account', accountId),
+    limit: CONFIG.mailPerAccountPerHour, windowMs: hourMs, windowStart: now,
+  });
+  if (email) scopes.push({
+    key: await hashedKey(env, 'mail-email', email),
+    limit: CONFIG.mailPerEmailPerHour, windowMs: hourMs, windowStart: now,
+  });
+  if (ip) scopes.push({
+    key: await hashedKey(env, 'mail-ip', ip),
+    limit: CONFIG.mailPerIpPerHour, windowMs: hourMs, windowStart: now,
+  });
+  if (includeGlobal) scopes.push({
+    key: await hashedKey(env, 'mail-global', new Date(now).toISOString().slice(0, 10)),
+    limit: globalLimit, windowMs: dayMs, windowStart: Math.floor(now / dayMs) * dayMs,
+  });
+  const rows = [];
+  for (const scope of scopes) {
+    const row = await db.prepare('SELECT count, window_start FROM login_attempts WHERE key = ?')
+      .bind(scope.key).first();
+    rows.push(row);
+    if (row && now - row.window_start < scope.windowMs && row.count >= scope.limit) {
+      return {
+        ok: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((row.window_start + scope.windowMs - now) / 1000)),
+      };
+    }
+  }
+  for (let i = 0; i < scopes.length; i++) {
+    const scope = scopes[i];
+    const row = rows[i];
+    if (!row || now - row.window_start >= scope.windowMs) {
+      await db.prepare(
+        'INSERT INTO login_attempts (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start')
+        .bind(scope.key, scope.windowStart).run();
+    } else {
+      const res = await db.prepare(
+        'UPDATE login_attempts SET count = count + 1 WHERE key = ? AND count < ?')
+        .bind(scope.key, scope.limit).run();
+      if (!res.meta || res.meta.changes === 0) {
+        return { ok: false, retryAfterSeconds: CONFIG.mailRetryAfterSeconds };
+      }
+    }
+  }
+  return { ok: true, retryAfterSeconds: null };
+}
+function mailGuidance(status, retryAfterSeconds) {
   if (status === 'sent') {
     return {
       sent: true, status,
       message: '메일을 보냈어요. 몇 분 안에 안 오면 스팸함을 확인해 주세요.',
+    };
+  }
+  if (status === 'rate_limited') {
+    return {
+      sent: false, status,
+      message: '메일 요청이 너무 잦아 잠시 발송을 멈췄어요. 안내된 시간이 지난 뒤 다시 시도해 주세요. ' +
+        '복구 코드가 있으면 메일 없이도 비밀번호를 재설정할 수 있어요.',
+      retryAfterSeconds: retryAfterSeconds ?? CONFIG.mailRetryAfterSeconds,
+      retry: { method: 'POST', path: '/auth/email-verification/request' },
+      alternative: 'recovery_code',
     };
   }
   if (status === 'not_configured') {
@@ -411,222 +364,32 @@ async function consumeEmailToken(db, token, purpose) {
   if (!row || row.expires_at < Date.now()) return null;
   return row.user_id;
 }
-// 반환: 'sent' | 'failed' | 'not_configured' (안내 문구 구분용)
-async function sendVerificationMail(env, db, user) {
-  if (!mailConfigured(env) || !user.email) return 'not_configured';
+// 반환: { status: 'sent'|'failed'|'not_configured'|'rate_limited', retryAfterSeconds }
+async function sendVerificationMail(env, db, user, ip = null) {
+  if (!mailConfigured(env) || !user.email) return { status: 'not_configured' };
+  const reserved = await reserveMailSend(env, db,
+    { accountId: user.id, email: user.email.trim().toLowerCase(), ip });
+  if (!reserved.ok) return { status: 'rate_limited', retryAfterSeconds: reserved.retryAfterSeconds };
   const token = await issueEmailToken(db, user.id, 'verify', EMAIL_VERIFY_TTL_MS);
   const link = `${mailAppUrl(env)}/?verify_token=${encodeURIComponent(token)}`;
   const sent = await sendMail(env, user.email, '[UnM] 이메일 인증을 완료해 주세요',
     `UnM 이메일 인증 링크예요. 24시간 안에 눌러 주세요.\n\n${link}\n\n본인이 가입한 게 아니면 무시해 주세요.`);
-  return sent ? 'sent' : 'failed';
+  return { status: sent ? 'sent' : 'failed' };
 }
-async function sendResetMail(env, db, user) {
-  if (!mailConfigured(env) || !user.email) return 'not_configured';
+async function sendResetMail(env, db, user, { ip = null, alreadyReserved = false } = {}) {
+  if (!mailConfigured(env) || !user.email) return { status: 'not_configured' };
+  if (!alreadyReserved) {
+    const reserved = await reserveMailSend(env, db,
+      { accountId: user.id, email: user.email.trim().toLowerCase(), ip });
+    if (!reserved.ok) return { status: 'rate_limited', retryAfterSeconds: reserved.retryAfterSeconds };
+  }
   const token = await issueEmailToken(db, user.id, 'reset', EMAIL_RESET_TTL_MS);
   const link = `${mailAppUrl(env)}/?reset_token=${encodeURIComponent(token)}`;
   const sent = await sendMail(env, user.email, '[UnM] 비밀번호 재설정 링크예요',
     `UnM 비밀번호 재설정 링크예요. 1시간 안에 눌러 새 비밀번호를 정해 주세요.\n\n${link}\n\n본인이 요청한 게 아니면 무시해 주세요. 비밀번호는 바뀌지 않아요.`);
-  return sent ? 'sent' : 'failed';
+  return { status: sent ? 'sent' : 'failed' };
 }
 
-// ---------- 기록 백업 암호화 (AES-256-GCM, 사용자 id를 AAD로 묶음) ----------
-async function backupKey(env) {
-  const material = env.BACKUP_ENCRYPTION_KEY || env.PEPPER;
-  const digest = await crypto.subtle.digest('SHA-256', enc.encode('unm-backup-v1\0' + material));
-  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
-}
-async function encryptBackup(env, userId, plain) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: enc.encode(userId) },
-    await backupKey(env), enc.encode(plain));
-  return BACKUP_CIPHER_PREFIX + b64url(iv) + ':' + b64url(ct);
-}
-// 암호문이 아니면 null(구버전 평문으로 취급). 복호화 실패도 null이라
-// 호출 쪽이 평문 마이그레이션과 키 교체 사고를 구분해야 한다.
-async function decryptBackup(env, userId, stored) {
-  if (!stored.startsWith(BACKUP_CIPHER_PREFIX)) return null;
-  const parts = stored.slice(BACKUP_CIPHER_PREFIX.length).split(':');
-  if (parts.length !== 2) return null;
-  try {
-    const pt = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: fromB64url(parts[0]), additionalData: enc.encode(userId) },
-      await backupKey(env), fromB64url(parts[1]));
-    return dec.decode(pt);
-  } catch { return null; }
-}
-
-// ---------- 웹 세션 쿠키 ----------
-function sessionCookieHeader(token) {
-  return `${SESSION_COOKIE}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; ` +
-    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
-}
-function clearSessionCookieHeader() {
-  return `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
-}
-function cookieToken(request) {
-  const raw = request.headers.get('Cookie') ?? '';
-  for (const part of raw.split(';')) {
-    const [name, ...rest] = part.trim().split('=');
-    if (name === SESSION_COOKIE) {
-      const value = rest.join('=').trim();
-      return value.length >= 20 && value.length <= 200 ? value : null;
-    }
-  }
-  return null;
-}
-// 쿠키 인증은 커스텀 헤더나 허용 Origin이 있을 때만 인정한다(CSRF 방지).
-// Bearer는 헤더 자체가 교차 사이트 폼으로 붙일 수 없어 그대로 인정한다.
-function requestToken(request, origin) {
-  const header = request.headers.get('Authorization') ?? '';
-  if (header.startsWith('Bearer ')) {
-    const token = header.slice(7).trim();
-    return token.length >= 20 && token.length <= 200 ? token : null;
-  }
-  if (request.headers.get('X-UnM-Client') || (origin && ALLOWED_ORIGINS.has(origin))) {
-    return cookieToken(request);
-  }
-  return null;
-}
-function wantsSessionCookie(request) {
-  return request.headers.get('X-Session-Cookie') === '1';
-}
-// 로그인 응답: 쿠키를 원하는 웹 클라이언트에게는 토큰 원문을 본문에 싣지
-// 않는다(JS가 읽을 수 있는 곳에 토큰이 남지 않게). 앱/데스크톱은 기존대로.
-function sessionResponse(status, token, user, origin, request, extra = {}) {
-  if (wantsSessionCookie(request)) {
-    return json(status, { user, ...extra }, origin,
-      { 'Set-Cookie': sessionCookieHeader(token) });
-  }
-  return json(status, { token, user, ...extra }, origin);
-}
-
-function securityHeaders(origin) {
-  const h = {
-    'Content-Type': 'application/json; charset=utf-8',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
-    'Referrer-Policy': 'no-referrer',
-    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
-    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-    'Cache-Control': 'no-store',
-  };
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
-    h['Access-Control-Allow-Origin'] = origin;
-    h['Vary'] = 'Origin';
-  }
-  return h;
-}
-function json(status, body, origin, extraHeaders) {
-  const headers = securityHeaders(origin);
-  if (extraHeaders) Object.assign(headers, extraHeaders);
-  return new Response(JSON.stringify(body), { status, headers });
-}
-function fail(status, code, origin) {
-  // 내부 정보 없는 고정 오류 코드만 반환
-  return json(status, { error: code }, origin);
-}
-// 429는 재시도 안내를 함께 준다: Retry-After 헤더 + 본문 retryAfterSeconds/
-// message. 클라이언트는 이 값으로 카운트다운/안내를 띄우면 된다.
-function fail429(origin, code, retryAfterSeconds, message) {
-  // 정확한 재시도 시각을 모르는 하루 상한 등은 retryAfterSeconds=null로
-  // 안내 문구만 준다(틀린 카운트다운을 주지 않는다).
-  if (!retryAfterSeconds) {
-    return json(429, {
-      error: code,
-      message: message ?? '요청이 너무 많아요. 잠시 뒤에 다시 시도해 주세요.',
-    }, origin);
-  }
-  const retry = Math.max(1, Math.ceil(retryAfterSeconds));
-  return json(429, {
-    error: code,
-    retryAfterSeconds: retry,
-    message: message ?? `요청이 너무 많아요. ${retry}초 뒤에 다시 시도해 주세요.`,
-  }, origin, { 'Retry-After': String(retry) });
-}
-
-// isolate 단위 속도 제한 (완화책. 분산 공격의 완전 차단은 아님)
-const rateBuckets = new Map();
-function rateLimited(ip, limitPerMinute, scope = 'general') {
-  const now = Date.now();
-  const windowStart = Math.floor(now / 60000);
-  // 인증/일반 버킷을 분리한다(일반 요청이 로그인 상한을 갉아먹지 않게).
-  const key = scope + ':' + ip + ':' + windowStart;
-  const count = (rateBuckets.get(key) ?? 0) + 1;
-  rateBuckets.set(key, count);
-  if (rateBuckets.size > 10000) {
-    // 전체를 비우면 공격자가 버킷을 리셋할 수 있어 지난 분 버킷만 지운다.
-    for (const k of rateBuckets.keys()) {
-      if (!k.endsWith(':' + windowStart)) rateBuckets.delete(k);
-    }
-  }
-  return count > limitPerMinute;
-}
-// 다음 분 창까지 남은 초(IP 제한 429 안내용)
-function secondsToNextMinute(now = Date.now()) {
-  return Math.max(1, Math.ceil((60000 - (now % 60000)) / 1000));
-}
-
-// 채팅 도배 방지(사용자별 인메모리 슬라이딩 윈도, isolate 단위 완화책이라
-// DB 행 기준 상한과 함께 쓴다). 본문 원문은 메모리에 남기지 않고 해시만 둔다.
-const chatSendLog = new Map(); // userId -> [전송 시각...] (최근 1분)
-const chatDuplicateLog = new Map(); // userId|대상|본문해시 -> 마지막 전송 시각
-function chatBodyHash(text) {
-  // FNV-1a 64비트 + 길이. 중복 판정 전용이라 암호학적 강도는 필요 없다.
-  let h = 0xcbf29ce484222325n;
-  for (let i = 0; i < text.length; i++) {
-    h ^= BigInt(text.charCodeAt(i));
-    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return text.length + ':' + h.toString(36);
-}
-// 통과하면 null, 막히면 {code, retryAfterSeconds, message}.
-// record=false면 검사만 한다(DB 행 제한까지 통과한 뒤 record=true로 다시
-// 불러 기록한다 — 전송되지 않은 메시지가 중복 기록에 남지 않게).
-function chatRateCheck(userId, targetKey, body, now = Date.now(), record = true) {
-  const normalized = String(body).trim().replace(/\s+/g, ' ');
-  const dupKey = userId + '|' + targetKey + '|' + chatBodyHash(normalized);
-  const lastDup = chatDuplicateLog.get(dupKey);
-  if (lastDup && now - lastDup < CONFIG.chatDuplicateWindowMs) {
-    const retry = (CONFIG.chatDuplicateWindowMs - (now - lastDup)) / 1000;
-    return {
-      code: 'duplicate_message', retryAfterSeconds: retry,
-      message: '같은 메시지를 너무 빨리 다시 보냈어요. 잠시 뒤에 보내 주세요.',
-    };
-  }
-  const log = (chatSendLog.get(userId) ?? []).filter((t) => now - t < 60_000);
-  const burst = log.filter((t) => now - t < CONFIG.chatBurstWindowMs);
-  if (burst.length >= CONFIG.chatBurstMax) {
-    const retry = (CONFIG.chatBurstWindowMs - (now - burst[0])) / 1000;
-    return {
-      code: 'chat_rate_limited', retryAfterSeconds: retry,
-      message: '메시지를 너무 빨리 보내고 있어요. 잠시 뒤에 다시 보내 주세요.',
-    };
-  }
-  if (log.length >= CONFIG.chatPerMinuteMax) {
-    const retry = (60_000 - (now - log[0])) / 1000;
-    return {
-      code: 'chat_rate_limited', retryAfterSeconds: retry,
-      message: '1분에 보낼 수 있는 메시지를 넘었어요. 잠시 뒤에 다시 보내 주세요.',
-    };
-  }
-  if (!record) return null;
-  log.push(now);
-  chatSendLog.set(userId, log);
-  chatDuplicateLog.set(dupKey, now);
-  // 오래된 항목 정리(맵이 무한히 크지 않게, 가끔만)
-  if (chatDuplicateLog.size > 10000) {
-    for (const [k, t] of chatDuplicateLog) {
-      if (now - t >= CONFIG.chatDuplicateWindowMs) chatDuplicateLog.delete(k);
-    }
-  }
-  if (chatSendLog.size > 10000) {
-    for (const [k, times] of chatSendLog) {
-      if (!times.length || now - times[times.length - 1] >= 60_000) chatSendLog.delete(k);
-    }
-  }
-  return null;
-}
 
 async function readJsonBody(request) {
   const len = Number(request.headers.get('Content-Length') ?? 0);
@@ -638,37 +401,6 @@ async function readJsonBody(request) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
-function validEmail(v) { return typeof v === 'string' && v.length <= 254 && EMAIL_RE.test(v); }
-function validPassword(v) { return typeof v === 'string' && v.length >= 8 && v.length <= 128; }
-// 닉네임/활동 문구 공통 금칙: 꺾쇠, 제어문자(줄바꿈·탭 포함), DEL/C1,
-// 양방향 제어·제로폭 문자(표시 위장 방지).
-const FORBIDDEN_TEXT_RE = /[<>\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
-function validName(v) {
-  if (typeof v !== 'string' || FORBIDDEN_TEXT_RE.test(v)) return false;
-  const len = [...v.trim()].length;
-  return len >= 1 && len <= 20;
-}
-function cleanName(v) { return String(v).trim(); }
-function validActivityText(v) {
-  if (typeof v !== 'string' || FORBIDDEN_TEXT_RE.test(v)) return false;
-  const len = [...v.trim()].length;
-  return len >= 1 && len <= 40;
-}
-// 세부 링크: http/https만, 자격증명 포함 주소·공백·금칙문자 금지.
-function validDetailUrl(v) {
-  if (typeof v !== 'string' || v.length > 500 || FORBIDDEN_TEXT_RE.test(v)) return false;
-  try {
-    const url = new URL(v.trim());
-    return (url.protocol === 'https:' || url.protocol === 'http:') &&
-      !url.username && !url.password && url.hostname.includes('.');
-  } catch { return false; }
-}
-function validGroupName(v) {
-  return typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= 30 &&
-    !FORBIDDEN_TEXT_RE.test(v);
-}
-function cleanGroupName(v) { return String(v).trim().slice(0, 30); }
 
 // 적용 중인 커스텀 캐릭터 조인 조각. users 테이블 별칭이 u인 쿼리에서만 쓴다.
 // 공유 캐릭터가 숨김/삭제됐거나 내 복사본이 지워졌으면 cc_id가 NULL이 되어
@@ -710,11 +442,38 @@ function authProviderOf(row) {
   if (row?.pw_hash || row?.has_pw === 1 || row?.has_pw === true) return 'email';
   return normalizeAuthProvider(row?.identity_provider);
 }
-async function createSession(db, userId, provider = null) {
+// 기기 라벨: 클라이언트가 보낸 표시용 이름(X-Device-Label)을 우선하고,
+// 없으면 플랫폼/UA에서 거친 분류만 만든다(원문 UA는 저장하지 않는다).
+function deviceLabelFromRequest(request) {
+  let raw = request?.headers?.get('X-Device-Label') ?? '';
+  // 헤더에는 한글을 실을 수 없어 클라이언트는 encodeURIComponent로 보낸다.
+  try { raw = decodeURIComponent(raw); } catch { /* 원문 그대로 사용 */ }
+  const cleaned = raw.replace(new RegExp(FORBIDDEN_TEXT_RE.source, 'g'), '').trim().slice(0, 40);
+  if (cleaned) return cleaned;
+  const platform = (request?.headers?.get('X-Platform') ?? '').trim().slice(0, 20);
+  if (platform && !FORBIDDEN_TEXT_RE.test(platform)) return platform;
+  const ua = request?.headers?.get('User-Agent') ?? '';
+  const os = /Android/i.test(ua) ? 'Android'
+    : /iPhone|iPad/i.test(ua) ? 'iPhone/iPad'
+    : /Windows/i.test(ua) ? 'Windows'
+    : /Macintosh|Mac OS/i.test(ua) ? 'Mac'
+    : /Linux/i.test(ua) ? 'Linux' : null;
+  const browser = /Edg\//i.test(ua) ? 'Edge'
+    : /Chrome\//i.test(ua) ? 'Chrome'
+    : /Firefox\//i.test(ua) ? 'Firefox'
+    : /Safari\//i.test(ua) ? 'Safari' : null;
+  if (os && browser) return `${os} · ${browser}`;
+  return os ?? browser ?? '알 수 없는 기기';
+}
+async function createSession(db, userId, provider = null, request = null) {
   const token = randomToken(32);
   const now = Date.now();
-  await db.prepare('INSERT INTO sessions (token_hash, user_id, provider, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(await sha256Hex(token), userId, normalizeAuthProvider(provider), now, now + SESSION_TTL_MS).run();
+  await db.prepare(
+    `INSERT INTO sessions (token_hash, user_id, provider, session_id, device_label,
+       auth_at, last_seen_at, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(await sha256Hex(token), userId, normalizeAuthProvider(provider),
+      crypto.randomUUID(), deviceLabelFromRequest(request), now, now, now,
+      now + SESSION_TTL_MS).run();
   return token;
 }
 async function authUser(db, request, origin) {
@@ -727,7 +486,9 @@ async function authUser(db, request, origin) {
        u.custom_character_source, u.custom_character_id,
        (u.pw_hash IS NOT NULL) AS has_pw, s.provider AS auth_provider,
        (SELECT i.provider FROM identities i WHERE i.user_id = u.id ORDER BY i.provider LIMIT 1) AS identity_provider,
-       ${CUSTOM_CHARACTER_JOIN_COLUMNS}, s.expires_at
+       ${CUSTOM_CHARACTER_JOIN_COLUMNS}, s.expires_at,
+       s.token_hash AS session_token_hash, s.session_id, s.device_label,
+       s.auth_at, s.created_at AS session_created_at, s.last_seen_at
      FROM sessions s JOIN users u ON u.id = s.user_id
      ${CUSTOM_CHARACTER_JOINS}
      WHERE s.token_hash = ?`)
@@ -740,6 +501,8 @@ async function authUser(db, request, origin) {
   const staleMs = row.last_active_at ? Date.now() - row.last_active_at : Infinity;
   if (staleMs > CONFIG.presenceWriteIntervalMs) {
     await db.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').bind(Date.now(), row.id).run();
+    await db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?')
+      .bind(Date.now(), row.session_token_hash).run();
     row.last_active_at = Date.now();
     if (staleMs > CONFIG.activityDayWriteIntervalMs) {
       const today = new Date().toISOString().slice(0, 10);
@@ -777,6 +540,12 @@ function publicUser(row) {
     activityDetailShare: detailShare,
     activityDetail: share && detailShare ? (row.activity_detail_text ?? null) : null,
     activityDetailUrl: share && detailShare ? (row.activity_detail_url ?? null) : null,
+    // 세부 기본값은 켜짐(사용자 지시). 상위 공유를 켜기 전 고지에 쓸 문구와
+    // 실효 공유 여부를 함께 준다. 숨김(detailShare=false)이면 세부 문구는
+    // 서버에 저장되지 않는다.
+    activityDetailDefaultOn: true,
+    activityDetailNotice: ACTIVITY_DETAIL_NOTICE,
+    activityDetailEffectiveShare: share && detailShare,
   };
 }
 // 다른 사람에게 보여줄 활동: 상위는 공유를 켠 경우에만, 세부는 눈까지
@@ -823,326 +592,6 @@ async function shareGroup(db, a, b) {
   return !!row;
 }
 
-// ---------- 파일 첨부 ----------
-// 허용 확장자 → MIME. svg/html/js/실행파일/zip 등은 목록에 없어 전부 차단된다.
-const ATTACHMENT_TYPES = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  pdf: 'application/pdf',
-  txt: 'text/plain',
-  mp4: 'video/mp4',
-  webm: 'video/webm',
-  mov: 'video/quicktime',
-};
-function sanitizeFileName(raw) {
-  if (typeof raw !== 'string') return null;
-  let name = raw;
-  // 헤더에는 한글을 실을 수 없어 클라이언트는 encodeURIComponent로 보낸다.
-  try { name = decodeURIComponent(name); } catch { /* 원문 그대로 사용 */ }
-  name = name.split(/[\\/]/).pop() ?? '';
-  name = name.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_').trim().replace(/^\.+/, '');
-  const dot = name.lastIndexOf('.');
-  if (dot <= 0 || dot === name.length - 1) return null;
-  // 이중 확장자 위장 방지: 본문 쪽 점은 밑줄로 바꾼다 (evil.exe.png → evil_exe.png)
-  let stem = name.slice(0, dot).replace(/\./g, '_').trim();
-  const ext = name.slice(dot + 1).toLowerCase();
-  if (!stem || !ATTACHMENT_TYPES[ext]) return null;
-  stem = [...stem].slice(0, 100).join('');
-  return { fileName: stem + '.' + ext, ext, mimeType: ATTACHMENT_TYPES[ext] };
-}
-function startsWithBytes(bytes, sig, offset = 0) {
-  if (bytes.length < offset + sig.length) return false;
-  return sig.every((b, i) => bytes[offset + i] === b);
-}
-function asciiAt(bytes, offset, text) {
-  if (bytes.length < offset + text.length) return false;
-  for (let i = 0; i < text.length; i++) if (bytes[offset + i] !== text.charCodeAt(i)) return false;
-  return true;
-}
-// 파일 끝(endIndex) 뒤에 0 패딩 외의 바이트가 붙어 있으면 폴리글롯
-// (이미지 뒤에 ZIP/스크립트를 숨긴 파일)으로 본다.
-function trailingPaddingOnly(bytes, endIndex) {
-  for (let i = endIndex; i < bytes.length; i++) if (bytes[i] !== 0) return false;
-  return true;
-}
-// JPEG 세그먼트 구조를 따라가 EOI(FF D9) 위치를 반환한다. 구조가 깨지면 -1.
-// SOS 뒤 엔트로피 데이터에서는 FF 00(이스케이프)과 재시작 마커를 건너뛴다.
-function jpegEoiIndex(bytes) {
-  let pos = 2; // SOI(FF D8) 다음
-  while (pos + 1 < bytes.length) {
-    if (bytes[pos] !== 0xff) return -1;
-    let marker = bytes[pos + 1];
-    while (marker === 0xff && pos + 2 < bytes.length) { pos++; marker = bytes[pos + 1]; }
-    if (marker === 0xd9) return pos;
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { pos += 2; continue; }
-    if (pos + 3 >= bytes.length) return -1;
-    const segLen = (bytes[pos + 2] << 8) | bytes[pos + 3];
-    if (segLen < 2 || pos + 2 + segLen > bytes.length) return -1;
-    pos += 2 + segLen;
-    if (marker !== 0xda) continue; // SOS가 아니면 다음 세그먼트
-    // 엔트로피 데이터 스캔: 다음 마커가 나올 때까지
-    while (pos + 1 < bytes.length) {
-      if (bytes[pos] !== 0xff) { pos++; continue; }
-      const next = bytes[pos + 1];
-      if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { pos += 2; continue; }
-      break; // 마커 시작 → 바깥 루프에서 처리
-    }
-  }
-  return -1;
-}
-// MP4/MOV(ISO BMFF): 최상위 박스를 파일 끝까지 걸어 구조가 정확히 맞아야 한다.
-// 첫 박스는 ftyp이고 major brand가 확장자와 맞아야 하며(mp4=일반 브랜드,
-// mov=QuickTime 'qt  '), moov와 mdat가 있어야 한다. 뒤에 붙인 ZIP/스크립트는
-// 박스 타입/크기가 맞지 않아 거부된다(폴리글롯 차단).
-const MP4_BRANDS = new Set([
-  'isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'iso8', 'avc1', 'mp41', 'mp42',
-  'dash', 'M4V ', 'M4VH', 'M4VP', '3gp4', '3gp5', '3gp6', '3g2a', '3g2b',
-]);
-const BMFF_TOP_BOXES = new Set([
-  'ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'pnot', 'uuid', 'styp',
-  'sidx', 'moof', 'mfra', 'udta', 'meta',
-]);
-function u32be(bytes, offset) {
-  return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) |
-    (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
-}
-function bmffOk(ext, bytes) {
-  let pos = 0;
-  let first = true;
-  let brand = null;
-  let hasMoov = false;
-  let hasMdat = false;
-  while (pos < bytes.length) {
-    // 박스 뒤 0 패딩만 허용(박스 크기 첫 바이트도 0이라 전부 0인지로 판정)
-    if (pos > 0 && trailingPaddingOnly(bytes, pos)) break;
-    if (pos + 8 > bytes.length) return false;
-    let size = u32be(bytes, pos);
-    const type = String.fromCharCode(bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]);
-    if (!BMFF_TOP_BOXES.has(type)) return false;
-    let header = 8;
-    if (size === 1) { // 64비트 largesize
-      if (pos + 16 > bytes.length || u32be(bytes, pos + 8) !== 0) return false;
-      size = u32be(bytes, pos + 12);
-      header = 16;
-    } else if (size === 0) {
-      size = bytes.length - pos; // 파일 끝까지(마지막 박스만 가능)
-    }
-    if (size < header || pos + size > bytes.length) return false;
-    if (first) {
-      if (type !== 'ftyp' || size < 16) return false;
-      brand = String.fromCharCode(bytes[pos + 8], bytes[pos + 9], bytes[pos + 10], bytes[pos + 11]);
-    }
-    if (type === 'moov') hasMoov = true;
-    if (type === 'mdat') hasMdat = true;
-    pos += size;
-    first = false;
-  }
-  if (!hasMoov || !hasMdat || !trailingPaddingOnly(bytes, pos)) return false;
-  return ext === 'mov' ? brand === 'qt  ' : MP4_BRANDS.has(brand);
-}
-// WebM(EBML): EBML 헤더의 DocType가 'webm'이어야 하고(matroska 거부),
-// Segment 자식 요소(Info/Tracks/Cluster 등)를 끝까지 걸어 구조를 확인한다.
-// MediaRecorder처럼 Segment/Cluster 크기가 unknown인 파일도 자식을 걸어
-// 검증하므로, 뒤에 붙인 ZIP/스크립트는 알 수 없는 요소로 거부된다.
-function ebmlHeader(bytes, pos, end) {
-  if (pos >= end || bytes[pos] === 0) return null;
-  let idLen = 1;
-  while (idLen <= 4 && !(bytes[pos] >> (8 - idLen) & 1)) idLen++;
-  if (idLen > 4 || pos + idLen > end) return null;
-  let id = 0;
-  for (let i = 0; i < idLen; i++) id = id * 256 + bytes[pos + i];
-  const sizePos = pos + idLen;
-  if (sizePos >= end || bytes[sizePos] === 0) return null;
-  let sizeLen = 1;
-  while (sizeLen <= 8 && !(bytes[sizePos] >> (8 - sizeLen) & 1)) sizeLen++;
-  if (sizeLen > 8 || sizePos + sizeLen > end) return null;
-  let size = bytes[sizePos] & (0xff >> sizeLen);
-  let unknown = size === (0xff >> sizeLen);
-  for (let i = 1; i < sizeLen; i++) {
-    size = size * 256 + bytes[sizePos + i];
-    if (bytes[sizePos + i] !== 0xff) unknown = false;
-  }
-  return { id, size: unknown ? -1 : size, dataPos: sizePos + sizeLen };
-}
-const EBML_SEGMENT_CHILDREN = new Set([
-  0x114d9b74, // SeekHead
-  0x1549a966, // Info
-  0x1654ae6b, // Tracks
-  0x1f43b675, // Cluster
-  0x1c53bb6b, // Cues
-  0x1941a469, // Attachments
-  0x1043a770, // Chapters
-  0x1254c367, // Tags
-  0xec, // Void
-  0xbf, // CRC-32
-]);
-const EBML_CLUSTER_CHILDREN = new Set([
-  0xe7, // Timestamp
-  0xa3, // SimpleBlock
-  0xa0, // BlockGroup
-  0xa7, // Position
-  0xab, // PrevSize
-  0xec, // Void
-  0xbf, // CRC-32
-]);
-function webmOk(bytes) {
-  const end = bytes.length;
-  const head = ebmlHeader(bytes, 0, end);
-  if (!head || head.id !== 0x1a45dfa3 || head.size < 0) return false;
-  const headEnd = head.dataPos + head.size;
-  if (headEnd > end) return false;
-  let docType = null;
-  let pos = head.dataPos;
-  while (pos < headEnd) {
-    const child = ebmlHeader(bytes, pos, headEnd);
-    if (!child || child.size < 0 || child.dataPos + child.size > headEnd) return false;
-    if (child.id === 0x4282) { // DocType
-      docType = dec.decode(bytes.subarray(child.dataPos, child.dataPos + child.size));
-    }
-    pos = child.dataPos + child.size;
-  }
-  if (pos !== headEnd || docType !== 'webm') return false;
-  const segment = ebmlHeader(bytes, headEnd, end);
-  if (!segment || segment.id !== 0x18538067) return false;
-  const segEnd = segment.size < 0 ? end : segment.dataPos + segment.size;
-  if (segEnd > end) return false;
-  let hasTracks = false;
-  let hasCluster = false;
-  pos = segment.dataPos;
-  while (pos < segEnd) {
-    const el = ebmlHeader(bytes, pos, segEnd);
-    if (!el || !EBML_SEGMENT_CHILDREN.has(el.id)) return false;
-    if (el.id === 0x1654ae6b) hasTracks = true;
-    if (el.id === 0x1f43b675) {
-      hasCluster = true;
-      if (el.size >= 0) {
-        if (el.dataPos + el.size > segEnd) return false;
-        pos = el.dataPos + el.size;
-        continue;
-      }
-      // unknown 크기 Cluster: 자식을 걷다가 Segment 수준 요소가 나오면 종료
-      let cpos = el.dataPos;
-      while (cpos < segEnd) {
-        const child = ebmlHeader(bytes, cpos, segEnd);
-        if (!child) return false;
-        if (EBML_SEGMENT_CHILDREN.has(child.id) && !EBML_CLUSTER_CHILDREN.has(child.id)) break;
-        if (!EBML_CLUSTER_CHILDREN.has(child.id) || child.size < 0 ||
-            child.dataPos + child.size > segEnd) return false;
-        cpos = child.dataPos + child.size;
-      }
-      pos = cpos;
-      continue;
-    }
-    if (el.size < 0 || el.dataPos + el.size > segEnd) return false;
-    pos = el.dataPos + el.size;
-  }
-  return pos === segEnd && hasTracks && hasCluster && trailingPaddingOnly(bytes, segEnd);
-}
-// 확장자/MIME과 실제 내용이 일치하는지 매직바이트로 검증한다.
-// 머리말 시그니처만이 아니라 꼬리 구조(IEND/EOI/트레일러/RIFF 크기/%%EOF)까지
-// 확인해, 정상 파일 뒤에 다른 형식을 붙인 폴리글롯 위장을 차단한다.
-function attachmentContentOk(ext, bytes) {
-  // 실행파일/아카이브 시그니처는 어떤 확장자로 위장해도 차단
-  if (startsWithBytes(bytes, [0x4d, 0x5a]) || // MZ (Windows 실행파일)
-      startsWithBytes(bytes, [0x7f, 0x45, 0x4c, 0x46]) || // ELF
-      startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04]) || // ZIP 계열
-      startsWithBytes(bytes, [0x1f, 0x8b]) || // gzip
-      startsWithBytes(bytes, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]) || // 7z
-      startsWithBytes(bytes, [0x52, 0x61, 0x72, 0x21])) return false; // Rar!
-  switch (ext) {
-    case 'png': {
-      if (!startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return false;
-      // 첫 청크는 반드시 IHDR(길이 13)여야 한다
-      if (!startsWithBytes(bytes, [0x00, 0x00, 0x00, 0x0d], 8) || !asciiAt(bytes, 12, 'IHDR')) return false;
-      // IEND 청크(길이 0 + 'IEND' + CRC)로 끝나야 하고 뒤에 붙은 바이트 금지
-      const iend = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
-      for (let i = bytes.length - iend.length; i >= 33; i--) {
-        if (startsWithBytes(bytes, iend, i)) return trailingPaddingOnly(bytes, i + iend.length);
-      }
-      return false;
-    }
-    case 'jpg':
-    case 'jpeg': {
-      if (!startsWithBytes(bytes, [0xff, 0xd8, 0xff])) return false;
-      // 세그먼트를 파싱해 진짜 EOI 위치를 찾는다(EXIF 썸네일 속 EOI와 구분).
-      // 모션포토처럼 EOI 뒤에 영상이 붙은 파일은 허용하되, 뒤쪽이
-      // ZIP/실행파일 시그니처로 시작하면 폴리글롯으로 차단한다.
-      const eoi = jpegEoiIndex(bytes);
-      if (eoi < 0) return false;
-      const tail = bytes.subarray(eoi + 2);
-      let j = 0;
-      while (j < tail.length && tail[j] === 0) j++;
-      if (j === tail.length) return true;
-      const rest = tail.subarray(j);
-      return !startsWithBytes(rest, [0x50, 0x4b, 0x03, 0x04]) &&
-        !startsWithBytes(rest, [0x4d, 0x5a]) &&
-        !startsWithBytes(rest, [0x7f, 0x45, 0x4c, 0x46]);
-    }
-    case 'gif': {
-      if (!asciiAt(bytes, 0, 'GIF87a') && !asciiAt(bytes, 0, 'GIF89a')) return false;
-      // 트레일러(0x3B)로 끝나야 한다. 뒤에 ZIP을 붙인 GIFAR 차단.
-      let end = bytes.length;
-      while (end > 0 && bytes[end - 1] === 0) end--;
-      return end > 13 && bytes[end - 1] === 0x3b;
-    }
-    case 'webp': {
-      if (!asciiAt(bytes, 0, 'RIFF') || !asciiAt(bytes, 8, 'WEBP')) return false;
-      // RIFF 크기 필드(리틀엔디언)가 실제 길이와 맞아야 한다
-      const riffSize = bytes[4] | (bytes[5] << 8) | (bytes[6] << 16) | (bytes[7] << 24);
-      const riffEnd = 8 + riffSize;
-      return riffEnd >= 12 && riffEnd <= bytes.length && trailingPaddingOnly(bytes, riffEnd);
-    }
-    case 'pdf': {
-      if (!asciiAt(bytes, 0, '%PDF-')) return false;
-      // %%EOF 마커가 파일 끝부분(마지막 1KB)에 있어야 한다
-      const tail = dec.decode(bytes.subarray(Math.max(0, bytes.length - 1024)));
-      return tail.includes('%%EOF');
-    }
-    case 'txt': {
-      let text;
-      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return false; }
-      // NUL/제어문자(탭·줄바꿈 제외)가 있으면 바이너리로 본다
-      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return false;
-      // HTML/SVG/XML/스크립트로 위장한 txt 차단 (다운로드는 attachment지만 이중 방어)
-      const head = text.replace(/^\ufeff/, '').trimStart().slice(0, 512).toLowerCase();
-      if (head.startsWith('<!doctype') || head.startsWith('<html') || head.startsWith('<svg') ||
-          head.startsWith('<?xml') || head.startsWith('<script') || head.startsWith('#!')) return false;
-      return true;
-    }
-    case 'mp4':
-    case 'mov': return bmffOk(ext, bytes);
-    case 'webm': return webmOk(bytes);
-    default: return false;
-  }
-}
-// 단일 Range만 지원한다(영상 재생/탐색용). 다중 Range·형식 오류는
-// RFC 9110대로 헤더를 무시하고 전체 응답(null), 범위 밖은 'unsatisfiable'(416).
-function parseRangeHeader(header, total) {
-  if (!header) return null;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
-  if (!match || (match[1] === '' && match[2] === '')) return null;
-  if (total === 0) return 'unsatisfiable';
-  if (match[1] === '') { // suffix: 마지막 N바이트
-    const suffix = Number(match[2]);
-    if (suffix === 0) return 'unsatisfiable';
-    return { start: Math.max(0, total - suffix), end: total - 1 };
-  }
-  const start = Number(match[1]);
-  if (start >= total) return 'unsatisfiable';
-  const end = match[2] === '' ? total - 1 : Math.min(Number(match[2]), total - 1);
-  if (end < start) return null;
-  return { start, end };
-}
-function attachmentMeta(row) {
-  return {
-    id: row.id, fileName: row.file_name, mimeType: row.mime_type, size: row.size,
-    groupId: row.group_id ?? null, recipientId: row.recipient_id ?? null,
-    createdAt: row.created_at, expiresAt: row.expires_at,
-  };
-}
 // 본인 소유 + 미만료 첨부만 이벤트에 실을 수 있다. 남의 첨부는 존재를 숨긴다(404).
 async function myAttachment(db, attachmentId, userId) {
   if (typeof attachmentId !== 'string' || attachmentId.length > 64) return null;
@@ -1352,6 +801,24 @@ function parseClientRequestId(v) {
   if (typeof v !== 'string' || !CLIENT_REQUEST_ID_RE.test(v)) return { ok: false, id: null };
   return { ok: true, id: v };
 }
+// 이벤트 전송 멱등: 같은 발신자+clientRequestId로 이미 저장된 행들.
+// 재시도(응답 유실/중복 클릭)는 새 행을 만들지 않고 기존 결과를 돌려준다.
+// 같은 키를 다른 대상/본문에 재사용하면 충돌(409)로 거른다.
+async function existingEventRequest(db, fromId, clientRequestId) {
+  if (!clientRequestId) return [];
+  return (await db.prepare(
+    `SELECT id, to_id, type, body, group_id, attachment_id FROM events
+     WHERE from_id = ? AND client_request_id = ? ORDER BY id ASC`)
+    .bind(fromId, clientRequestId).all()).results;
+}
+function eventRequestMatches(rows, { type, text, attachmentId, groupId = null, toId = null }) {
+  if (rows.length === 0) return false;
+  return rows.every((r) => r.type === type && (r.body ?? null) === (text ?? null) &&
+    (r.attachment_id ?? null) === (attachmentId ?? null) &&
+    (r.group_id ?? null) === (groupId ?? null) &&
+    (toId === null || r.to_id === toId)) &&
+    (toId === null || rows.length === 1);
+}
 // 이미 처리된 같은 생성 요청의 그룹 id. 키가 있으면 키로, 없으면 짧은 시간 안의
 // 본인 소유 동명 그룹으로 찾는다. 방장이 나가 승계되면 owner_id가 바뀌므로,
 // 떠난 방장이 같은 키로 재시도하면 새 그룹을 만들 수 있다(남의 그룹을 반환하지 않음).
@@ -1414,6 +881,9 @@ async function deleteGroup(db, groupId) {
   await db.prepare('UPDATE events SET group_id = NULL WHERE group_id = ?').bind(groupId).run();
   // 그룹이 사라지면 멤버의 첨부 다운로드 권한도 함께 사라진다(소유자 사본은 유지)
   await db.prepare('UPDATE attachments SET group_id = NULL WHERE group_id = ?').bind(groupId).run();
+  // FK CASCADE에 기대지 않고 명시 삭제한다.
+  await db.prepare('DELETE FROM group_bans WHERE group_id = ?').bind(groupId).run();
+  await db.prepare('DELETE FROM group_members WHERE group_id = ?').bind(groupId).run();
   await db.prepare('DELETE FROM groups WHERE id = ?').bind(groupId).run();
 }
 // 방장이 빠질 때(나가기/계정 삭제) 최선임 멤버에게 승계, 혼자면 그룹 삭제.
@@ -1604,6 +1074,46 @@ async function clearAppliedCharactersOfOwner(db, ownerId) {
     .bind(ownerId).run();
 }
 
+// 계정 삭제: FK CASCADE에 기대지 않고 의존 행을 명시적으로 지운다.
+// FK가 꺼진 DB/구 스키마에서도 고아 행이 남지 않는 것이 목적이다.
+// 감사 로그(audit_log.admin_id)는 책임 추적용이라 남기고 보관기간으로 정리한다.
+async function deleteUserExplicit(db, userId) {
+  await transferOwnedGroups(db, userId); // 소유 그룹 승계/삭제(멤버·차단 포함 명시 삭제)
+  await clearAppliedCharactersOfOwner(db, userId);
+  await purgeUserAttachments(db, userId);
+  const del = async (sql, ...binds) => { await db.prepare(sql).bind(...binds).run(); };
+  // 공유 캐릭터 자식 행(내 캐릭터에 달린 좋아요/즐겨찾기/공유/신고) 먼저
+  for (const table of ['shared_character_likes', 'shared_character_favorites',
+    'shared_character_shares', 'shared_character_reports']) {
+    await del(`DELETE FROM ${table} WHERE character_id IN
+      (SELECT id FROM shared_characters WHERE owner_id = ?)`, userId);
+  }
+  await del('DELETE FROM shared_characters WHERE owner_id = ?', userId);
+  await del('DELETE FROM my_custom_characters WHERE owner_id = ?', userId);
+  for (const table of ['shared_character_likes', 'shared_character_favorites',
+    'shared_character_shares']) {
+    await del(`DELETE FROM ${table} WHERE user_id = ?`, userId);
+  }
+  await del('DELETE FROM shared_character_reports WHERE reporter_id = ?', userId);
+  await del('DELETE FROM events WHERE from_id = ? OR to_id = ?', userId, userId);
+  await del('DELETE FROM group_bans WHERE user_id = ?', userId);
+  await del('UPDATE group_bans SET banned_by = NULL WHERE banned_by = ?', userId);
+  await del('DELETE FROM group_members WHERE user_id = ?', userId);
+  await del('DELETE FROM group_join_attempts WHERE user_id = ?', userId);
+  await del('DELETE FROM friendships WHERE requester_id = ? OR addressee_id = ?', userId, userId);
+  await del('DELETE FROM share_grants WHERE owner_id = ? OR viewer_id = ?', userId, userId);
+  await del('DELETE FROM counts WHERE owner_id = ?', userId);
+  await del('DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', userId, userId);
+  await del('DELETE FROM reports WHERE reporter_id = ? OR target_id = ?', userId, userId);
+  await del('DELETE FROM activity_days WHERE user_id = ?', userId);
+  await del('DELETE FROM backups WHERE user_id = ?', userId);
+  await del('DELETE FROM email_tokens WHERE user_id = ?', userId);
+  await del('DELETE FROM exchange_codes WHERE user_id = ?', userId);
+  await del('DELETE FROM identities WHERE user_id = ?', userId);
+  await del('DELETE FROM sessions WHERE user_id = ?', userId);
+  await del('DELETE FROM users WHERE id = ?', userId);
+}
+
 // AI 사전 심사(선택): Workers AI 바인딩(env.AI)이 있을 때만 실행한다.
 // 무료 티어(일 10,000 Neurons, 초과 시 오류로 실패해 과금 없음) 안에서 비전
 // 모델로 성적/혐오/잔혹 표현을 플래그만 남긴다. 자동 승인/거절은 절대 하지
@@ -1613,63 +1123,6 @@ async function clearAppliedCharactersOfOwner(db, ownerId) {
 // 거부하거나 쿼터가 소진되면 판정 없이 큐로 넘어간다. 상세는 CHARACTER_MODERATION.md.
 const CHARACTER_AI_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
 const CHARACTER_AI_TIMEOUT_MS = 15_000;
-const CRC_TABLE = (() => {
-  const table = new Int32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c;
-  }
-  return table;
-})();
-function crc32(bytes) {
-  let c = 0xffffffff;
-  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-function pngChunk(type, data) {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  out.set(enc.encode(type), 4);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-// 픽셀 데이터를 흰 배경 PNG(224px, 최근접 확대)로 렌더링해 비전 모델에 넘긴다.
-async function renderCharacterPngDataUrl({ size, palette, pixels }) {
-  const scale = Math.max(1, Math.floor(224 / size));
-  const dim = size * scale;
-  const rgb = palette.map((hex) => [
-    parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16),
-  ]);
-  const raw = new Uint8Array(dim * (1 + dim * 3));
-  let pos = 0;
-  for (let y = 0; y < dim; y++) {
-    raw[pos++] = 0; // 필터 없음
-    const srcY = Math.floor(y / scale);
-    for (let x = 0; x < dim; x++) {
-      const ch = pixels[srcY * size + Math.floor(x / scale)];
-      const [r, g, b] = ch === '.' ? [255, 255, 255] : rgb[CUSTOM_PIXEL_ALPHABET.indexOf(ch)];
-      raw[pos++] = r; raw[pos++] = g; raw[pos++] = b;
-    }
-  }
-  const compressed = new Uint8Array(await new Response(
-    new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
-  const ihdr = new Uint8Array(13);
-  const ihdrView = new DataView(ihdr.buffer);
-  ihdrView.setUint32(0, dim); ihdrView.setUint32(4, dim);
-  ihdr[8] = 8; ihdr[9] = 2; // 8비트 RGB
-  const png = new Uint8Array([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    ...pngChunk('IHDR', ihdr), ...pngChunk('IDAT', compressed), ...pngChunk('IEND', new Uint8Array(0)),
-  ]);
-  let bin = '';
-  for (let i = 0; i < png.length; i += 0x8000) {
-    bin += String.fromCharCode.apply(null, png.subarray(i, i + 0x8000));
-  }
-  return 'data:image/png;base64,' + btoa(bin);
-}
 async function aiPrescreenCharacter(env, character) {
   if (!env.AI || typeof env.AI.run !== 'function') {
     return { verdict: 'unavailable', reason: 'ai_not_configured' };
@@ -1743,8 +1196,23 @@ async function oauthStart(request, env, provider, origin) {
   const cfg = providerConfig(env, provider);
   if (!cfg) return fail(503, 'provider_not_configured', origin);
   const url = new URL(request.url);
-  const redirect = url.searchParams.get('redirect') ?? ALLOWED_REDIRECTS[0];
-  if (!ALLOWED_REDIRECTS.includes(redirect)) return fail(400, 'bad_redirect', origin);
+  const redirects = allowedRedirects(env);
+  const redirect = url.searchParams.get('redirect') ?? redirects[0];
+  if (!redirects.includes(redirect)) return fail(400, 'bad_redirect', origin);
+  // 기기 바인딩: 클라이언트가 만든 PKCE challenge를 받아 state→교환코드로
+  // 전파한다. 딥링크를 가로챈 다른 기기는 verifier가 없어 교환할 수 없다.
+  // 구버전 호환: challenge가 없으면 기존처럼 진행하되, env
+  // OAUTH_REQUIRE_DEVICE_CHALLENGE=1이면 바인딩 없는 시작을 거부한다.
+  const deviceChallenge = url.searchParams.get('code_challenge');
+  const deviceMethod = url.searchParams.get('code_challenge_method');
+  if (deviceChallenge !== null &&
+      (!/^[A-Za-z0-9_-]{43,128}$/.test(deviceChallenge) ||
+       (deviceMethod !== null && deviceMethod !== 'S256'))) {
+    return fail(400, 'bad_code_challenge', origin);
+  }
+  if (!deviceChallenge && env.OAUTH_REQUIRE_DEVICE_CHALLENGE === '1') {
+    return fail(400, 'code_challenge_required', origin);
+  }
   const state = randomToken(24);
   const callback = new URL(request.url).origin + `/auth/oauth/${provider}/callback`;
   let verifier = null;
@@ -1762,38 +1230,40 @@ async function oauthStart(request, env, provider, origin) {
     params.set('code_challenge_method', 'S256');
   }
   await env.DB.prepare(
-    'INSERT INTO oauth_states (state_hash, provider, redirect_uri, code_verifier, expires_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(await sha256Hex(state), provider, redirect, verifier, Date.now() + OAUTH_STATE_TTL_MS).run();
+    'INSERT INTO oauth_states (state_hash, provider, redirect_uri, code_verifier, device_code_challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(await sha256Hex(state), provider, redirect, verifier, deviceChallenge,
+      Date.now() + OAUTH_STATE_TTL_MS).run();
   return Response.redirect(cfg.authUrl + '?' + params.toString(), 302);
 }
 
 // 콜백 실패는 JSON 화면 대신 앱으로 돌려보내고, 원인은 서버 로그에만 남긴다.
 // 로그에는 제공자 오류 코드만 넣고 키·코드·토큰 값은 절대 넣지 않는다.
-function oauthFail(redirect, provider, stage, detail = {}) {
+function oauthFail(redirect, provider, stage, detail = {}, env = {}) {
   console.error(JSON.stringify({ event: 'oauth_fail', provider, stage, ...detail }));
-  const target = ALLOWED_REDIRECTS.includes(redirect) ? redirect : ALLOWED_REDIRECTS[0];
+  const redirects = allowedRedirects(env);
+  const target = redirects.includes(redirect) ? redirect : redirects[0];
   const sep = target.includes('?') ? '&' : '?';
   return Response.redirect(target + sep + 'login_error=' + encodeURIComponent(stage), 302);
 }
 
 async function oauthCallback(request, env, provider, origin) {
   const cfg = providerConfig(env, provider);
-  if (!cfg) return oauthFail(null, provider, 'provider_not_configured');
+  if (!cfg) return oauthFail(null, provider, 'provider_not_configured', {}, env);
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const providerError = url.searchParams.get('error');
-  if (!state || (code && code.length > 500)) return oauthFail(null, provider, 'bad_request');
+  if (!state || (code && code.length > 500)) return oauthFail(null, provider, 'bad_request', {}, env);
   const stateHash = await sha256Hex(state);
   const saved = await env.DB.prepare(
-    'SELECT redirect_uri, code_verifier, expires_at FROM oauth_states WHERE state_hash = ? AND provider = ?')
+    'SELECT redirect_uri, code_verifier, device_code_challenge, expires_at FROM oauth_states WHERE state_hash = ? AND provider = ?')
     .bind(stateHash, provider).first();
   if (saved) await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash = ?').bind(stateHash).run();
-  if (!saved || saved.expires_at < Date.now()) return oauthFail(saved?.redirect_uri, provider, 'bad_state');
+  if (!saved || saved.expires_at < Date.now()) return oauthFail(saved?.redirect_uri, provider, 'bad_state', {}, env);
   if (providerError || !code) {
     return oauthFail(saved.redirect_uri, provider,
       providerError === 'access_denied' ? 'access_denied' : 'provider_error',
-      { providerError: String(providerError ?? 'no_code').slice(0, 60) });
+      { providerError: String(providerError ?? 'no_code').slice(0, 60) }, env);
   }
 
   const callback = url.origin + `/auth/oauth/${provider}/callback`;
@@ -1817,7 +1287,7 @@ async function oauthCallback(request, env, provider, origin) {
       providerError: String(tokenJson?.error ?? 'no_access_token').slice(0, 60),
       // 카카오는 error_code(KOE...)로 원인을 구분한다. 값 자체는 비밀이 아니다.
       providerErrorCode: String(tokenJson?.error_code ?? '').slice(0, 20),
-    });
+    }, env);
   }
   const accessToken = tokenJson.access_token;
 
@@ -1828,18 +1298,18 @@ async function oauthCallback(request, env, provider, origin) {
     const meRes = await fetch('https://kapi.kakao.com/v2/user/me', {
       headers: { Authorization: 'Bearer ' + accessToken },
     });
-    if (!meRes.ok) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status });
+    if (!meRes.ok) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status }, env);
     const me = await meRes.json().catch(() => null);
-    if (!me?.id) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status });
+    if (!me?.id) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status }, env);
     providerUserId = String(me.id);
     nickname = me.kakao_account?.profile?.nickname || me.properties?.nickname || nickname;
   } else {
     const meRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
       headers: { Authorization: 'Bearer ' + accessToken },
     });
-    if (!meRes.ok) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status });
+    if (!meRes.ok) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status }, env);
     const me = await meRes.json().catch(() => null);
-    if (!me?.sub) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status });
+    if (!me?.sub) return oauthFail(saved.redirect_uri, provider, 'profile_fetch', { status: meRes.status }, env);
     providerUserId = String(me.sub);
     nickname = me.name || nickname;
   }
@@ -1863,8 +1333,9 @@ async function oauthCallback(request, env, provider, origin) {
   }
   // 토큰을 URL에 직접 싣지 않고 1회용 교환 코드만 전달
   const exchange = randomToken(24);
-  await db.prepare('INSERT INTO exchange_codes (code_hash, user_id, provider, expires_at) VALUES (?, ?, ?, ?)')
-    .bind(await sha256Hex(exchange), userId, provider, Date.now() + EXCHANGE_TTL_MS).run();
+  await db.prepare('INSERT INTO exchange_codes (code_hash, user_id, provider, device_code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(await sha256Hex(exchange), userId, provider, saved.device_code_challenge ?? null,
+      Date.now() + EXCHANGE_TTL_MS).run();
   const sep = saved.redirect_uri.includes('?') ? '&' : '?';
   return Response.redirect(saved.redirect_uri + sep + 'code=' + encodeURIComponent(exchange), 302);
 }
@@ -1872,7 +1343,8 @@ async function oauthCallback(request, env, provider, origin) {
 // ---------- 메인 핸들러 ----------
 export async function handle(request, env) {
   const url = new URL(request.url);
-  const origin = request.headers.get('Origin');
+  // CORS 허용 집합은 env로 결정한다(localhost는 ALLOW_LOCALHOST_ORIGINS=1일 때만).
+  const origin = { value: request.headers.get('Origin'), allowed: allowedOrigins(env) };
   // Pages /api 프록시 경유 시 원본 IP는 공유 비밀(PROXY_SECRET)이 맞을 때만
   // 믿는다. 직접 호출자가 X-UnM-Client-IP를 위조해 속도 제한을 피하지 못하게.
   const proxyIp = env.PROXY_SECRET &&
@@ -1892,7 +1364,7 @@ export async function handle(request, env) {
     h['Access-Control-Expose-Headers'] =
       'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, ETag';
     h['Access-Control-Max-Age'] = '600';
-    if (origin && ALLOWED_ORIGINS.has(origin)) h['Access-Control-Allow-Credentials'] = 'true';
+    if (isAllowedOrigin(origin)) h['Access-Control-Allow-Credentials'] = 'true';
     return new Response(null, { status: 204, headers: h });
   }
   const path = url.pathname;
@@ -1930,9 +1402,19 @@ export async function handle(request, env) {
     if (method === 'GET' && path === '/app-config') {
       const notice = await db.prepare(
         'SELECT id, title, body, created_at FROM notices WHERE active = 1 ORDER BY id DESC LIMIT 1').first();
+      const minRaw = Number(env.MIN_VERSION_CODE);
+      const minVersionCode = Number.isInteger(minRaw) && minRaw > 0 ? minRaw : 0;
+      const latestRaw = Number(env.LATEST_VERSION_CODE);
+      const latestKnown = Number.isInteger(latestRaw) && latestRaw > 0;
+      if (!latestKnown) {
+        // 낡은 기본값을 최신인 척하지 않는다: 0+경고로 두고 클라이언트는
+        // latestVersionKnown=false면 업데이트 안내를 띄우지 않는다.
+        console.warn(JSON.stringify({ event: 'latest_version_code_unset' }));
+      }
       return json(200, {
-        minVersionCode: Number(env.MIN_VERSION_CODE ?? 0),
-        latestVersionCode: Number(env.LATEST_VERSION_CODE ?? 46),
+        minVersionCode,
+        latestVersionCode: latestKnown ? Math.max(latestRaw, minVersionCode) : 0,
+        latestVersionKnown: latestKnown,
         notice: notice ?? null,
       }, origin, {
         // 공지/버전은 공개 정보. 짧게 캐시해 폴링·재실행 시 요청과
@@ -1958,7 +1440,7 @@ export async function handle(request, env) {
         return fail(400, 'invalid_input', origin);
       }
       const email = body.email.trim().toLowerCase();
-      const attemptKey = await sha256Hex('reset|' + email + '|' + ip);
+      const attemptKey = await hashedKey(env, 'reset', email, ip);
       const now = Date.now();
       const attempt = await db.prepare('SELECT count, window_start FROM login_attempts WHERE key = ?')
         .bind(attemptKey).first();
@@ -2006,22 +1488,19 @@ export async function handle(request, env) {
       const body = await readJsonBody(request);
       if (body && validEmail(body.email) && mailConfigured(env)) {
         const email = body.email.trim().toLowerCase();
-        const key = await sha256Hex('mail-reset|' + email + '|' + ip);
-        const now = Date.now();
-        const attempt = await db.prepare('SELECT count, window_start FROM login_attempts WHERE key = ?')
-          .bind(key).first();
-        const inWindow = attempt && now - attempt.window_start < 3600_000;
-        if (!inWindow || attempt.count < MAIL_SEND_MAX_PER_HOUR) {
-          if (!inWindow) {
-            await db.prepare(
-              'INSERT INTO login_attempts (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start')
-              .bind(key, now).run();
-          } else {
-            await db.prepare('UPDATE login_attempts SET count = count + 1 WHERE key = ?').bind(key).run();
-          }
+        // 이메일 해시/IP 상한은 계정 유무와 무관하게 센다(없는 주소 도배도
+        // 제한). 계정/전역 상한은 실제 발송 대상이 있을 때만 세어, 없는
+        // 주소 요청으로 전역 쿼터를 태우는 DoS를 막는다. 어느 경우든
+        // 응답은 아래 같은 202다.
+        const attempt = await reserveMailSend(env, db,
+          { email, ip, includeGlobal: false });
+        if (attempt.ok) {
           const user = await db.prepare(
             'SELECT id, email FROM users WHERE email = ? AND pw_hash IS NOT NULL').bind(email).first();
-          if (user) await sendResetMail(env, db, user);
+          if (user) {
+            const reserved = await reserveMailSend(env, db, { accountId: user.id });
+            if (reserved.ok) await sendResetMail(env, db, user, { alreadyReserved: true });
+          }
         }
       }
       // 안내 문구도 모두에게 똑같이 준다(계정 존재/제한/발송 실패 비노출).
@@ -2063,10 +1542,34 @@ export async function handle(request, env) {
       const body = await readJsonBody(request);
       if (!body || typeof body.code !== 'string' || body.code.length > 200) return fail(400, 'bad_request', origin);
       const codeHash = await sha256Hex(body.code);
-      const row = await db.prepare('SELECT user_id, provider, expires_at FROM exchange_codes WHERE code_hash = ?')
+      const row = await db.prepare(
+        'SELECT user_id, provider, device_code_challenge, expires_at FROM exchange_codes WHERE code_hash = ?')
         .bind(codeHash).first();
-      if (row) await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?').bind(codeHash).run();
-      if (!row || row.expires_at < Date.now()) return fail(401, 'invalid_code', origin);
+      if (!row) return fail(401, 'invalid_code', origin);
+      if (row.expires_at < Date.now()) {
+        await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?').bind(codeHash).run();
+        return fail(401, 'invalid_code', origin);
+      }
+      // 기기 바인딩된 코드는 verifier가 맞는 기기만 교환할 수 있다.
+      // 불일치 시 코드는 소비하지 않는다(정상 기기가 만료 전 재시도 가능,
+      // verifier는 256비트급이라 추측으로 뚫리지 않는다).
+      if (row.device_code_challenge) {
+        const verifier = body.codeVerifier ?? body.code_verifier;
+        if (typeof verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier)) {
+          return fail(401, 'invalid_code', origin);
+        }
+        const challenge = b64url(await crypto.subtle.digest('SHA-256', enc.encode(verifier)));
+        if (!timingSafeEqual(challenge, row.device_code_challenge)) {
+          return fail(401, 'invalid_code', origin);
+        }
+      } else if (env.OAUTH_REQUIRE_DEVICE_CHALLENGE === '1') {
+        // 바인딩 강제 모드에서는 구버전 무바인딩 코드를 받지 않는다.
+        await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?').bind(codeHash).run();
+        return fail(401, 'invalid_code', origin);
+      }
+      const consumed = await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?')
+        .bind(codeHash).run();
+      if (!consumed.meta || consumed.meta.changes === 0) return fail(401, 'invalid_code', origin);
       const user = await db.prepare(`SELECT id, email, email_verified_at, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id,
           (pw_hash IS NOT NULL) AS has_pw,
           (SELECT i.provider FROM identities i WHERE i.user_id = users.id ORDER BY i.provider LIMIT 1) AS identity_provider
@@ -2076,7 +1579,7 @@ export async function handle(request, env) {
       // 구 교환 코드(provider NULL)는 pw_hash/identity로 추론한다.
       user.auth_provider = normalizeAuthProvider(row.provider) ?? authProviderOf(user);
       user.custom_character = await appliedCustomCharacter(db, user);
-      return sessionResponse(200, await createSession(db, user.id, user.auth_provider), publicUser(user), origin, request);
+      return sessionResponse(200, await createSession(db, user.id, user.auth_provider, request), publicUser(user), origin, request);
     }
 
     if (method === 'POST' && path === '/auth/register') {
@@ -2101,12 +1604,12 @@ export async function handle(request, env) {
       user.friend_code = saved.friend_code;
       // 메일 연동이 있으면 인증 메일을 보낸다. 실패해도 가입은 막지 않는다
       // (설정에서 다시 보내기 가능, 복구 코드는 그대로 유효).
-      const mailStatus = await sendVerificationMail(env, db, user);
-      return sessionResponse(201, await createSession(db, id, 'email'), publicUser(user), origin, request,
+      const mail = await sendVerificationMail(env, db, user, ip);
+      return sessionResponse(201, await createSession(db, id, 'email', request), publicUser(user), origin, request,
         {
           recoveryCode,
-          verificationEmailSent: mailStatus === 'sent',
-          verificationEmail: mailGuidance(mailStatus),
+          verificationEmailSent: mail.status === 'sent',
+          verificationEmail: mailGuidance(mail.status, mail.retryAfterSeconds),
         });
     }
 
@@ -2116,7 +1619,7 @@ export async function handle(request, env) {
         return fail(400, 'invalid_input', origin);
       }
       const email = body.email.trim().toLowerCase();
-      const attemptKey = await sha256Hex(email + '|' + ip);
+      const attemptKey = await hashedKey(env, 'login', email, ip);
       const now = Date.now();
       const attempt = await db.prepare('SELECT count, window_start FROM login_attempts WHERE key = ?')
         .bind(attemptKey).first();
@@ -2132,7 +1635,7 @@ export async function handle(request, env) {
       const ok = user
         ? await verifyPassword(body.password, env.PEPPER, user.pw_hash)
         : await verifyPassword(body.password, env.PEPPER,
-            'pbkdf2-sha256$100000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+            'pbkdf2-sha256$v2$100000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
       if (!ok || !user) {
         if (!attempt || now - attempt.window_start >= LOGIN_WINDOW_MS) {
           await db.prepare(
@@ -2145,12 +1648,17 @@ export async function handle(request, env) {
         return fail(401, 'invalid_credentials', origin);
       }
       if (user.status === 'suspended') return fail(403, 'account_suspended', origin);
+      // 구 포맷/낮은 반복횟수 해시는 로그인 성공 시점에 v2로 업그레이드한다.
+      if (needsPasswordUpgrade(user.pw_hash)) {
+        await db.prepare('UPDATE users SET pw_hash = ? WHERE id = ?')
+          .bind(await hashPassword(body.password, env.PEPPER), user.id).run();
+      }
       user.auth_provider = 'email';
       user.custom_character = await appliedCustomCharacter(db, user);
       if (attempt) {
         await db.prepare('DELETE FROM login_attempts WHERE key = ?').bind(attemptKey).run();
       }
-      return sessionResponse(200, await createSession(db, user.id, 'email'), publicUser(user), origin, request);
+      return sessionResponse(200, await createSession(db, user.id, 'email', request), publicUser(user), origin, request);
     }
 
     // 이하 전부 인증 필요
@@ -2167,11 +1675,47 @@ export async function handle(request, env) {
     }
     if (method === 'GET' && path === '/me') return json(200, { user: publicUser(me) }, origin);
 
+    // 세션 목록/기기별 폐기: 본인 세션만. 토큰 해시는 노출하지 않고
+    // session_id(구 세션은 마이그레이션 백필값)로 식별한다.
+    if (method === 'GET' && path === '/auth/sessions') {
+      const rows = (await db.prepare(
+        `SELECT session_id, token_hash, provider, device_label, auth_at,
+           last_seen_at, created_at, expires_at
+         FROM sessions WHERE user_id = ? AND expires_at > ?
+         ORDER BY created_at DESC`).bind(me.id, Date.now()).all()).results;
+      return json(200, {
+        sessions: rows.map((r) => ({
+          id: r.session_id ?? r.token_hash,
+          provider: normalizeAuthProvider(r.provider) ?? authProviderOf(me),
+          deviceLabel: r.device_label ?? '알 수 없는 기기',
+          createdAt: r.created_at,
+          lastSeenAt: r.last_seen_at ?? r.created_at,
+          authAt: r.auth_at ?? r.created_at,
+          expiresAt: r.expires_at,
+          current: r.token_hash === me.session_token_hash,
+        })),
+      }, origin);
+    }
+    if (method === 'POST' && path === '/auth/sessions/revoke-others') {
+      const res = await db.prepare(
+        'DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?')
+        .bind(me.id, me.session_token_hash).run();
+      return json(200, { ok: true, revoked: res.meta?.changes ?? 0 }, origin);
+    }
+    const sessionOne = path.match(/^\/auth\/sessions\/([A-Za-z0-9-]{8,128})$/);
+    if (method === 'DELETE' && sessionOne) {
+      const res = await db.prepare(
+        'DELETE FROM sessions WHERE user_id = ? AND (session_id = ? OR token_hash = ?)')
+        .bind(me.id, sessionOne[1], sessionOne[1]).run();
+      if (!res.meta || res.meta.changes === 0) return fail(404, 'not_found', origin);
+      return json(200, { ok: true, revoked: true }, origin);
+    }
+
     // 기존 localStorage 토큰을 httpOnly 쿠키로 옮기는 1회 교환(웹 마이그레이션).
     // 새 세션을 쿠키로 발급하고 옛 세션은 폐기해 localStorage에 남은 원문을 무효화한다.
     if (method === 'POST' && path === '/auth/session-cookie') {
       const old = requestToken(request, origin);
-      const token = await createSession(db, me.id, authProviderOf(me));
+      const token = await createSession(db, me.id, authProviderOf(me), request);
       if (old && old !== token) {
         await db.prepare('DELETE FROM sessions WHERE token_hash = ?')
           .bind(await sha256Hex(old)).run();
@@ -2189,10 +1733,16 @@ export async function handle(request, env) {
           ok: false, error: 'mail_not_configured', ...mailGuidance('not_configured'),
         }, origin);
       }
-      const mailStatus = await sendVerificationMail(env, db, me);
-      if (mailStatus !== 'sent') {
+      const mail = await sendVerificationMail(env, db, me, ip);
+      if (mail.status === 'rate_limited') {
+        return json(429, {
+          ok: false, error: 'mail_rate_limited',
+          ...mailGuidance('rate_limited', mail.retryAfterSeconds),
+        }, origin, { 'Retry-After': String(mail.retryAfterSeconds ?? CONFIG.mailRetryAfterSeconds) });
+      }
+      if (mail.status !== 'sent') {
         return json(502, {
-          ok: false, error: 'mail_send_failed', ...mailGuidance(mailStatus),
+          ok: false, error: 'mail_send_failed', ...mailGuidance(mail.status),
         }, origin, { 'Retry-After': String(CONFIG.mailRetryAfterSeconds) });
       }
       return json(200, { ok: true, ...mailGuidance('sent') }, origin);
@@ -2358,7 +1908,13 @@ export async function handle(request, env) {
       return json(200, {
         ok: true, activityShare: body.share, activity: text,
         activityDetailShare: detailShare, activityDetail: detailText,
-        activityDetailUrl: detailUrl, user,
+        activityDetailUrl: detailUrl,
+        // 상위를 켠 응답에는 세부 기본 켜짐 고지를 실어 클라이언트가
+        // 켠 직후에도 안내할 수 있게 한다(켜기 전 고지는 GET /me 문구 사용).
+        activityDetailDefaultOn: true,
+        activityDetailNotice: body.share ? ACTIVITY_DETAIL_NOTICE : null,
+        activityDetailEffectiveShare: body.share && detailShare,
+        user,
       }, origin);
     }
 
@@ -2416,11 +1972,8 @@ export async function handle(request, env) {
       } else if (!body || body.confirm !== 'DELETE') {
         return fail(400, 'confirm_required', origin);
       }
-      // 소유 그룹은 최선임 멤버에게 승계(혼자면 삭제)한 뒤 계정 삭제
-      await transferOwnedGroups(db, me.id);
-      await clearAppliedCharactersOfOwner(db, me.id);
-      await purgeUserAttachments(db, me.id);
-      await db.prepare('DELETE FROM users WHERE id = ?').bind(me.id).run();
+      // 소유 그룹 승계 포함, 의존 행 명시 삭제(FK CASCADE 비의존)
+      await deleteUserExplicit(db, me.id);
       return json(200, { ok: true, deleted: true }, origin);
     }
 
@@ -2588,12 +2141,21 @@ export async function handle(request, env) {
       }
       const declaredLen = Number(request.headers.get('Content-Length') ?? 0);
       if (declaredLen > ATTACHMENT_MAX_BYTES) return fail(413, 'file_too_large', origin);
-      const buffer = await readBodyCapped(request, ATTACHMENT_MAX_BYTES);
-      if (!buffer) return fail(413, 'file_too_large', origin);
-      if (buffer.byteLength === 0) return fail(400, 'invalid_input', origin);
-      if (!attachmentContentOk(named.ext, new Uint8Array(buffer))) {
+      const rawBuffer = await readBodyCapped(request, ATTACHMENT_MAX_BYTES);
+      if (!rawBuffer) return fail(413, 'file_too_large', origin);
+      if (rawBuffer.byteLength === 0) return fail(400, 'invalid_input', origin);
+      if (!attachmentContentOk(named.ext, new Uint8Array(rawBuffer))) {
         return fail(415, 'unsupported_file_type', origin);
       }
+      // EXIF 등 메타데이터는 저장 전에 서버에서 제거한다(위치 정보 유출 방지).
+      // 제거 후 구조가 깨지면 거부한다.
+      const stripped = stripImageMetadata(named.ext, new Uint8Array(rawBuffer));
+      if (!stripped || stripped.byteLength === 0 ||
+          !attachmentContentOk(named.ext, stripped)) {
+        return fail(415, 'unsupported_file_type', origin);
+      }
+      const buffer = stripped.buffer.slice(
+        stripped.byteOffset, stripped.byteOffset + stripped.byteLength);
       const now = Date.now();
       const attachmentId = crypto.randomUUID();
       // 사용자 총량(20MB/30개, 미만료 기준)을 단일 문장으로 원자 검증
@@ -2655,8 +2217,8 @@ export async function handle(request, env) {
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
       };
-      if (origin && ALLOWED_ORIGINS.has(origin)) {
-        headers['Access-Control-Allow-Origin'] = origin;
+      if (isAllowedOrigin(origin)) {
+        headers['Access-Control-Allow-Origin'] = originValue(origin);
         headers['Vary'] = 'Origin';
         headers['Access-Control-Expose-Headers'] =
           'Content-Disposition, Content-Length, Content-Range, Accept-Ranges, ETag';
@@ -2698,6 +2260,23 @@ export async function handle(request, env) {
         }
         text = body.body.trim() === '' ? null : body.body;
       }
+      const parsedEventKey = parseClientRequestId(body.clientRequestId);
+      if (!parsedEventKey.ok) return fail(400, 'invalid_input', origin);
+      const eventRequestId = parsedEventKey.id;
+      if (eventRequestId) {
+        const existing = await existingEventRequest(db, me.id, eventRequestId);
+        if (existing.length > 0) {
+          const attachmentId = body.type === 'file' ? (body.attachmentId ?? null) : null;
+          if (!eventRequestMatches(existing,
+              { type: body.type, text, attachmentId, toId: body.to })) {
+            return fail(409, 'client_request_id_conflict', origin);
+          }
+          return json(200, {
+            ok: true, id: existing[0].id, attachmentId: existing[0].attachment_id ?? null,
+            deduplicated: true,
+          }, origin);
+        }
+      }
       // 직접 이벤트는 친구이거나 같은 그룹 멤버면 허용(개수 공유 규칙은 친구+동의 그대로)
       if (body.to === me.id ||
           (!(await areFriends(db, me.id, body.to)) && !(await shareGroup(db, me.id, body.to)))) {
@@ -2732,9 +2311,22 @@ export async function handle(request, env) {
           '메시지를 너무 빨리 보내고 있어요. 잠시 뒤에 다시 보내 주세요.');
       }
       if (body.type === 'chat') chatRateCheck(me.id, 'direct:' + body.to, text);
-      const res = await db.prepare(
-        'INSERT INTO events (from_id, to_id, type, body, attachment_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(me.id, body.to, body.type, text, attachmentId, Date.now()).run();
+      let res;
+      try {
+        res = await db.prepare(
+          'INSERT INTO events (from_id, to_id, type, body, attachment_id, client_request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(me.id, body.to, body.type, text, attachmentId, eventRequestId, Date.now()).run();
+      } catch (e) {
+        // 동시 재시도 경합: 유니크 인덱스에 걸리면 승자의 행을 반환한다.
+        const existing = await existingEventRequest(db, me.id, eventRequestId);
+        if (existing.length > 0 && eventRequestMatches(existing,
+            { type: body.type, text, attachmentId, toId: body.to })) {
+          return json(200, {
+            ok: true, id: existing[0].id, attachmentId, deduplicated: true,
+          }, origin);
+        }
+        throw e;
+      }
       return json(201, { ok: true, id: res.meta?.last_row_id ?? null, attachmentId }, origin);
     }
 
@@ -2779,7 +2371,6 @@ export async function handle(request, env) {
       });
       return json(200, { events }, origin);
     }
-
 
 
     // ---------- 그룹 ----------
@@ -2886,8 +2477,8 @@ export async function handle(request, env) {
       }
       // 그룹코드 추측 방지: 실패 누적 잠금(사용자+IP / IP 단독)을 먼저 본다.
       // 잠긴 동안의 시도는 하루 시도 상한을 소모하지 않는다.
-      const joinFailKey = await sha256Hex('group-join|' + me.id + '|' + ip + '\0' + env.PEPPER);
-      const joinIpFailKey = await sha256Hex('group-join-ip|' + ip + '\0' + env.PEPPER);
+      const joinFailKey = await hashedKey(env, 'group-join', me.id, ip);
+      const joinIpFailKey = await hashedKey(env, 'group-join-ip', ip);
       if (await failureLocked(db, joinFailKey, GROUP_JOIN_FAIL_MAX, GROUP_JOIN_FAIL_WINDOW_MS) ||
           await failureLocked(db, joinIpFailKey, GROUP_JOIN_IP_FAIL_MAX, GROUP_JOIN_FAIL_WINDOW_MS)) {
         return fail429(origin, 'join_locked', GROUP_JOIN_FAIL_WINDOW_MS / 1000,
@@ -2916,6 +2507,11 @@ export async function handle(request, env) {
       }
       // 그룹코드는 고정이라 만료 검사가 없다(구 그룹의 만료 시각도 무시).
       if (await myGroupRow(db, group.id, me.id)) return fail(409, 'already_member', origin);
+      // 강퇴 차단: 방장이 강퇴한 사용자는 같은 고정 코드로 재가입할 수 없다.
+      const banned = await db.prepare(
+        'SELECT 1 x FROM group_bans WHERE group_id = ? AND user_id = ?')
+        .bind(group.id, me.id).first();
+      if (banned) return fail(403, 'group_banned', origin);
       // 차단 관계는 방장 기준으로 검사(어느 방향이든)
       if (await isBlockedEither(db, me.id, group.owner_id)) return fail(403, 'blocked', origin);
       const mine = await db.prepare('SELECT COUNT(*) c FROM group_members WHERE user_id = ?')
@@ -2935,13 +2531,18 @@ export async function handle(request, env) {
          WHERE (SELECT COUNT(*) FROM group_members WHERE group_id = ?) < ?
            AND (SELECT COUNT(*) FROM group_members WHERE user_id = ?) < ?
            AND NOT EXISTS (SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM group_bans WHERE group_id = ? AND user_id = ?)
            AND EXISTS (SELECT 1 FROM groups WHERE id = ? AND invite_code_hash = ?)`)
         .bind(group.id, me.id, me.id, GROUP_VISIBLE_LIMIT, now,
           group.id, GROUP_CAPACITY, me.id, GROUP_MEMBERSHIP_LIMIT,
-          group.id, me.id, group.id, hash).run();
+          group.id, me.id, group.id, me.id, group.id, hash).run();
       if (!joined.meta || joined.meta.changes === 0) {
         // 경합으로 실패한 경우 사유를 다시 진단
         if (await myGroupRow(db, group.id, me.id)) return fail(409, 'already_member', origin);
+        const nowBanned = await db.prepare(
+          'SELECT 1 x FROM group_bans WHERE group_id = ? AND user_id = ?')
+          .bind(group.id, me.id).first();
+        if (nowBanned) return fail(403, 'group_banned', origin);
         const nowMembers = await db.prepare('SELECT COUNT(*) c FROM group_members WHERE group_id = ?')
           .bind(group.id).first();
         if (nowMembers.c >= GROUP_CAPACITY) return fail(409, 'group_full', origin);
@@ -3020,11 +2621,50 @@ export async function handle(request, env) {
       if (!row) return fail(404, 'not_found', origin);
       if (row.owner_id !== me.id) return fail(403, 'forbidden', origin);
       if (groupKick[2] === me.id) return fail(400, 'self', origin);
-      const res = await db.prepare(
+      const member = await db.prepare(
+        "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ? AND role <> 'owner'")
+        .bind(row.id, groupKick[2]).first();
+      if (!member) return fail(404, 'not_found', origin);
+      // 강퇴와 동시에 재가입 차단을 등록한다(고정 코드 재사용 방지).
+      // 차단 해제는 방장 전용 DELETE /groups/:id/bans/:userId.
+      await db.prepare(
+        `INSERT INTO group_bans (group_id, user_id, banned_by, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(group_id, user_id) DO UPDATE SET banned_by = excluded.banned_by,
+           created_at = excluded.created_at`)
+        .bind(row.id, groupKick[2], me.id, Date.now()).run();
+      await db.prepare(
         "DELETE FROM group_members WHERE group_id = ? AND user_id = ? AND role <> 'owner'")
         .bind(row.id, groupKick[2]).run();
+      return json(200, { ok: true, banned: true }, origin);
+    }
+
+    // 강퇴 차단 목록/해제: 방장만. 비멤버 404, 멤버 비방장 403.
+    const groupBans = path.match(/^\/groups\/([A-Za-z0-9-]{8,64})\/bans$/);
+    if (method === 'GET' && groupBans) {
+      const row = await myGroupRow(db, groupBans[1], me.id);
+      if (!row) return fail(404, 'not_found', origin);
+      if (row.owner_id !== me.id) return fail(403, 'forbidden', origin);
+      const rows = (await db.prepare(
+        `SELECT b.user_id, u.display_name, b.banned_by, b.created_at
+         FROM group_bans b JOIN users u ON u.id = b.user_id
+         WHERE b.group_id = ? ORDER BY b.created_at ASC`).bind(row.id).all()).results;
+      return json(200, {
+        bans: rows.map((r) => ({
+          userId: r.user_id, name: r.display_name,
+          bannedBy: r.banned_by ?? null, createdAt: r.created_at,
+        })),
+      }, origin);
+    }
+    const groupUnban = path.match(/^\/groups\/([A-Za-z0-9-]{8,64})\/bans\/([A-Za-z0-9-]{8,64})$/);
+    if (method === 'DELETE' && groupUnban) {
+      const row = await myGroupRow(db, groupUnban[1], me.id);
+      if (!row) return fail(404, 'not_found', origin);
+      if (row.owner_id !== me.id) return fail(403, 'forbidden', origin);
+      const res = await db.prepare(
+        'DELETE FROM group_bans WHERE group_id = ? AND user_id = ?')
+        .bind(row.id, groupUnban[2]).run();
       if (!res.meta || res.meta.changes === 0) return fail(404, 'not_found', origin);
-      return json(200, { ok: true }, origin);
+      return json(200, { ok: true, unbanned: true }, origin);
     }
 
     const groupEvents = path.match(/^\/groups\/([A-Za-z0-9-]{8,64})\/events$/);
@@ -3045,6 +2685,23 @@ export async function handle(request, env) {
           return fail(400, 'invalid_input', origin);
         }
         text = body.body.trim() === '' ? null : body.body;
+      }
+      const parsedEventKey = parseClientRequestId(body.clientRequestId);
+      if (!parsedEventKey.ok) return fail(400, 'invalid_input', origin);
+      const eventRequestId = parsedEventKey.id;
+      if (eventRequestId) {
+        const existing = await existingEventRequest(db, me.id, eventRequestId);
+        if (existing.length > 0) {
+          const attachmentId = body.type === 'file' ? (body.attachmentId ?? null) : null;
+          if (!eventRequestMatches(existing,
+              { type: body.type, text, attachmentId, groupId: row.id })) {
+            return fail(409, 'client_request_id_conflict', origin);
+          }
+          return json(200, {
+            ok: true, delivered: existing.length,
+            attachmentId: existing[0].attachment_id ?? null, deduplicated: true,
+          }, origin);
+        }
       }
       let attachmentId = null;
       if (body.type === 'file') {
@@ -3075,15 +2732,28 @@ export async function handle(request, env) {
       }
       if (body.type === 'chat') chatRateCheck(me.id, 'group:' + row.id, text);
       // 다른 멤버 전원에게 fan-out(차단 관계인 멤버는 제외), 단일 문장으로 스냅샷 일관성 유지
-      const res = await db.prepare(
-        `INSERT INTO events (from_id, to_id, type, body, group_id, attachment_id, created_at)
-         SELECT ?, gm.user_id, ?, ?, ?, ?, ?
-         FROM group_members gm
-         WHERE gm.group_id = ? AND gm.user_id <> ?
-           AND NOT EXISTS (SELECT 1 FROM blocks b
-             WHERE (b.blocker_id = ? AND b.blocked_id = gm.user_id)
-                OR (b.blocker_id = gm.user_id AND b.blocked_id = ?))`)
-        .bind(me.id, body.type, text, row.id, attachmentId, Date.now(), row.id, me.id, me.id, me.id).run();
+      let res;
+      try {
+        res = await db.prepare(
+          `INSERT INTO events (from_id, to_id, type, body, group_id, attachment_id, client_request_id, created_at)
+           SELECT ?, gm.user_id, ?, ?, ?, ?, ?, ?
+           FROM group_members gm
+           WHERE gm.group_id = ? AND gm.user_id <> ?
+             AND NOT EXISTS (SELECT 1 FROM blocks b
+               WHERE (b.blocker_id = ? AND b.blocked_id = gm.user_id)
+                  OR (b.blocker_id = gm.user_id AND b.blocked_id = ?))`)
+          .bind(me.id, body.type, text, row.id, attachmentId, eventRequestId,
+            Date.now(), row.id, me.id, me.id, me.id).run();
+      } catch (e) {
+        const existing = await existingEventRequest(db, me.id, eventRequestId);
+        if (existing.length > 0 && eventRequestMatches(existing,
+            { type: body.type, text, attachmentId, groupId: row.id })) {
+          return json(200, {
+            ok: true, delivered: existing.length, attachmentId, deduplicated: true,
+          }, origin);
+        }
+        throw e;
+      }
       return json(201, { ok: true, delivered: res.meta?.changes ?? 0, attachmentId }, origin);
     }
 
@@ -3588,10 +3258,47 @@ export async function handle(request, env) {
     if (path.startsWith('/admin/')) {
       const adminIds = (env.ADMIN_USER_IDS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
       if (!adminIds.includes(me.id)) return fail(403, 'forbidden', origin);
+      // 감사 로그는 작업 전에 기록한다(작업 도중 실패해도 시도 기록이 남음).
       const audit = async (action, targetId, detail) => {
         await db.prepare('INSERT INTO audit_log (admin_id, action, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?)')
           .bind(me.id, action, targetId ?? null, detail ?? null, Date.now()).run();
       };
+      // 민감 작업(모든 관리자 변경) 재인증: 마지막 인증 후 15분 안이거나,
+      // 요청 본문 password가 맞거나, POST /admin/reauth로 갱신한 경우만.
+      // 소셜 전용 계정은 비밀번호가 없어 재로그인(새 세션)이 재인증이다.
+      const adminBody = method === 'GET' ? null : await readJsonBody(request);
+      const authAt = me.auth_at ?? me.session_created_at ?? 0;
+      const recentlyAuthed = () => Date.now() - (me.auth_at ?? authAt) <= CONFIG.adminReauthWindowMs;
+      const tryPasswordReauth = async (password) => {
+        if (typeof password !== 'string' || !password) return false;
+        const row = await db.prepare('SELECT pw_hash FROM users WHERE id = ?').bind(me.id).first();
+        if (!row?.pw_hash || !(await verifyPassword(password, env.PEPPER, row.pw_hash))) return false;
+        me.auth_at = Date.now();
+        await db.prepare('UPDATE sessions SET auth_at = ? WHERE token_hash = ?')
+          .bind(me.auth_at, me.session_token_hash).run();
+        return true;
+      };
+      if (method === 'POST' && path === '/admin/reauth') {
+        if (recentlyAuthed()) return json(200, { ok: true, authAt: me.auth_at ?? authAt }, origin);
+        if (await tryPasswordReauth(adminBody?.password)) {
+          return json(200, { ok: true, authAt: me.auth_at }, origin);
+        }
+        const row = await db.prepare('SELECT pw_hash FROM users WHERE id = ?').bind(me.id).first();
+        return json(403, {
+          error: row?.pw_hash ? 'reauth_failed' : 'reauth_requires_relogin',
+          message: row?.pw_hash
+            ? '비밀번호가 맞지 않아요.'
+            : '소셜 로그인 계정은 다시 로그인한 뒤 관리자 작업을 해 주세요.',
+        }, origin);
+      }
+      if (method !== 'GET' && !recentlyAuthed() &&
+          !(await tryPasswordReauth(adminBody?.password))) {
+        return json(403, {
+          error: 'reauth_required',
+          message: '관리자 작업을 하려면 다시 인증해 주세요.',
+          reauth: { method: 'POST', path: '/admin/reauth' },
+        }, origin);
+      }
       if (method === 'GET' && path === '/admin/users') {
         // 최소 메타데이터만: 개수 기록·채팅 내용은 조회하지 않는다
         const rows = await db.prepare(
@@ -3609,11 +3316,9 @@ export async function handle(request, env) {
         if (targetId === me.id) return fail(400, 'self', origin);
         const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(targetId).first();
         if (!target) return fail(404, 'not_found', origin);
+        await audit(action, targetId, null); // 작업 전 기록
         if (action === 'delete') {
-          await transferOwnedGroups(db, targetId);
-          await clearAppliedCharactersOfOwner(db, targetId);
-          await purgeUserAttachments(db, targetId);
-          await db.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+          await deleteUserExplicit(db, targetId);
         } else {
           await db.prepare('UPDATE users SET status = ? WHERE id = ?')
             .bind(action === 'suspend' ? 'suspended' : 'active', targetId).run();
@@ -3621,7 +3326,6 @@ export async function handle(request, env) {
             await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
           }
         }
-        await audit(action, targetId, null);
         return json(200, { ok: true, action }, origin);
       }
       if (method === 'GET' && path === '/admin/reports') {
@@ -3634,10 +3338,12 @@ export async function handle(request, env) {
       }
       const reportResolve = path.match(/^\/admin\/reports\/(\d+)\/resolve$/);
       if (method === 'POST' && reportResolve) {
-        const res = await db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?")
+        const report = await db.prepare('SELECT id FROM reports WHERE id = ?')
+          .bind(Number(reportResolve[1])).first();
+        if (!report) return fail(404, 'not_found', origin);
+        await audit('resolve_report', null, reportResolve[1]); // 작업 전 기록
+        await db.prepare("UPDATE reports SET status = 'resolved' WHERE id = ?")
           .bind(Number(reportResolve[1])).run();
-        if (!res.meta || res.meta.changes === 0) return fail(404, 'not_found', origin);
-        await audit('resolve_report', null, reportResolve[1]);
         return json(200, { ok: true }, origin);
       }
       if (method === 'GET' && path === '/admin/audit') {
@@ -3646,18 +3352,18 @@ export async function handle(request, env) {
         return json(200, { audit: rows.results }, origin);
       }
       if (method === 'POST' && path === '/admin/notices') {
-        const body = await readJsonBody(request);
+        const body = adminBody;
         if (!body || typeof body.title !== 'string' || body.title.trim().length === 0 || body.title.length > 100 ||
             typeof body.body !== 'string' || body.body.length > 1000) return fail(400, 'invalid_input', origin);
+        await audit('create_notice', null, body.title.trim()); // 작업 전 기록
         const res = await db.prepare('INSERT INTO notices (title, body, created_at) VALUES (?, ?, ?)')
           .bind(body.title.trim(), body.body, Date.now()).run();
-        await audit('create_notice', null, body.title.trim());
         return json(201, { ok: true, id: res.meta?.last_row_id ?? null }, origin);
       }
       const noticeOff = path.match(/^\/admin\/notices\/(\d+)\/deactivate$/);
       if (method === 'POST' && noticeOff) {
+        await audit('deactivate_notice', null, noticeOff[1]); // 작업 전 기록
         await db.prepare('UPDATE notices SET active = 0 WHERE id = ?').bind(Number(noticeOff[1])).run();
-        await audit('deactivate_notice', null, noticeOff[1]);
         return json(200, { ok: true }, origin);
       }
       // 자체 캐릭터 심사 큐/모더레이션. 승인 전(pending_review)에는 공유판 비노출.
@@ -3703,7 +3409,7 @@ export async function handle(request, env) {
         const action = adminCharacterAction ? adminCharacterAction[2] : 'delete';
         const row = await sharedCharacterRow(db, characterId, me.id);
         if (!row || row.status === 'deleted') return fail(404, 'not_found', origin);
-        const body = method === 'POST' ? await readJsonBody(request) : {};
+        const body = method === 'POST' ? (adminBody ?? {}) : {};
         if (!body || typeof body !== 'object' ||
             (body.reason !== undefined && body.reason !== null &&
               (typeof body.reason !== 'string' || body.reason.length > 200 ||
@@ -3719,6 +3425,7 @@ export async function handle(request, env) {
                reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`)
             .bind(status, note, me.id, now, now, characterId).run();
         };
+        await audit(`${action}_character`, characterId, reason); // 작업 전 기록
         if (action === 'approve' || action === 'unhide') {
           const from = action === 'approve'
             ? ['pending_review', 'rejected', 'hidden'] : ['hidden'];
@@ -3750,7 +3457,6 @@ export async function handle(request, env) {
           await setStatus('deleted', row.moderation_note ?? null);
           await clearAppliedSharedCharacter(db, characterId);
         }
-        await audit(`${action}_character`, characterId, reason);
         const updated = await sharedCharacterRow(db, characterId, me.id);
         return json(200, { ok: true, character: shapeAdminCharacter(updated) }, origin);
       }
@@ -3880,7 +3586,9 @@ export async function handle(request, env) {
 }
 
 // 보관 기간 정책: counts 30일, ball/grow 이벤트 7일, 채팅/파일 이벤트 30일,
-// 첨부 원본 30일 만료, activity_days 180일, 만료 세션/상태/교환코드, 오래된 로그인 시도.
+// 첨부 원본 30일 만료, activity_days 180일, 만료 세션/상태/교환코드, 오래된 로그인 시도,
+// 감사 로그 365일, 집계 365/180일, 해결 신고 180일, 대기 친구요청 90일, 비활성 공지 365일
+// (CONFIG.retention*).
 // 정리 효율: 만료 조건 컬럼에 인덱스가 있다(schema.sql). 삭제는 배치로 나눠
 // 한 번의 cron이 하루 쓰기 한도를 다 먹지 않게 하고, 백로그가 남으면
 // 다음 cron이 이어서 지운다(CONFIG.cleanup*).
@@ -3921,6 +3629,24 @@ export async function cleanup(env) {
   await deleteExpired(db, 'shared_character_reports',
     "status = 'resolved' AND created_at < ?",
     [now - CONFIG.retentionResolvedReportDays * day]);
+  // 보관기간(2026-12-21 감사): 감사 로그/집계/해결 신고/대기 친구요청/
+  // 비활성 공지도 무기한 쌓이지 않게 정리한다. 열린 신고와 활성 공지,
+  // 그룹 차단(group_bans)은 그룹이 있는 동안 유지한다.
+  await deleteExpired(db, 'audit_log', 'created_at < ?',
+    [now - CONFIG.retentionAuditLogDays * day]);
+  await deleteExpired(db, 'feature_daily',
+    `date < date('now', '-${CONFIG.retentionFeatureDailyDays} days')`, []);
+  await deleteExpired(db, 'error_daily',
+    `date < date('now', '-${CONFIG.retentionErrorDailyDays} days')`, []);
+  await deleteExpired(db, 'reports',
+    "status = 'resolved' AND created_at < ?",
+    [now - CONFIG.retentionResolvedUserReportDays * day]);
+  await deleteExpired(db, 'friendships',
+    "status = 'pending' AND created_at < ?",
+    [now - CONFIG.retentionPendingFriendshipDays * day]);
+  await deleteExpired(db, 'notices',
+    'active = 0 AND created_at < ?',
+    [now - CONFIG.retentionInactiveNoticeDays * day]);
 }
 
 export default {

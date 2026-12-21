@@ -111,9 +111,29 @@ code = r"""
   if(__WORKER__)form.append('_worker.js',new Blob([__WORKER__],{type:'application/javascript'}),'_worker.js');
   const dep=await cloudflare.request({method:'POST',path:`/accounts/${accountId}/pages/projects/__PROJECT__/deployments`,body:form});
   await cloudflare.request({method:'DELETE',path:`/accounts/${accountId}/storage/kv/namespaces/${nsid}`});
-  return {url:dep.result.url,environment:dep.result.environment,stage:dep.result.latest_stage,uploaded:toUpload.map(f=>f.path)};
+  return {id:dep.result.id,url:dep.result.url,environment:dep.result.environment,stage:dep.result.latest_stage,uploaded:toUpload.map(f=>f.path)};
 """.replace('__FILES__', json.dumps(files)).replace('__HEADERS__', json.dumps(headers)) \
    .replace('__GZLEN__', str(len(gz))).replace('__NSID__', json.dumps(nsid)) \
    .replace('__KEY__', key).replace('__NCHUNKS__', str(len(chunks))).replace('__PROJECT__', PROJECT).replace('__EXTRA__', json.dumps(extra_manifest)).replace('__WORKER__', json.dumps(worker_js))
-run(code)
+out = run(code)
 print('deploy call finished')
+# 롤백 기록: 배포 ID를 releases/deployments.jsonl에 남긴다(비밀값 없음).
+try:
+    import datetime
+    dep_id = re.search(r'"id"\s*:\s*"([0-9a-f-]{8,})"', out)
+    dep_url = re.search(r'"url"\s*:\s*"(https://[^"]+)"', out)
+    release = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'release.json')))
+    record = {
+        'at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        'project': PROJECT,
+        'deploymentId': dep_id.group(1) if dep_id else None,
+        'url': dep_url.group(1) if dep_url else None,
+        'versionName': release.get('versionName'),
+        'versionCode': release.get('versionCode'),
+        'script': 'deploy-pages.py',
+    }
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'releases', 'deployments.jsonl'), 'a', encoding='utf-8') as f:
+        f.write(json.dumps(record, ensure_ascii=False) + '\n')
+    print('deployment recorded:', record['deploymentId'], record['url'])
+except Exception as e:
+    print('deployment record failed (deploy itself finished):', e)

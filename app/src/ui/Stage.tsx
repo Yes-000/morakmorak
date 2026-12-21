@@ -44,7 +44,6 @@ import {
   bubbleLifts,
   canShowAmbientBubble,
   residentReply,
-  type BubbleOrigin,
 } from '../domain/chat';
 import {
   SEASON_DECOR,
@@ -58,7 +57,6 @@ import {
   seasonOf,
   sitBesideChance,
   type Affinity,
-  type SignatureAction,
 } from '../domain/stageLife';
 import {
   buildActivityDetail,
@@ -84,12 +82,9 @@ import {
 } from './mainFeel';
 import { saveSnapshot } from './snapshot';
 import { Character, desaturate, type CharacterPose } from './Character';
-import type {
-  AppliedCustomCharacter,
-  CustomCharacterData,
-} from '../domain/customCharacter';
+import type { CustomCharacterData } from '../domain/customCharacter';
 import { CounterButtons, Footprints } from './Counter';
-import { formatSince, todayKey, type Pace } from '../domain/model';
+import { formatSince, todayKey } from '../domain/model';
 import {
   findNearestFreeSpot,
   isOverlapping,
@@ -105,8 +100,6 @@ import {
   ATTACHMENT_FILE_ACCEPT,
   ATTACHMENT_PHOTO_ACCEPT,
   axisBoundsPct,
-  ballFlight,
-  ballPointAt,
   laneBoundsPx,
   plateSide,
   snapClamp,
@@ -115,6 +108,7 @@ import {
   type PlateSide,
 } from './stageRules';
 import { FileBubble, StageFileBubble } from './FileBubble';
+import { SERVER_DATA_PURGED_EVENT } from '../application/api';
 import { LineIcon } from './LineIcon';
 import {
   PRESENCE_LABEL,
@@ -130,268 +124,37 @@ import {
   playPop,
   saveAffinity,
   saveChat,
-  type ChatAttachment,
   type ChatEntry,
-  type Prefs,
   type Presence,
-  type StagePosition,
-  type Resident,
 } from './prefs';
+import { Ball } from './StageBall';
+import {
+  STICKER_REPLIES,
+  axisCharPx,
+  charHeightPx,
+  charWidthPx,
+  estimatePlateHalfWidth,
+  impactStyle,
+  laneCharPx,
+  lastPosCache,
+  loadPanelPos,
+  loadPins,
+  pick,
+  rand,
+  savePanelPos,
+  savePins,
+} from './stageHelpers';
+import type {
+  ActorDef,
+  ActorRuntime,
+  ActorView,
+  Bubble,
+  Mode,
+  PanelPos,
+  StageProps,
+} from './stageModel';
 
-type Mode = 'walk' | 'idle' | 'doze' | 'sleep';
-type BubbleKind = 'chat' | 'activity' | 'sticker' | 'photo' | 'typing' | 'file';
-
-interface Bubble {
-  kind: BubbleKind;
-  /** ambient(자동 일상)만 다른 말풍선과 겹치지 않게 양보한다. */
-  origin: BubbleOrigin;
-  text: string;
-  /** 활동 말풍선의 세부 링크. 누르면 그 링크로 이동한다. */
-  link?: string | null;
-  image?: string;
-  /** kind='file'이면 첨부 메타. 본문은 인증 다운로드로 받는다. */
-  attachment?: ChatAttachment;
-}
-
-interface ActorDef {
-  id: string;
-  name: string;
-  /** 상주 주민인지. */
-  resident: boolean;
-  /** 표시 켠 실제 친구 그룹 멤버인지. 주민과 달리 가짜 반응을 하지 않는다. */
-  real?: boolean;
-  /** 실제 멤버의 서버 사용자 id와 대표 그룹(상호작용 전송 대상). */
-  userId?: string;
-  groupId?: string;
-  groupName?: string;
-  color: string;
-  variant: Prefs['variant'];
-  /** 자체 도트 캐릭터. 있으면 프리셋 대신 그린다(나·실제 멤버). */
-  custom?: CustomCharacterData | null;
-  baseSize: number;
-  presence: Presence;
-  activityText: string;
-  /** 세부 이름 클릭 시 열 링크. 세부가 숨겨져 있으면 null. */
-  activityLink?: string | null;
-  chats: string[];
-  statusEmoji: string;
-  startX: number;
-  startDir: 1 | -1;
-  startMode: Mode;
-  speed: number;
-  lane: number;
-  /** 이름표 아래 개수 칩(공유 ON일 때만). 없으면 표시 안 함. */
-  countChip?: string;
-}
-
-interface ActorRuntime {
-  x: number;
-  dir: 1 | -1;
-  mode: Mode;
-  modeUntil: number;
-  bubble: Bubble | null;
-  bubbleUntil: number;
-  nextChatAt: number;
-  hop: number;
-  squashUntil: number;
-  growUntil: number;
-  laneOffset: number;
-  dragging: boolean;
-  /** 길게 눌러 그 자리에 고정됨. 움직이지 않고 앉아 있다. */
-  pinned: boolean;
-  /** 드래그로 바닥에서 떨어진 곳에 놓여 그 근처를 맴도는 중. */
-  free: boolean;
-  anchorX: number;
-  anchorLane: number;
-  freeTargetX: number;
-  freePauseUntil: number;
-  /** 방향 전환 쿨다운 종료 시각. 쿨다운 중에는 돌지 않고 멈춘다(진동 방지). */
-  turnCooldownUntil: number;
-  /** 시그니처 행동 종료 시각과 종류. */
-  signatureUntil: number;
-  signature: SignatureAction | null;
-  signatureCooldownUntil: number;
-  /** 겹치지 않는 자리로 부드럽게 이동 중일 때의 목표. after는 도착 후 처리. */
-  slide: { x: number; lane: number; after?: 'pin' | 'walk'; walk?: boolean } | null;
-  /** 몸통 겹침이 시작된 시각(0이면 겹침 없음). 오래 지속되면 빈 자리로 재배치. */
-  overlapSince: number;
-  relocateCooldownUntil: number;
-}
-
-interface ActorView {
-  mode: Mode;
-  dir: 1 | -1;
-  bubble: Bubble | null;
-  hop: number;
-  squash: boolean;
-  grow: boolean;
-  presence: Presence;
-  pinned: boolean;
-  /** +1 직후 끄덕임(내 캐릭터만). */
-  nod: boolean;
-  signature: SignatureAction | null;
-}
-
-// 고정 위치는 이 기기 로컬 전용이다. 상대 화면과 동기화되지 않는다.
-const PIN_KEY = 'morakmorak:pins';
-function loadPins(): Record<string, { x: number; lane: number }> {
-  try {
-    return JSON.parse(localStorage.getItem(PIN_KEY) ?? '{}');
-  } catch {
-    return {};
-  }
-}
-function savePins(pins: Record<string, { x: number; lane: number }>) {
-  try {
-    localStorage.setItem(PIN_KEY, JSON.stringify(pins));
-  } catch {
-    /* 저장 실패는 무시 */
-  }
-}
-
-const PANEL_POS_KEY = 'morakmorak:mini-panel-pos';
-type PanelPos = { x: number; y: number };
-function loadPanelPos(): PanelPos | null {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PANEL_POS_KEY) ?? 'null') as PanelPos | null;
-    return raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) ? raw : null;
-  } catch {
-    return null;
-  }
-}
-function savePanelPos(pos: PanelPos) {
-  try {
-    localStorage.setItem(PANEL_POS_KEY, JSON.stringify(pos));
-  } catch {
-    /* 저장 실패는 무시 */
-  }
-}
-
-// 설정 화면을 다녀와도 캐릭터가 있던 자리에서 이어서 움직이도록
-// 마지막 위치를 모듈에 보관한다(위치 버튼으로 모일 때 걷는 모습이 보인다).
-const lastPosCache = new Map<string, { x: number; lane: number }>();
-
-// 이동 범위: 보이지 않는 벽 없이 몸통이 화면 끝에 딱 붙는 지점까지
-// (axisBoundsPct/laneBoundsPx). 이름표·말풍선 잘림은 shift와
-// 위/아래 방향 전환(plateSide)이 막으므로 범위를 더 좁히지 않는다.
-
-/** 실제 렌더링되는 캐릭터 폭(px). Character의 정수 배율과 맞춘다. */
-function charWidthPx(scale: number): number {
-  return 28 * Math.max(1, Math.round(2 * scale));
-}
-/** 실제 렌더링되는 캐릭터 높이(px, 26행 픽셀맵). */
-function charHeightPx(scale: number): number {
-  return 26 * Math.max(1, Math.round(2 * scale));
-}
-/** 가장자리를 따라가는 축 방향의 캐릭터 치수(좌/우 가장자리면 높이). */
-function axisCharPx(scale: number, edge: StagePosition): number {
-  return edge === 'left' || edge === 'right' ? charHeightPx(scale) : charWidthPx(scale);
-}
-/** 가장자리와 수직인 축 방향의 캐릭터 치수(좌/우 가장자리면 너비). */
-function laneCharPx(scale: number, edge: StagePosition): number {
-  return edge === 'left' || edge === 'right' ? charWidthPx(scale) : charHeightPx(scale);
-}
-const STICKER_REPLIES = ['🫶', '🌿 옆자리 지킬게요', '☕ 한 모금 어때요?'];
-
-function rand(min: number, max: number) {
-  return min + Math.random() * (max - min);
-}
-function pick<T>(arr: readonly T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-/**
- * 이름표 절반 너비 추정(px). 긴 닉네임(최대 20자) 이름표가 무대
- * 가장자리에서 잘리지 않게 plate-shift 클램프에 쓴다. 매 프레임
- * offsetWidth를 읽으면 레이아웃이 강제되므로 글자 수로 넉넉히
- * 추정한다(한글·이모지 11px, 그 외 6.5px, 패딩·점·배지 포함).
- * CSS max-width(240px)의 절반인 120px을 넘지 않는다.
- */
-function estimatePlateHalfWidth(def: ActorDef, isMe: boolean): number {
-  let width = 16 + 12; // 좌우 패딩 + 상태 점·간격
-  if (def.statusEmoji) width += 18;
-  for (const ch of def.name) width += (ch.codePointAt(0) ?? 0) > 0x1100 ? 11 : 6.5;
-  if (isMe) width += 30; // '· 나'
-  return Math.min(120, Math.max(44, width / 2));
-}
-
-export interface QuitStageProps {
-  /** 감연 캠페인 온/오프. 꺼져 있으면 카운터·개수 칩·페이스 줄이 없다. */
-  quitCampaign: boolean;
-  hide: boolean;
-  shareCount: boolean;
-  todayCount: number | null;
-  pace: Pace;
-  paceLineText: string;
-  pacemakerBubbleText: string;
-  times: number[];
-  sinceLastMs: number | null;
-  nowMs: number;
-  /** 요즘의 나를 무대에 올릴지(캠페인·토글·기록일·가림 판정은 App이 한다). */
-  pacemakerVisible: boolean;
-  pacemakerNameplate: boolean;
-  demo: boolean;
-  /** 그림자 발자국 시각(미니 패널 간격 줄 전용). 없으면 null. */
-  shadowAtMs: number | null;
-  onPlus: () => void;
-  onMinus: () => void;
-}
-
-/** 심사 동선 가이드가 무대에 보내는 신호. */
-export interface GuideSignal {
-  action: 'pace' | 'plus';
-  nonce: number;
-}
-
-export interface StageProps {
-  prefs: Prefs;
-  /** 내 상태 유효값(자동 판정 또는 수동 고정). 주민 상태는 일과대로다. */
-  effectivePresence: Presence;
-  swirl: boolean;
-  activityShare: boolean;
-  /** 세부 보이기 눈 토글. 감겨 있으면 내 미리보기에도 세부가 없다. */
-  activityDetailShare: boolean;
-  /**
-   * 서버에 저장된 내 활동(다른 기기 자동 감지일 수 있다). 있으면
-   * 내 캐릭터 미리보기도 상대 시점 그대로 이 문구를 보여준다.
-   */
-  serverActivity?: string | null;
-  serverActivityDetail?: string | null;
-  serverActivityDetailUrl?: string | null;
-  myLabel: string;
-  myColor: string;
-  /** 내가 적용 중인 자체 도트 캐릭터. 페이스메이커도 같은 그림을 쓴다. */
-  myCustom?: AppliedCustomCharacter | null;
-  members: Resident[];
-  /** 표시 켠 실제 친구 그룹 멤버(본인 제외·중복 제거됨). */
-  realMembers?: RealStageMember[];
-  /** 실제 멤버 탭=공을 서버로 보낸다. (커지기는 내 캐릭터 더블탭 전용) */
-  onRealInteract?: (member: RealStageMember, type: 'ball') => void;
-  /** 내 캐릭터 더블탭: 내가 커졌음을 표시 그룹/친구에게 알린다. */
-  onMyGrow?: () => void;
-  /** 파일 첨부 전송(업로드+이벤트). 성공하면 첨부 메타를 돌려준다. */
-  onSendFile?: (file: File, mimeType: string) => Promise<ChatAttachment>;
-  /** 파일 전송 대상. null이면 대상 없음 안내를 띄운다. */
-  fileTarget?: 'group' | 'friend' | null;
-  /** 로그인 여부. 비로그인이면 파일 첨부 안내를 띄운다. */
-  loggedIn?: boolean;
-  /** 토스트 안내(파일 검증·전송 실패 등). */
-  onNotice?: (msg: string) => void;
-  /** 표시 그룹이 하나라도 켜져 있으면 채팅을 그 그룹들에 보낸다. */
-  groupChatEnabled?: boolean;
-  onGroupChat?: (text: string) => void;
-  /** 기록 탭에서 보낸 말풍선. 무대가 뜨면 내 캐릭터 위에 보여준다. */
-  pendingBubble?: { text: string; at: number } | null;
-  onPendingBubbleConsumed?: () => void;
-  /** 수신 이벤트 큐. 해당 멤버 말풍선/공/커지기로 재생하고 소비를 알린다. */
-  incomingEvents?: IncomingStageEvent[];
-  onIncomingEventConsumed?: (id: number) => void;
-  groupName: string;
-  quit: QuitStageProps;
-  /** 심사 가이드 진행 중: 보행 감속 + 히트 영역 확대. */
-  guideMode?: boolean;
-  guideSignal?: GuideSignal | null;
-}
+export type { GuideSignal, QuitStageProps, StageProps } from './stageModel';
 
 export function Stage(props: StageProps) {
   const { prefs } = props;
@@ -630,6 +393,12 @@ export function Stage(props: StageProps) {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<ChatEntry[]>(() => loadChat());
+  // 로그아웃하면 서버파생 기록을 화면에서도 바로 비운다.
+  useEffect(() => {
+    const onPurged = () => setHistory([]);
+    window.addEventListener(SERVER_DATA_PURGED_EVENT, onPurged);
+    return () => window.removeEventListener(SERVER_DATA_PURGED_EVENT, onPurged);
+  }, []);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<PanelPos | null>(() => loadPanelPos());
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -3119,106 +2888,4 @@ export function Stage(props: StageProps) {
       )}
     </div>
   );
-}
-
-/** 무대 좌표(x %, lane px)를 무대 안 중심점 px로 바꾼다. */
-function stagePointPx(
-  pos: { x: number; lane: number },
-  edge: StagePosition,
-  stageW: number,
-  stageH: number,
-  scale: number,
-): { x: number; y: number } {
-  const charW = charWidthPx(scale);
-  const charH = charHeightPx(scale);
-  switch (edge) {
-    case 'top':
-      return { x: (pos.x / 100) * stageW, y: pos.lane + charH * 0.55 };
-    case 'left':
-      return { x: pos.lane + charW / 2, y: (pos.x / 100) * stageH };
-    case 'right':
-      return { x: stageW - pos.lane - charW / 2, y: (pos.x / 100) * stageH };
-    default:
-      return { x: (pos.x / 100) * stageW, y: stageH - pos.lane - charH * 0.55 };
-  }
-}
-
-/** 맞은 자리 별 임팩트의 위치(캐릭터 몸통 중심). */
-function impactStyle(
-  impact: { x: number; lane: number },
-  edge: StagePosition,
-  scale: number,
-): React.CSSProperties {
-  const charW = charWidthPx(scale);
-  const charH = charHeightPx(scale);
-  switch (edge) {
-    case 'top':
-      return { left: `${impact.x}%`, top: impact.lane + charH * 0.55 };
-    case 'left':
-      return { left: impact.lane + charW / 2, top: `${impact.x}%` };
-    case 'right':
-      return { right: impact.lane + charW / 2, top: `${impact.x}%` };
-    default:
-      return { left: `${impact.x}%`, bottom: impact.lane + charH * 0.45 };
-  }
-}
-
-/**
- * 하얀 눈덩이: 거리 비례 높이·시간의 포물선으로 날아가며 회전하고,
- * 맞으면 별 임팩트(ballLanded 쪽)와 함께 찌그러진다.
- */
-function Ball(props: {
-  from: { x: number; lane: number };
-  to: { x: number; lane: number };
-  edge: StagePosition;
-  scale: number;
-  stageRef: React.RefObject<HTMLDivElement | null>;
-  onLanded: () => void;
-}) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const landedRef = useRef(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const stage = props.stageRef.current;
-    const land = () => {
-      if (!landedRef.current) {
-        landedRef.current = true;
-        props.onLanded();
-      }
-    };
-    if (!el || !stage) {
-      land();
-      return;
-    }
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    const from = stagePointPx(props.from, props.edge, w, h, props.scale);
-    const to = stagePointPx(props.to, props.edge, w, h, props.scale);
-    el.style.left = `${from.x - 9}px`;
-    el.style.top = `${from.y - 9}px`;
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const flight = ballFlight(dx, dy);
-    const durationMs = reduced ? 180 : flight.durationMs;
-    const apexPx = reduced ? 0 : flight.apexPx;
-    const spinDeg = reduced ? 0 : flight.spinDeg;
-    // 포물선을 잘게 샘플링해 가로는 등속, 세로는 중력 궤적이 되게 한다.
-    const steps = 16;
-    const frames: Keyframe[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const point = ballPointAt(dx, dy, apexPx, t);
-      const squash = t === 1 ? ' scale(1.25, 0.7)' : ` scale(${1 + Math.sin(t * Math.PI) * 0.07})`;
-      frames.push({
-        transform: `translate(${point.x}px, ${point.y}px) rotate(${spinDeg * t}deg)${squash}`,
-        offset: t,
-      });
-    }
-    const anim = el.animate(frames, { duration: durationMs, easing: 'linear' });
-    anim.onfinish = land;
-    return () => anim.cancel();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return <span ref={ref} className="snow-ball" aria-hidden="true" />;
 }

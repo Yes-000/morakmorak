@@ -2,8 +2,13 @@
   "build": {
     "appId": "app.morakmorak.desktop",
     "electronFuses": {
+      "runAsNode": true,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": false,
-      "runAsNode": true
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
     },
     "electronLanguages": [
       "ko",
@@ -47,6 +52,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.0",
+    "@vitest/coverage-v8": "^3.2.7",
     "electron": "^39.0.0",
     "electron-builder": "^26.0.0",
     "typescript": "^5.8.0",
@@ -63,7 +69,8 @@
     "start": "npm run build && electron .",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
-    "dist:mac": "npm run build && electron-builder --mac zip --arm64 --x64"
+    "dist:mac": "npm run build && electron-builder --mac zip --arm64 --x64",
+    "test:coverage": "vitest run --coverage"
   },
-  "version": "0.14.27"
+  "version": "0.14.28"
 }

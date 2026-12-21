@@ -20,6 +20,13 @@ enum class BodyAction { FLOP, SPIN, STRETCH, PEEP, JUMP }
  * 웹 앱 Character.tsx의 픽셀 맵을 Canvas rect로 그린다. 배경은 투명.
  */
 class CharacterView(context: Context) : View(context) {
+
+    init {
+        // 그림 자체는 장식이다. TalkBack 노드는 터치 창(오버레이)나
+        // 클릭 가능한 무대 캐릭터가 따로 맡아 이름·동작을 제공한다.
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
     var variant: String = "cushion"
     var displayName: String = ""
     var pose: Pose = Pose.IDLE
@@ -77,6 +84,21 @@ class CharacterView(context: Context) : View(context) {
 
     /** 움직임 줄이기: 고유행동·흔들림·끄덕임을 재생하지 않는다. */
     var reduceMotion: Boolean = false
+
+    /**
+     * 지금 몸짓 애니메이션(고유행동·흔들림·끄덕임·갸웃)이 재생 중인지.
+     * tick이 정지 캐릭터의 invalidate를 건너뛸 때 쓴다.
+     */
+    fun isAnimating(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (reduceMotion) return false
+        if (actionKind != null && actionStart > 0L &&
+            nowMs - actionStart < actionDurationMs
+        ) return true
+        if (shakeStart > 0L && nowMs - shakeStart < 650L) return true
+        if (nodStart > 0L && nowMs - nodStart < 520L) return true
+        if (tiltStart > 0L && nowMs - tiltStart < 460L) return true
+        return false
+    }
 
     /** 고유행동 한 번 재생. 조용히 모드에서는 서비스가 호출하지 않는다. */
     fun playAction(kind: BodyAction, durationMs: Long = 900L) {

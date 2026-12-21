@@ -42,17 +42,35 @@ node server/admin.mjs set <내 사용자ID> --deploy
 
 - D1 Time Travel: 무료 티어에서 최근 7일 시점 복원 가능(Cloudflare 대시보드 >
   D1 > morakmorak > Time Travel). 7일이 지나면 사라지므로 이것만 믿으면 안 된다.
-- 수동 덤프: `node server/backup.mjs` → `~/morakmorak-backup-*.json`
-  (권한 600, 개인정보 포함이라 레포에 넣지 않는다).
-  - 그룹/그룹 멤버/첨부까지 포함한다. 세션·OAuth 상태·잠금 카운트는 제외
-    (복구 후 재로그인하면 된다).
+- 수동/자동 덤프: `node server/backup.mjs` → `~/morakmorak-backup-*.json.enc`
+  (권한 600, **AES-256-GCM 암호화가 기본**). sqlite_master에서 발견한
+  **전 테이블**을 동적으로 포함한다(shared_character_shares, group_bans,
+  schema_migrations, 세션/토큰 해시 포함). 복원 순서는 FK 안전 순서이고,
+  모르는 새 테이블은 뒤에 붙이며 경고를 출력한다.
+  - 패스프레이즈(12자 이상)는 env `BACKUP_PASSPHRASE` 또는
+    `~/.morakmorak-backup-passphrase`(600)에서 읽는다. 없으면 평문으로
+    떨어지지 않고 중단한다. 평문은 `--plain` 명시 시에만 만든다(권장 안 함).
+  - **[사용자]** 패스프레이즈 파일을 비밀번호 관리자에도 보관한다. 잃으면
+    암호화 백업을 열 수 없다.
+  - `--keep <개수>`(기본 14): 같은 디렉터리의 오래된 백업을 정리한다.
+    `--dir <디렉터리>`, `--out <파일>`로 위치를 바꿀 수 있다.
   - 첨부 BLOB 인코딩은 복구 리허설에서 1건 내려받아 확인할 것.
     첨부는 30일 만료라 급하면 건너뛰고 나머지를 먼저 복원해도 된다.
-- 권장 주기: 주 1회 덤프 + 큰 변경(스키마/배포) 직전 덤프.
+- 권장 주기: 주 1회 덤프 + 큰 변경(스키마/배포) 직전 덤프. 자동화 cron 예시
+  (이 컴퓨터 기준, 패스프레이즈 파일이 있어야 동작):
+  ```cron
+  # 매주 월요일 04:10 KST 백업, 최근 14개 보관
+  10 4 * * 1 cd ~/workspace/projects/morakmorak && /usr/bin/node server/backup.mjs --keep 14 >> ~/morakmorak-backup.log 2>&1
+  ```
+  cron 환경의 node 경로가 다르면 `which node` 결과로 바꾼다.
 - **[사용자]** 덤프 파일을 이 컴퓨터 밖에 한 부 더 둔다(암호화 USB/비밀번호 관리자 첨부).
   컴퓨터가 죽으면 덤프도 같이 죽는다.
+- 복원: `node server/restore.mjs <백업파일> --dry-run`으로 먼저 확인하고,
+  실제 복원은 `--yes`(새 D1이면 `--apply-schema` 추가, 기존 행 교체는
+  `--replace`). 대상은 env `D1_ID`이며 기본값이 운영 DB이므로, 리허설은
+  반드시 임시 D1의 ID를 지정해서 한다.
 - 복구 리허설(분기 1회 권장): 테스트 계정 생성 → 덤프 → 새 임시 D1에
-  `schema.sql` 적용 → 덤프 테이블 순서대로 INSERT → 행 수/해시/첨부 1건 확인 →
+  `restore.mjs --apply-schema --yes` → 행 수/해시/첨부 1건 확인 →
   임시 DB 삭제. 2026-12-19에 1회 실행 완료(RELEASE_CHECKLIST.md).
 
 ## 4. 키 이중 보관
@@ -104,7 +122,7 @@ node server/admin.mjs set <내 사용자ID> --deploy
   켜면 약 190만 요청으로 한도를 넘으므로, 그 전에 폴링 간격 확대나
   유료 전환($5/월)을 결정한다.
 - 코드 쪽 무료 한도 보완(2026-12-20, 다음 배포부터 적용):
-  - 제한값은 `worker.js` 상단 `CONFIG` 객체에 모았다. 유료 전환 시
+  - 제한값은 `server/lib/config.js`의 `CONFIG` 객체에 모았다. 유료 전환 시
     이 값들만 올리면 된다(`usage-check.mjs` LIMITS도 같은 값으로 맞출 것).
   - 채팅 도배: 사용자별 10초 8개/분당 30개 + 같은 대상 5초 안 동일 본문
     중복 차단(인메모리, isolate 단위) + 기존 DB 행 분당 30행. 429 응답에
@@ -201,3 +219,50 @@ node server/admin.mjs set <내 사용자ID> --deploy
   "테스트" 상태라 테스트 사용자로 등록된 계정만 로그인된다.
   공개 전에 동의 화면을 게시(publish)하거나, 베타 기간에는
   테스터 이메일을 테스트 사용자로 추가한다.
+
+## 8. 서버 감사 정책 (2026-12-21)
+
+- **메일 발송 제한**: 가입 인증/인증 재발송/비밀번호 재설정 모두 계정·이메일
+  해시·IP 시간당 상한(3/3/10)과 전역 일일 상한(기본 250, env
+  `MAIL_DAILY_LIMIT`)을 통과해야 발송한다. 재설정 요청은 제한에 걸려도
+  없는 계정과 같은 202 응답이라 계정 존재를 드러내지 않는다. 인증 재발송은
+  로그인 상태라 429 + `Retry-After`로 안내한다.
+- **강퇴 차단**: 방장이 강퇴하면 `group_bans`에 등록되어 고정 그룹코드로
+  재가입할 수 없다(403 `group_banned`). 방장만 `GET /groups/:id/bans` 조회,
+  `DELETE /groups/:id/bans/:userId`로 해제할 수 있다. 자발적 나가기는 차단 아님.
+- **딥링크 기기 바인딩**: OAuth 시작 시 클라이언트가 `code_challenge`(S256)를
+  보내면 state→교환코드에 전파되고, `POST /auth/exchange`에서
+  `codeVerifier`가 맞아야 교환된다. 구버전(challenge 없음)은 호환을 위해
+  기존대로 동작한다. 전 클라이언트가 바인딩을 보내면 env
+  `OAUTH_REQUIRE_DEVICE_CHALLENGE=1`로 강제할 수 있다(무바인딩 거부).
+- **세션 목록/폐기**: `GET /auth/sessions`(기기 라벨·로그인 수단·최근 사용·
+  현재 기기 표시), `DELETE /auth/sessions/:id`,
+  `POST /auth/sessions/revoke-others`.
+- **관리자 재인증**: 관리자 변경 작업은 마지막 인증 후 15분 안이거나 요청
+  본문 `password`가 맞아야 한다. 아니면 403 `reauth_required`이며
+  `POST /admin/reauth {password}`로 갱신한다. 소셜 전용 계정은 재로그인이
+  재인증이다. 감사 로그는 작업 전에 기록된다.
+- **비밀번호 해시 v2**: `pbkdf2-sha256$v2$<반복횟수>$salt$digest`. 구 해시는
+  저장된 반복횟수로 검증하고 로그인 성공 시 v2로 업그레이드된다.
+- **CORS**: 운영 기본값에 localhost가 없다. 로컬 개발만
+  `ALLOW_LOCALHOST_ORIGINS=1`로 켜고, 추가 https Origin은
+  `EXTRA_ALLOWED_ORIGINS`로 더한다. OAuth 복귀 주소도 같은 규칙이다.
+- **첨부 EXIF 제거**: JPEG APP1/APP13/COM, PNG ancillary 청크(eXIf/tEXt 등,
+  tRNS·색상 청크 유지), WebP EXIF/XMP 청크를 저장 전에 서버에서 제거한다.
+  JPEG는 EOI 뒤 꼬리(모션포토 등)도 잘린다.
+- **세부 활동 고지**: 세부 기본값은 켜짐을 유지한다. `GET /me`의
+  `user.activityDetailNotice` 문구를 상위 공유를 켜기 전에 보여주고,
+  `PUT /me/activity` 응답에도 같은 고지와 실효 공유 여부가 실린다.
+  눈 토글을 끄면 세부 문구/링크는 서버에 저장되지 않는다.
+- **보관기간**: 감사 로그 365일, feature_daily 365일, error_daily 180일,
+  해결된 신고 180일, 대기 친구요청 90일, 비활성 공지 365일 뒤 cleanup이
+  지운다(CONFIG.retention*). 열린 신고·활성 공지·그룹 차단은 유지한다.
+- **계정 삭제**: FK CASCADE에 기대지 않고 의존 행을 명시 삭제한다.
+  감사 로그의 관리자 ID는 책임 추적용으로 남고 보관기간으로 정리된다.
+- **마이그레이션 원장**: `server/migrations.mjs`의 명명 마이그레이션을
+  deploy가 `schema_migrations`에 체크섬과 함께 기록한다. 적용된 SQL을
+  수정하면 체크섬 불일치로 배포가 중단된다(새 마이그레이션을 추가할 것).
+  중복 컬럼/테이블 없음(신규 DB)은 기록 후 통과, 그 외 오류는 배포 중단.
+- **버전 정보**: `LATEST_VERSION_CODE`가 없으면 `/app-config`는
+  `latestVersionCode: 0, latestVersionKnown: false`를 주고 서버 로그에
+  경고를 남긴다. 클라이언트는 known이 false면 업데이트 안내를 띄우지 않는다.

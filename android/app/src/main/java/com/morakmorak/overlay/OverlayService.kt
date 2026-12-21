@@ -9,23 +9,20 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PersistableBundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
@@ -37,6 +34,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -45,13 +43,11 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -59,7 +55,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -81,53 +76,6 @@ class OverlayService : Service() {
     private var screenW = 1080
     private var screenH = 1920
 
-    private class Actor(
-        val name: String,
-        val view: CharacterView,
-        val params: WindowManager.LayoutParams,
-        /** 가장자리를 따라가는 위치(가로 가장자리면 x, 세로면 y). */
-        var pos: Float,
-        var dir: Float,
-        val speed: Float,
-        var activity: String,
-        var stateUntil: Long,
-        /** 그 자리에 고정됨(길게 눌러 내 화면에서만 고정/해제). 움직이지 않는다. */
-        var pinned: Boolean = false,
-        /** 드래그로 가장자리에서 떨어진 곳에 놓여 그 근처를 맴도는 중. */
-        var freeMode: Boolean = false,
-        var anchorX: Float = 0f,
-        var anchorY: Float = 0f,
-        var targetX: Float = 0f,
-        var targetY: Float = 0f,
-        var freePauseUntil: Long = 0L,
-        var dragging: Boolean = false,
-        /** 창 왼쪽 위 좌표의 실수값. params.x/y(정수)는 여기서 반올림해 동기화한다.
-         *  정수 좌표만 쓰면 작은 분리 이동이 잘려 떨림이 생긴다. */
-        var fx: Float = 0f,
-        var fy: Float = 0f,
-        /** 자유 이동 속도(px/tick). 감쇠를 걸어 부드럽게 방향을 바꾼다. */
-        var velX: Float = 0f,
-        var velY: Float = 0f,
-        /** 방향 전환 쿨다운: 이 시각 전에는 다시 방향을 바꾸지 않는다(왔다갔다 방지). */
-        var turnCooldownUntil: Long = 0L,
-        /** 겹치지 않는 자리로 부드럽게 밀려나는 중(드롭·고정 직후). */
-        var settling: Boolean = false,
-        var settleX: Float = 0f,
-        var settleY: Float = 0f,
-        /** 밀려나기가 끝난 뒤 취할 자세. */
-        var settlePose: Pose = Pose.IDLE,
-        /** 위치 버튼으로 가장자리까지 걸어가는 중(settle의 걷기 버전). */
-        var relocating: Boolean = false,
-        /** 자유 이동이 장애물에 막혀 제자리인 채로 있는 시작 시각. */
-        var freeBlockedSince: Long = 0L,
-        /** 커졌다 작아지기로 일시 확대 중. 이동·크기 반영을 잠시 멈춘다. */
-        var growing: Boolean = false,
-        /** 캐릭터 본체만 받는 투명 터치 창. 시각 창(말풍선·이름표 포함)은
-         *  FLAG_NOT_TOUCHABLE이라 그 영역 터치는 아래 앱으로 통과한다. */
-        var touchView: View? = null,
-        var touchParams: WindowManager.LayoutParams? = null,
-    )
-
     private val actors = mutableListOf<Actor>()
 
     /**
@@ -142,6 +90,13 @@ class OverlayService : Service() {
     @Volatile private var visibleGroupIds: List<String> = emptyList()
     private var groupPollScheduled = false
     @Volatile private var groupPollInFlight = false
+    /** 적응형 폴링: 마지막 신호(변화 수신·내 활동) 시각과 연속 실패 수. */
+    @Volatile private var lastPollSignalAt = 0L
+    @Volatile private var pollErrorStreak = 0
+    /** 채팅 재전송 큐 동시 접근 방지와 전송 중 표시. */
+    private val chatOutboxLock = Any()
+    @Volatile private var chatFlushInFlight = false
+    private var chatRetryScheduled = false
     @Volatile private var groupFetchInFlight = false
     @Volatile private var lastSyncedCharacterKey: String? = null
 
@@ -175,10 +130,18 @@ class OverlayService : Service() {
     /** 가입 직후 복구 코드 안내(패널 계정 칸에 보여준다). */
     private var panelRecoveryCode: String? = null
     private var lastKnownLoggedIn = false
+    /** prominent disclosure를 펼쳐 둔 권한 종류. 동의 전에는 설정을 열지 않는다. */
+    private var pendingDisclosure: PermissionDisclosure.Kind? = null
     private var panelDeletePasswordDraft = ""
     private var accountProviderRefreshTried = false
     private var tickCount = 0
     private var tickScheduled = false
+    // tick 간격이 움직임에 따라 달라지므로 주기 작업은 횟수가 아니라
+    // 시각으로 판정한다(1초/5초/10초/15초 작업).
+    private var lastTickSecondAt = 0L
+    private var lastTickFiveSecAt = 0L
+    private var lastTickTenSecAt = 0L
+    private var lastTickFifteenSecAt = 0L
 
     // tick이 매번 SharedPreferences를 조회하지 않게 1초 캐시한다.
     // 설정 변경 지점(applyAppearance 등)에서는 강제 갱신한다.
@@ -237,8 +200,6 @@ class OverlayService : Service() {
     private var settingsPanel: OutsideLayout? = null
     private var settingsParams: WindowManager.LayoutParams? = null
 
-    // 앱 하단 탭과 같은 구조·순서: 홈/그룹/캐릭터/기록/프로필.
-    enum class SettingsTab { HOME, GROUP, CHARACTER, RECORD, PROFILE }
     private var settingsTab: SettingsTab = SettingsTab.HOME
     private var settingsContent: LinearLayout? = null
     private var settingsScroll: ScrollView? = null
@@ -526,61 +487,7 @@ class OverlayService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundWithNotification() {
-        val channelId = "morakmorak_overlay"
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(channelId, "UnM 오버레이", NotificationManager.IMPORTANCE_LOW)
-        )
-        val openIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val stopIntent = PendingIntent.getService(
-            this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification: Notification = Notification.Builder(this, channelId)
-            .setContentTitle("UnM이 옆자리를 지키는 중")
-            .setContentText(
-                if (Prefs.quitMode(this) == QuitMode.MESSENGER) {
-                    "내 캐릭터를 누르면 한마디, 설정 버튼을 누르면 설정이에요"
-                } else {
-                    "내 캐릭터를 누르면 오늘 기록과 +1/-1, 설정 버튼을 누르면 설정이에요"
-                },
-            )
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "끄기", stopIntent).build())
-            .setOngoing(true)
-            .build()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(1, notification)
-        }
-    }
-
-    private fun overlayType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-
-    private fun baseParams(w: Int, h: Int, focusable: Boolean): WindowManager.LayoutParams {
-        var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        if (!focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        return WindowManager.LayoutParams(w, h, overlayType(), flags, PixelFormat.TRANSLUCENT)
-            .apply { gravity = Gravity.TOP or Gravity.START }
-    }
-
     // ---------- 캐릭터 ----------
-
-    private data class Def(
-        val name: String, val variant: String, val pose: Pose,
-        val emoji: String = "", val statusMsg: String = "",
-    )
 
     /**
      * 상주 주민: 원래 무대에 사는 캐릭터들이다. 실제 친구의 실시간
@@ -597,12 +504,6 @@ class OverlayService : Service() {
                 )
             }
 
-    private fun currentBand(): NowPackage.TimeBand =
-        NowPackage.timeBand(java.time.LocalTime.now(zone()).hour)
-
-    private fun residentOf(actor: Actor): NowPackage.Resident? =
-        NowPackage.resident(actor.name)
-
     /** 내부 키("나" 등) → 화면에 보여줄 이름. */
     private fun displayNameFor(key: String): String = when {
         key == "나" -> Prefs.myName(this)
@@ -612,10 +513,6 @@ class OverlayService : Service() {
     }
 
     private fun me(): Actor? = actors.firstOrNull { it.name == "나" }
-
-    /** 캐릭터 픽셀 크기: 전체 크기 단계만 쓴다(내 캐릭터만 따로 조절 없음). */
-    private fun pixelFor(actorName: String): Int =
-        Prefs.pixelForLevel(Prefs.sizeLevel(this))
 
     private fun createActors() {
         val edge = cachedEdge()
@@ -691,11 +588,7 @@ class OverlayService : Service() {
         syncQuitUi()
     }
 
-
     // ---------- 그룹 멤버 캐릭터 ----------
-
-    private fun isGroupActor(actor: Actor): Boolean =
-        GroupLogic.isGroupActorKey(actor.name)
 
     private fun groupDisplayOf(actor: Actor): DisplayGroupMember? =
         groupMembers[actor.name]
@@ -875,21 +768,6 @@ class OverlayService : Service() {
             actors.filter { isGroupActor(it) }.forEach { relocateIfOverlapping(it) }
         }
         refreshVisibility()
-    }
-
-    /** 그룹 멤버 상태(활동중/자리비움/오프라인)를 자세·상태 점에 반영한다. */
-    private fun applyGroupPresence(actor: Actor, presence: String) {
-        if (actor.growing || actor.dragging) return
-        val pose = when (presence) {
-            "online" -> if (actor.pinned) Pose.SIT else Pose.WALK
-            "away" -> Pose.DOZE
-            else -> Pose.SLEEP
-        }
-        actor.view.pose = pose
-        actor.view.statusColor = statusColorFor(pose)
-        // 주민처럼 임의로 자세를 바꾸지 않는다. 다음 그룹 동기화가 상태를 정한다.
-        actor.stateUntil = Long.MAX_VALUE / 2
-        actor.view.invalidate()
     }
 
     /**
@@ -1223,37 +1101,6 @@ class OverlayService : Service() {
         }.start()
     }
 
-    private fun toastLong(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    }
-
-    /**
-     * 첨부 열기(카카오톡식). 사진·영상은 앱 내 크게 보기(하단
-     * 다운로드·복사·공유 메뉴)로 바로 열고, PDF·txt는
-     * 열기·다운로드·공유 메뉴 다이얼로그를 띄운다.
-     * 실제 다운로드·외부 앱 열기는 메뉴 액티비티가 맡는다.
-     */
-    private fun openAttachment(meta: AttachmentMeta) {
-        if (Auth.loadUser(this) == null) {
-            toastLong("로그인해야 파일을 열 수 있어요")
-            return
-        }
-        val intent = if (AttachmentLogic.hasPreview(meta.mimeType)) {
-            AttachmentViewerActivity.intentFor(this, meta)
-        } else {
-            AttachmentMenuActivity.intentFor(this, meta)
-        }
-        runCatching { startActivity(intent) }.onFailure {
-            toastLong(
-                if (AttachmentLogic.hasPreview(meta.mimeType)) {
-                    "크게 보기를 열지 못했어요"
-                } else {
-                    "파일 메뉴를 열지 못했어요"
-                },
-            )
-        }
-    }
-
     /**
      * 그룹 이벤트 전송(백그라운드). 실패하면 내 캐릭터 말풍선으로만 알리고
      * 상대가 받은 척하는 가짜 반응은 만들지 않는다.
@@ -1278,38 +1125,178 @@ class OverlayService : Service() {
         }.start()
     }
 
-    /** 표시 그룹 전부에 채팅을 보낸다. */
+    /**
+     * 표시 그룹 전부에 채팅을 보낸다. 그룹마다 멱등키를 붙여
+     * 로컬 큐에 먼저 적재한 뒤 전송하므로, 실패하거나 앱이
+     * 죽어도 같은 키로 재전송되어 중복 없이 도착한다.
+     */
     private fun sendChatToVisibleGroups(text: String) {
-        visibleGroupIds.forEach { groupId ->
-            sendGroupEventAsync(groupId, "chat", text)
+        val now = System.currentTimeMillis()
+        lastPollSignalAt = now
+        synchronized(chatOutboxLock) {
+            var queue = Prefs.pendingChats(this)
+            visibleGroupIds.forEach { groupId ->
+                queue = ChatOutboxLogic.enqueue(
+                    queue,
+                    PendingChat(
+                        groupId = groupId,
+                        body = text,
+                        clientRequestId =
+                            java.util.UUID.randomUUID().toString(),
+                        createdAtMs = now,
+                    ),
+                    now,
+                )
+            }
+            Prefs.setPendingChats(this, queue)
+        }
+        flushChatOutbox()
+    }
+
+    private val chatRetry = object : Runnable {
+        override fun run() {
+            chatRetryScheduled = false
+            if (running) flushChatOutbox()
         }
     }
 
-    // ---------- 이벤트 폴링 (15초, 화면 꺼짐 시 60초) ----------
+    /** 다음 재시도 시각에 맞춰 깨운다. 보낼 게 없으면 예약하지 않는다. */
+    private fun scheduleChatRetry() {
+        if (!running || chatRetryScheduled) return
+        val delay = synchronized(chatOutboxLock) {
+            ChatOutboxLogic.nextRetryDelayMs(
+                Prefs.pendingChats(this), System.currentTimeMillis(),
+            )
+        } ?: return
+        chatRetryScheduled = true
+        handler.postDelayed(chatRetry, delay)
+    }
+
+    /**
+     * 큐에서 보낼 수 있는 채팅을 오래된 순으로 전송한다.
+     * 성공하면 지우고, 재시도 가능한 실패(네트워크·5xx·429)는
+     * 백오프해 남기며, 그 외 4xx는 버리고 한 번만 알린다.
+     */
+    private fun flushChatOutbox() {
+        if (chatFlushInFlight) return
+        if (Auth.loadUser(this) == null) return
+        val due = synchronized(chatOutboxLock) {
+            val now = System.currentTimeMillis()
+            val pruned = ChatOutboxLogic.prune(Prefs.pendingChats(this), now)
+            Prefs.setPendingChats(this, pruned)
+            ChatOutboxLogic.due(pruned, now)
+        }
+        if (due.isEmpty()) {
+            scheduleChatRetry()
+            return
+        }
+        chatFlushInFlight = true
+        Thread {
+            var droppedMessage: String? = null
+            try {
+                for (item in due) {
+                    try {
+                        Auth.sendGroupEvent(
+                            this, item.groupId, "chat", item.body,
+                            clientRequestId = item.clientRequestId,
+                        )
+                        synchronized(chatOutboxLock) {
+                            Prefs.setPendingChats(
+                                this,
+                                Prefs.pendingChats(this).filterNot {
+                                    it.clientRequestId ==
+                                        item.clientRequestId
+                                },
+                            )
+                        }
+                    } catch (e: Auth.ApiException) {
+                        if (ChatOutboxLogic.isRetryable(e.status)) {
+                            rescheduleChat(item)
+                        } else {
+                            dropChat(item)
+                            droppedMessage = Auth.errorMessage(e.code)
+                        }
+                    } catch (e: Exception) {
+                        // 네트워크 오류: 백오프해 다음 기회에 다시 보낸다.
+                        rescheduleChat(item)
+                    }
+                }
+            } finally {
+                chatFlushInFlight = false
+                handler.post {
+                    if (!running) return@post
+                    droppedMessage?.let { message ->
+                        me()?.let { showBubble(it, message, 3000) }
+                    }
+                    scheduleChatRetry()
+                }
+            }
+        }.start()
+    }
+
+    private fun rescheduleChat(item: PendingChat) {
+        synchronized(chatOutboxLock) {
+            val now = System.currentTimeMillis()
+            Prefs.setPendingChats(
+                this,
+                Prefs.pendingChats(this).map {
+                    if (it.clientRequestId == item.clientRequestId) {
+                        ChatOutboxLogic.rescheduled(it, now)
+                    } else it
+                },
+            )
+        }
+    }
+
+    private fun dropChat(item: PendingChat) {
+        synchronized(chatOutboxLock) {
+            Prefs.setPendingChats(
+                this,
+                Prefs.pendingChats(this).filterNot {
+                    it.clientRequestId == item.clientRequestId
+                },
+            )
+        }
+    }
+
+    // ---------- 이벤트 폴링 (적응형, 웹 polling.ts와 같은 기준) ----------
+    //
+    // 최근 변화·내 활동이 있으면 15초, 조용하면 30초→60초로 넓힌다.
+    // 화면 꺼짐/앱별 숨김 중에는 앱 밖 알림을 켠 경우에만 60초로
+    // 받고, 꺼져 있으면 멈춘다(화면 켜짐·숨김 해제가 즉시 재개).
+    // 실패하면 지수 백오프(상한 120초)하고 ±10% 지터를 준다.
+    // 다음 예약은 이번 폴링이 끝난 뒤 결과(변화/오류)를 보고 정한다.
 
     private val groupPoll = object : Runnable {
         override fun run() {
             groupPollScheduled = false
             if (!running) return
             pollGroupEvents()
-            scheduleGroupPoll()
         }
     }
 
     private fun scheduleGroupPoll(delayMs: Long? = null) {
         if (!running || groupPollScheduled) return
+        val delay = delayMs ?: PollingLogic.nextDelayMs(
+            idleMs = System.currentTimeMillis() - lastPollSignalAt,
+            screenOn = screenOn,
+            hiddenByApp = hiddenByApp,
+            notifyOutside = Prefs.notifyOutside(this),
+            errorStreak = pollErrorStreak,
+            random01 = kotlin.random.Random.nextDouble(),
+        ) ?: return // 숨김 + 알림 꺼짐: 재개 신호를 기다린다
         groupPollScheduled = true
-        handler.postDelayed(
-            groupPoll,
-            delayMs ?: AccessibilityLogic.groupPollDelayMs(screenOn, GROUP_POLL_MS),
-        )
+        handler.postDelayed(groupPoll, delay)
     }
 
     private fun startGroupPolling() {
-        // 켜자마자 한 번 확인하고, 이후 15초 간격으로 이어간다.
+        // 켜자마자 한 번 확인하고, 이후 적응형 간격으로 이어간다.
+        lastPollSignalAt = System.currentTimeMillis()
         handler.removeCallbacks(groupPoll)
         groupPollScheduled = false
         scheduleGroupPoll(0L)
+        // 못 보낸 채팅이 남아 있으면 함께 재전송을 시도한다.
+        flushChatOutbox()
     }
 
     private fun stopGroupPolling() {
@@ -1318,20 +1305,34 @@ class OverlayService : Service() {
     }
 
     private fun pollGroupEvents() {
-        val me = Auth.loadUser(this) ?: return
+        val me = Auth.loadUser(this)
+        if (me == null) {
+            // 로그인 전에는 네트워크를 쓰지 않고 느리게만 다시 본다.
+            // 로그인하면 ACTION_REFRESH가 즉시 폴링을 재개한다.
+            scheduleGroupPoll(PollingLogic.HIDDEN_MS)
+            return
+        }
         if (Prefs.profileSyncDirty(this) || Prefs.activitySyncDirty(this)) {
             syncProfileAndActivityToServer()
         }
-        if (groupPollInFlight) return
+        // 폴링 주기에 맞춰 못 보낸 채팅 재전송도 시도한다.
+        flushChatOutbox()
+        if (groupPollInFlight) {
+            scheduleGroupPoll()
+            return
+        }
         groupPollInFlight = true
         Thread {
+            var failed = false
             try {
                 // 멤버 상태·종류·색·표시 변경도 같은 주기로 따라간다.
-                runCatching {
+                try {
                     val groups = Auth.groups(this)
                     handler.post {
                         if (running) adoptServerGroups(groups, me.id)
                     }
+                } catch (e: Exception) {
+                    failed = true
                 }
                 val cursor = Prefs.groupEventCursor(this)
                 if (cursor < 0L) {
@@ -1340,36 +1341,28 @@ class OverlayService : Service() {
                     Prefs.setGroupEventCursor(
                         this, Auth.latestEventCursor(this),
                     )
-                    return@Thread
-                }
-                val events = Auth.eventsSince(this, cursor)
-                val maxId = events.maxOfOrNull { it.id }
-                if (maxId != null) Prefs.setGroupEventCursor(this, maxId)
-                if (events.isNotEmpty()) {
-                    handler.post {
-                        if (running) events.forEach { handleGroupEvent(it, me.id) }
+                } else {
+                    val events = Auth.eventsSince(this, cursor)
+                    val maxId = events.maxOfOrNull { it.id }
+                    if (maxId != null) Prefs.setGroupEventCursor(this, maxId)
+                    if (events.isNotEmpty()) {
+                        // 변화가 있으면 빠른 간격으로 돌아간다.
+                        lastPollSignalAt = System.currentTimeMillis()
+                        handler.post {
+                            if (running) {
+                                events.forEach { handleGroupEvent(it, me.id) }
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
-                // 오프라인이면 다음 주기에 다시 시도한다.
+                failed = true
             } finally {
                 groupPollInFlight = false
+                pollErrorStreak = if (failed) pollErrorStreak + 1 else 0
+                handler.post { if (running) scheduleGroupPoll() }
             }
         }.start()
-    }
-
-    /** 움직임 줄이기: 앱 설정 또는 기기 애니메이션 끄기. */
-    private fun reduceMotionNow(): Boolean {
-        val scale = runCatching {
-            android.provider.Settings.Global.getFloat(
-                contentResolver,
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            )
-        }.getOrDefault(1f)
-        return AccessibilityLogic.shouldReduceMotion(
-            Prefs.reduceMotion(this), scale,
-        )
     }
 
     /**
@@ -1518,6 +1511,7 @@ class OverlayService : Service() {
      */
     private fun markInteraction() {
         val now = System.currentTimeMillis()
+        lastPollSignalAt = now
         lastInteractionAt = now
         lastPersistedInteractionAt = now
         Prefs.setLastInteractionAt(this, now)
@@ -1593,20 +1587,6 @@ class OverlayService : Service() {
         }
     }
 
-    private fun statusColorFor(pose: Pose): Int = when (pose) {
-        Pose.WALK, Pose.IDLE, Pose.SIT -> 0xFF3FB950.toInt()
-        Pose.DOZE -> 0xFFE3B341.toInt()
-        Pose.SLEEP -> 0xFF6F675E.toInt()
-    }
-
-    /**
-     * 하단 가장자리에서 띄우는 거리(px). 평소에는 내비게이션 바 위(dp 48),
-     * 탭바 있는 MainActivity가 보일 때는 탭바 높이만큼 더 올려
-     * 캐릭터 이름표가 탭바와 겹치지 않게 한다.
-     */
-    private fun bottomEdgeInsetPx(): Int =
-        dp(48 + if (mainActivityVisible) MAIN_TAB_BAR_CLEARANCE_DP else 0)
-
     /** MainActivity가 보이거나 사라질 때 하단 띠를 즉시 다시 앉힌다. */
     private fun repositionForTabBar() {
         if (!running || cachedEdge() != Edge.BOTTOM) return
@@ -1665,10 +1645,12 @@ class OverlayService : Service() {
         val touchView = actor.touchView ?: return
         val touchParams = actor.touchParams ?: return
         val bounds = actor.view.bodyBounds(if (actor.growing) 1.55f else 1f)
-        val w = bounds.width().roundToInt().coerceAtLeast(1)
-        val h = bounds.height().roundToInt().coerceAtLeast(1)
-        val x = (actor.fx + bounds.left).roundToInt()
-        val y = (actor.fy + bounds.top).roundToInt()
+        // 작은 크기 단계에서도 터치 영역은 48dp 이상으로 넓힌다.
+        // 몸통 중심을 유지한 채 사방으로만 키운다.
+        val w = bounds.width().roundToInt().coerceAtLeast(dp(48))
+        val h = bounds.height().roundToInt().coerceAtLeast(dp(48))
+        val x = (actor.fx + bounds.centerX() - w / 2f).roundToInt()
+        val y = (actor.fy + bounds.centerY() - h / 2f).roundToInt()
         val changed = touchParams.width != w || touchParams.height != h ||
             kotlin.math.abs(touchParams.x - x) >= 2 ||
             kotlin.math.abs(touchParams.y - y) >= 2
@@ -1833,6 +1815,7 @@ class OverlayService : Service() {
             }
             actor.view.invalidate()
         }
+        actors.forEach { refreshActorAccessibility(it) }
         applyPresence()
         refreshCountChip()
         applyPacemakerAppearance()
@@ -1903,6 +1886,7 @@ class OverlayService : Service() {
             resizeActorWindow(actor)
         }
         actor.view.bubble = text
+        refreshActorAccessibility(actor)
         // 긴 문구는 말풍선이 여러 줄로 늘어나므로 창 높이도 함께 키운다
         // (안 그러면 윗줄이 창 위로 잘린다).
         resizeActorWindow(actor)
@@ -1911,6 +1895,7 @@ class OverlayService : Service() {
         handler.postDelayed({
             if (actor.view.bubble == text) {
                 actor.view.bubble = null
+                refreshActorAccessibility(actor)
                 resizeActorWindow(actor)
                 actor.view.invalidate()
             }
@@ -1978,7 +1963,6 @@ class OverlayService : Service() {
         updateActorWindow(actor)
     }
 
-
     // ---------- 캐릭터 드래그·고정 ----------
 
     /**
@@ -1991,12 +1975,139 @@ class OverlayService : Service() {
      *   이미 고정된 캐릭터를 끌면 고정된 채 자리만 옮겨진다.
      * 고정/해제 때 문구 말풍선은 띄우지 않는다(이름표의 작은 점만 표시).
      */
+    /**
+     * TalkBack용 캐릭터 설명을 현재 이름·상태·말풍선으로 맞춘다.
+     * 시각 창은 장식이라 접근성에서 빼고, 터치 창이 노드를 맡는다.
+     */
+    private fun refreshActorAccessibility(actor: Actor) {
+        val touch = actor.touchView ?: return
+        val name = displayNameFor(actor.name)
+        val presence = when {
+            actor.name == "나" -> GroupLogic.presenceLabel(effectivePresence())
+            isGroupActor(actor) -> groupDisplayOf(actor)?.member?.presence
+                ?.let { GroupLogic.presenceLabel(it) } ?: ""
+            else -> when (actor.view.pose) {
+                Pose.SLEEP -> "자는 중"
+                Pose.DOZE -> "조는 중"
+                else -> "활동중"
+            }
+        }
+        val bubble = actor.view.bubble?.takeIf { it.isNotBlank() }
+        val hint = if (actor.name == "나") {
+            "두 번 탭하면 채팅을 열거나 닫아요"
+        } else {
+            "두 번 탭하면 말랑공을 던져요"
+        }
+        touch.contentDescription = listOfNotNull(
+            "$name 캐릭터",
+            presence.takeIf { it.isNotBlank() },
+            if (actor.pinned) "고정됨" else null,
+            bubble?.let { "말풍선: $it" },
+            hint,
+        ).joinToString(", ")
+    }
+
+    /**
+     * TalkBack 접근성 액션: 탭(채팅/공 던지기), 길게 누르기(고정),
+     * 그리고 동작 메뉴의 커스텀 액션으로 같은 일을 할 수 있게 한다.
+     * 제스처 전용 동작이 접근성 사용자에게도 열려야 한다.
+     */
+    private fun setupActorAccessibility(actor: Actor) {
+        val touch = actor.touchView ?: return
+        val isMe = actor.name == "나"
+        touch.isClickable = true
+        touch.isLongClickable = true
+        touch.isFocusable = true
+        touch.importantForAccessibility =
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        touch.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(
+                host: View,
+                info: AccessibilityNodeInfo,
+            ) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = "android.widget.Button"
+                info.addAction(
+                    AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_CLICK,
+                        if (isMe) "채팅 열기·닫기" else "말랑공 던지기",
+                    ),
+                )
+                info.addAction(
+                    AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK,
+                        if (actor.pinned) "고정 해제" else "이 자리에 고정",
+                    ),
+                )
+                if (isMe) {
+                    info.addAction(
+                        AccessibilityNodeInfo.AccessibilityAction(
+                            A11Y_ACTION_GROW, "커졌다 작아지기",
+                        ),
+                    )
+                    info.addAction(
+                        AccessibilityNodeInfo.AccessibilityAction(
+                            A11Y_ACTION_CHAT, "채팅 열기·닫기",
+                        ),
+                    )
+                } else {
+                    info.addAction(
+                        AccessibilityNodeInfo.AccessibilityAction(
+                            A11Y_ACTION_THROW, "말랑공 던지기",
+                        ),
+                    )
+                }
+                info.addAction(
+                    AccessibilityNodeInfo.AccessibilityAction(
+                        A11Y_ACTION_PIN,
+                        if (actor.pinned) "고정 해제" else "이 자리에 고정",
+                    ),
+                )
+            }
+
+            override fun performAccessibilityAction(
+                host: View,
+                action: Int,
+                args: Bundle?,
+            ): Boolean {
+                markInteraction()
+                return when (action) {
+                    AccessibilityNodeInfo.ACTION_CLICK -> {
+                        if (isMe) onActorTap(actor) else tapFriend(actor)
+                        true
+                    }
+                    AccessibilityNodeInfo.ACTION_LONG_CLICK,
+                    A11Y_ACTION_PIN -> {
+                        togglePin(actor)
+                        refreshActorAccessibility(actor)
+                        true
+                    }
+                    A11Y_ACTION_THROW -> {
+                        if (!isMe) tapFriend(actor)
+                        true
+                    }
+                    A11Y_ACTION_GROW -> {
+                        if (isMe) growSelf()
+                        true
+                    }
+                    A11Y_ACTION_CHAT -> {
+                        if (isMe) onActorTap(actor)
+                        true
+                    }
+                    else -> super.performAccessibilityAction(host, action, args)
+                }
+            }
+        }
+        refreshActorAccessibility(actor)
+    }
+
     private fun attachActorTouch(actor: Actor) {
         val isMe = actor.name == "나"
         if (actor.touchView == null) {
             actor.touchView = View(this)
             actor.touchParams = baseParams(1, 1, focusable = false)
         }
+        setupActorAccessibility(actor)
         syncTouchWindow(actor, updateLayout = false)
         var downRawX = 0f
         var downRawY = 0f
@@ -2281,23 +2392,6 @@ class OverlayService : Service() {
     private fun visibleActors(): List<Actor> =
         actors.filter { it.view.visibility == View.VISIBLE }
 
-    /** 몸통 중심 좌표. 창 좌표를 주면 그 위치 기준, 안 주면 현재 위치 기준. */
-    private fun bodyCenter(actor: Actor, wx: Float = actor.fx, wy: Float = actor.fy): Pair<Float, Float> =
-        (wx + actor.view.bodyCenterX()) to (wy + actor.view.bodyCenterY())
-
-    /** 두 몸통 중심이 최소한 떨어져야 하는 가로·세로 거리(px). */
-    private fun minCenterDist(a: Actor, b: Actor): Pair<Float, Float> {
-        val gap = dp(14).toFloat()
-        return ((a.view.bodyWidth() + b.view.bodyWidth()) / 2f + gap) to
-            ((a.view.bodyHeight() + b.view.bodyHeight()) / 2f + gap)
-    }
-
-    /** 타원 기준 정규화 거리. 1보다 작으면 몸통이 겹친 것이다. */
-    private fun ellipseNorm(a: Actor, b: Actor, dx: Float, dy: Float, margin: Float = 0f): Float {
-        val (minDx, minDy) = minCenterDist(a, b)
-        return hypot(dx / (minDx + margin), dy / (minDy + margin))
-    }
-
     /** 이 창 위치에 있을 때 다른 보이는 캐릭터들과의 최소 정규화 거리. */
     private fun minClearance(actor: Actor, wx: Float, wy: Float): Float {
         val (cx, cy) = bodyCenter(actor, wx, wy)
@@ -2378,16 +2472,6 @@ class OverlayService : Service() {
     private fun maxEdgePos(actor: Actor, vertical: Boolean): Float =
         if (vertical) maxOf(0, screenH - actor.params.height - dp(24)).toFloat()
         else maxOf(0, screenW - actor.params.width).toFloat()
-
-    /** 세로/가로 축에서 필요한 최소 중심 간격. 축에 수직인 거리가 멀면 0. */
-    private fun requiredAxisSep(a: Actor, b: Actor, perpDelta: Float, vertical: Boolean): Float {
-        val (minDx, minDy) = minCenterDist(a, b)
-        val axisMin = if (vertical) minDy else minDx
-        val perpMin = if (vertical) minDx else minDy
-        val ratio = abs(perpDelta) / perpMin
-        if (ratio >= 1f) return 0f
-        return axisMin * sqrt(1f - ratio * ratio)
-    }
 
     /** 가장자리 축 위에서 겹치지 않는, 원하는 위치와 가장 가까운 pos. */
     private fun nearestClearEdgePos(actor: Actor, wantPos: Float, vertical: Boolean): Float {
@@ -2583,9 +2667,6 @@ class OverlayService : Service() {
         return forceX to forceY
     }
 
-    private fun isEdgeWalker(actor: Actor): Boolean =
-        !actor.pinned && !actor.freeMode && !actor.dragging && !actor.settling
-
     /**
      * 가장자리를 걷는 한 틱. 앞이 막히면 방향을 바꾸고(쿨다운 동안은
      * 제자리 대기), 뒤도 막혀 있으면 앉아서 기다린다. 같은 방향으로
@@ -2666,29 +2747,6 @@ class OverlayService : Service() {
             room = minOf(room, behind - req)
         }
         return room
-    }
-
-    /**
-     * 겹침 해소 가중치. 고정·드래그·밀려나는 중은 안 움직이고,
-     * 걷는 쪽이 쉬는 쪽(자는/쉬는/고정된 장애물)을 밀지 않는다.
-     * 둘 다 쉬는 중이면(크기·가장자리 변경 등으로 겹친 경우) 나눠서 벌린다.
-     * 드래그·밀려나는 캐릭터가 쉬는 캐릭터를 밀지도 않는다:
-     * 겹침은 놓을 때 드래그한 쪽이 밀려나며 풀린다.
-     */
-    private fun pairWeights(a: Actor, b: Actor): Pair<Float, Float> {
-        fun base(x: Actor): Float = when {
-            x.pinned || x.dragging || x.settling || x.growing -> 0f
-            x.view.pose == Pose.WALK -> 1f
-            x.freeMode -> 0.35f
-            else -> 0.2f
-        }
-        var wa = base(a)
-        var wb = base(b)
-        if (wa >= 1f && wb > 0f && wb < 1f) wb = 0f
-        if (wb >= 1f && wa > 0f && wa < 1f) wa = 0f
-        if ((a.dragging || a.settling) && wb < 1f) wb = 0f
-        if ((b.dragging || b.settling) && wa < 1f) wa = 0f
-        return wa to wb
     }
 
     /**
@@ -2907,8 +2965,6 @@ class OverlayService : Service() {
         }
     }
 
-    private enum class SoundKind { SEND, RECEIVE, THROW, HIT }
-
     /** 짧은 사인파 비프(WebAudio식). 권한이 필요 없고 볼륨 설정을 따른다. */
     private fun playSound(kind: SoundKind) {
         if (!Prefs.soundOn(this)) return
@@ -2964,20 +3020,6 @@ class OverlayService : Service() {
             track.play()
             handler.postDelayed({ runCatching { track.release() } }, durMs + 120L)
         }
-    }
-
-    private fun wakeFriend(actor: Actor) {
-        if (actor.view.pose == Pose.SLEEP || actor.view.pose == Pose.DOZE) {
-            actor.view.pose = Pose.IDLE
-            actor.view.statusColor = statusColorFor(Pose.IDLE)
-            actor.stateUntil = System.currentTimeMillis() + 40_000L
-            actor.view.invalidate()
-        }
-    }
-
-    /** 상호작용을 숨은 친밀감에 쌓는다. 수치는 어디에도 표시하지 않는다. */
-    private fun noteInteractionWith(friend: Actor) {
-        if (residentOf(friend) != null) Prefs.addIntimacy(this, friend.name)
     }
 
     /**
@@ -3331,7 +3373,7 @@ class OverlayService : Service() {
     // ---------- 설정 아이콘 ----------
 
     private fun createGear() {
-        val size = dp(44)
+        val size = dp(48)
         val gear = LineIconView(this, LineIcon.SETTINGS, UiTheme.TEXT).apply {
             contentDescription = "설정"
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -3428,8 +3470,8 @@ class OverlayService : Service() {
             textSize = 14f
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(38)
-            minimumHeight = dp(38)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
             setPadding(dp(18), dp(3), dp(18), dp(3))
             isFocusable = false
             with(UiTheme) { paintAction() }
@@ -3440,8 +3482,8 @@ class OverlayService : Service() {
             textSize = 15f
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(38)
-            minimumHeight = dp(38)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
             setPadding(dp(18), dp(3), dp(18), dp(3))
             isFocusable = false
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -3528,7 +3570,7 @@ class OverlayService : Service() {
                     this.text = text
                     textSize = 18f
                     gravity = Gravity.CENTER
-                    minHeight = dp(36)
+                    minHeight = dp(48)
                     setPadding(dp(4), dp(3), dp(4), dp(3))
                     setOnClickListener { action() }
                 },
@@ -3549,7 +3591,7 @@ class OverlayService : Service() {
             }
             emojiRow.addView(
                 view,
-                LinearLayout.LayoutParams(dp(36), dp(36)),
+                LinearLayout.LayoutParams(dp(48), dp(48)),
             )
             return view
         }
@@ -3657,7 +3699,7 @@ class OverlayService : Service() {
             isClickable = true
             isFocusable = true
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
                 setMargins(0, dp(4), dp(4), dp(4))
             }
             setOnClickListener { toggleAttachMenu() }
@@ -3669,8 +3711,8 @@ class OverlayService : Service() {
             stateListAnimator = null
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(36)
-            minimumHeight = dp(36)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
             setPadding(dp(14), dp(3), dp(14), dp(3))
             with(UiTheme) { paintAction(primary = true) }
             setOnClickListener { sendChat() }
@@ -3698,7 +3740,7 @@ class OverlayService : Service() {
         row.addView(attach)
         row.addView(edit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(send, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(36),
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(48),
         ).apply { setMargins(dp(8), dp(4), 0, dp(4)) })
         // X 닫기: 보내기 옆에 항상 또렷하게 보인다.
         close.background = GradientDrawable().apply {
@@ -3707,7 +3749,7 @@ class OverlayService : Service() {
             setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
         }
         close.elevation = 0f
-        close.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+        close.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
             setMargins(dp(8), dp(4), 0, dp(4))
         }
         row.addView(close)
@@ -3937,145 +3979,11 @@ class OverlayService : Service() {
 
     // ---------- 설정 패널 ----------
 
-    private fun label(text: String, size: Float = 14f, bold: Boolean = false) = TextView(this).apply {
-        this.text = text
-        textSize = size
-        setTextColor(UiTheme.TEXT)
-        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setPadding(0, dp(8), 0, dp(4))
-    }
-
-    /** 탭 제목. 앱 화면 페이지 제목(22sp)과 같은 크기다. */
-    private fun tabHeading(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 22f
-        tag = TAG_HEADING
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setTextColor(UiTheme.TEXT)
-        setPadding(0, dp(4), 0, dp(12))
-    }
-
-    /**
-     * 설정 패널 표시 텍스트 전수 줄바꿈: 제목·설명·버튼·행 라벨·이름이
-     * …로 잘리거나 요소 밖으로 나가지 않게 한다. 버튼 박스는 글씨
-     * 내용+좌우 패딩 14dp 너비, 높이 36dp로 줄이고, 세로로 쌓인
-     * 요소끼리 붙지 않게 위아래 마진을 최소 4dp씩 확보한다(간격 8dp).
-     * 입력칸(EditText)은 한 줄 입력을 유지하되 행에서 눌리지 않게
-     * 최소 너비만 푼다. 이름표·활동 알약 등 설정 밖 오버레이
-     * 요소에는 적용하지 않는다.
-     */
-    private fun wrapSettingsText(view: View) {
-        // clip은 어디서도 풀지 않는다. 그림자는 배경 안쪽에 있어
-        // 끊기지 않고, 스크롤 내용은 뷰포트를 탈출할 수 없다.
-        with(UiTheme) { view.fixShadowClip() }
-        // 쌓인 박스 요소 사이 간격 확보(흐름 레이아웃 안은 자체 간격).
-        if ((view is Button || view is Switch || view is EditText) &&
-            view.parent !is ChipFlowLayout
-        ) {
-            (view.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                lp.topMargin = maxOf(lp.topMargin, dp(5))
-                lp.bottomMargin = maxOf(lp.bottomMargin, dp(5))
-            }
-        }
-        when (view) {
-            is EditText -> {
-                view.minWidth = 0
-                view.setTextColor(UiTheme.TEXT)
-                view.setHintTextColor(UiTheme.MUTED)
-            }
-            is Switch -> {
-                view.setTextColor(UiTheme.TEXT)
-                view.setSingleLine(false)
-                view.ellipsize = null
-                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                view.minHeight = dp(40)
-                view.minimumHeight = dp(40)
-                if (view.textSize > 13.5f * resources.displayMetrics.scaledDensity) view.textSize = 13.5f
-                // 스위치 행 자체는 내용 너비만 차지하게 둔다.
-                view.setPadding(view.paddingLeft, minOf(view.paddingTop, dp(2)), view.paddingRight, minOf(view.paddingBottom, dp(2)))
-            }
-            is Button -> {
-                view.setSingleLine(false)
-                view.ellipsize = null
-                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                view.isAllCaps = false
-                view.stateListAnimator = null
-                // 그림자는 배경 안쪽 층이라 여기서 지우지 않는다.
-                // 기본 Material 버튼의 거대한 최소 너비(88dp)·회색 알약
-                // 배경이 패널 요소를 부풀리던 문제: 최소 크기를 풀고
-                // 자체 배경이 없는 버튼은 옅은 크림 알약으로 바꾼다.
-                if (view.text.isNotEmpty()) {
-                    view.minWidth = 0
-                    view.minimumWidth = 0
-                } else {
-                    view.minimumWidth = dp(36)
-                }
-                view.minimumHeight = dp(36)
-                view.minHeight = dp(36)
-                if (view.background !is GradientDrawable &&
-                    view.background !is android.graphics.drawable.LayerDrawable
-                ) {
-                    val danger = view.currentTextColor == UiTheme.DANGER_TEXT
-                    view.background = with(UiTheme) {
-                        if (danger) {
-                            pillShadowBg(UiTheme.DANGER_BG, UiTheme.DANGER_BORDER, shadowDp = 2)
-                        } else {
-                            pillShadowBg(UiTheme.SECONDARY, UiTheme.SECONDARY_BORDER, shadowDp = 2)
-                        }
-                    }
-                    view.elevation = 0f
-                    if (!danger) {
-                        view.setTextColor(UiTheme.ACCENT)
-                    }
-                }
-                if (view.textSize > 13.5f * resources.displayMetrics.scaledDensity) {
-                    view.textSize = 13.5f
-                }
-                view.includeFontPadding = false
-                // 너비 = 글씨 + 좌우 패딩 14dp. 아이콘이 붙은 버튼도
-                // 같은 패딩이라 박스가 글씨보다 훨씬 커지지 않는다.
-                // 왼쪽 정렬 행 헤더(고급 설정 접기)는 패딩을 키우지 않는다.
-                val sidePad = if (
-                    view.gravity and Gravity.HORIZONTAL_GRAVITY_MASK ==
-                    Gravity.START || view.gravity and
-                    Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.LEFT
-                ) {
-                    minOf(view.paddingLeft, dp(8))
-                } else {
-                    dp(14)
-                }
-                view.setPadding(
-                    sidePad,
-                    minOf(view.paddingTop, dp(3)),
-                    sidePad,
-                    minOf(view.paddingBottom, dp(3)),
-                )
-            }
-            is TextView -> {
-                view.setSingleLine(false)
-                view.ellipsize = null
-                view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                // 탭 제목·홈 헤드라인은 앱 화면과 같은 크기를 유지한다.
-                if (view.tag != TAG_HEADING &&
-                    view.textSize > 14f * resources.displayMetrics.scaledDensity
-                ) {
-                    view.textSize = 14f
-                }
-            }
-        }
-        if (view is android.view.ViewGroup) {
-            for (i in 0 until view.childCount) wrapSettingsText(view.getChildAt(i))
-        }
-    }
-
     // ---------- 설정 패널 인라인 그룹 관리 ----------
     // 그룹 카드에서 앱(MainActivity)으로 튕기지 않는다. 만들기·가입·목록·
     // 표시 토글·삭제(나가기)·그룹코드 복사를 패널 안에서 끝내고, 변경은
     // 캐시 기반 낙관적 업데이트로 즉시 반영한 뒤 실패하면 되돌린다.
     // 앱에서 시작한 그룹 작업은 기존처럼 앱 안에서 완료된다.
-
-    private fun isPendingOverlayGroup(group: MorakGroup): Boolean =
-        group.id.startsWith(PENDING_GROUP_PREFIX)
 
     /** 로컬 그룹 목록을 캐시·캐릭터·패널에 반영한다. 임시 그룹은 캐시에 넣지 않는다. */
     private fun applyOverlayGroupsLocally(
@@ -4153,33 +4061,6 @@ class OverlayService : Service() {
         }.start()
     }
 
-    private fun overlayPillButton(
-        text: String,
-        primary: Boolean = false,
-        danger: Boolean = false,
-        enabled: Boolean = true,
-        onClick: () -> Unit,
-    ): Button = Button(this).apply {
-        this.text = text
-        textSize = 13f
-        isAllCaps = false
-        stateListAnimator = null
-        minHeight = dp(36)
-        minimumHeight = dp(36)
-        minWidth = 0
-        minimumWidth = 0
-        setSingleLine(false)
-        ellipsize = null
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        setPadding(dp(14), dp(3), dp(14), dp(3))
-        with(UiTheme) { paintAction(primary = primary, danger = danger) }
-        isEnabled = enabled
-        alpha = if (enabled) 1f else 0.5f
-        setOnClickListener { onClick() }
-    }
-
     private fun overlayGroupInput(
         hint: String,
         draft: String,
@@ -4193,7 +4074,7 @@ class OverlayService : Service() {
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_DONE
         textSize = 13.5f
-        minHeight = dp(36)
+        minHeight = dp(48)
         setPadding(dp(12), dp(4), dp(12), dp(4))
         setHintTextColor(UiTheme.MUTED)
         background = with(UiTheme) {
@@ -4596,7 +4477,7 @@ class OverlayService : Service() {
             textSize = 13.5f
             isChecked = group.visible
             isEnabled = !pending
-            minHeight = dp(40)
+            minHeight = dp(48)
             setPadding(0, dp(4), 0, dp(2))
         }
         visibleSwitch.setOnCheckedChangeListener { _, want ->
@@ -5022,6 +4903,7 @@ class OverlayService : Service() {
                 gravity = Gravity.CENTER
                 // 라벨 아래 여백을 둬 글자 밑부분이 박스에 붙지 않는다.
                 setPadding(dp(2), dp(5), dp(2), dp(5))
+                minimumHeight = dp(48)
                 isClickable = true
                 isFocusable = true
                 contentDescription = "$label 탭"
@@ -5099,7 +4981,6 @@ class OverlayService : Service() {
         }
     }
 
-
     private fun closeSettings() {
         presenceUiRefresh = null
         activityUiRefresh = null
@@ -5128,127 +5009,6 @@ class OverlayService : Service() {
     }
 
     // ---------- 설정 패널 공통 조각 ----------
-
-    private fun sliderRow(
-        title: String,
-        min: Int,
-        max: Int,
-        value: Int,
-        format: (Int) -> String,
-        onChange: (Int) -> Unit,
-    ): LinearLayout {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        head.addView(
-            label(title, bold = true),
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        val valueText = TextView(this).apply {
-            text = format(value)
-            textSize = 13f
-            gravity = Gravity.END
-            setTextColor(UiTheme.MUTED)
-            setPadding(dp(8), dp(7), 0, dp(2))
-        }
-        head.addView(valueText)
-        box.addView(head)
-        box.addView(SeekBar(this).apply {
-            this.max = max - min
-            progress = value - min
-            // 가로로 끌 때만 슬라이더가 잡고, 세로로 끌면 부모 스크롤이 가져간다.
-            var downX = 0f
-            var downY = 0f
-            setOnTouchListener { v, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.x
-                        downY = event.y
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = abs(event.x - downX)
-                        val dy = abs(event.y - downY)
-                        if (dy > dp(8) && dy > dx) {
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                        v.parent?.requestDisallowInterceptTouchEvent(false)
-                }
-                false
-            }
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = p + min
-                    valueText.text = format(v)
-                    onChange(v)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-        return box
-    }
-
-    private fun textFieldRow(
-        hint: String,
-        value: String,
-        buttonText: String,
-        onApply: (String) -> Unit,
-    ): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val edit = EditText(this).apply {
-            this.hint = hint
-            setText(value)
-            setSingleLine(true)
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            textSize = 15f
-        }
-        row.addView(
-            edit,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        row.addView(
-            Button(this).apply {
-                text = buttonText
-                isAllCaps = false
-                minWidth = 0
-                minimumWidth = 0
-                minHeight = dp(36)
-                minimumHeight = dp(36)
-                setSingleLine(false)
-                ellipsize = null
-                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                gravity = Gravity.CENTER
-                setPadding(dp(14), dp(3), dp(14), dp(3))
-                setOnClickListener { onApply(edit.text.toString()) }
-            },
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(dp(8), 0, 0, 0) },
-        )
-        edit.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                onApply(edit.text.toString()); true
-            } else false
-        }
-        return row
-    }
-
-    private fun noteText(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 12.5f
-        setTextColor(UiTheme.MUTED)
-        setLineSpacing(0f, 1.3f)
-        setPadding(0, dp(4), 0, dp(4))
-    }
 
     // ---------- 탭: 대화 기록 ----------
 
@@ -5306,8 +5066,8 @@ class OverlayService : Service() {
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(36)
-            minimumHeight = dp(36)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
             setSingleLine(false)
             ellipsize = null
             breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -5343,44 +5103,6 @@ class OverlayService : Service() {
         buttonRow.addView(clearBtn)
         bar.addView(buttonRow)
         wrapSettingsText(bar)
-    }
-
-    /** 고급 설정 접기: 제목을 누르면 펼치고 접는다(기본 접힘). */
-    private fun advancedSection(
-        box: LinearLayout,
-        title: String,
-        build: (LinearLayout) -> Unit,
-    ) {
-        val section = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        build(section)
-        var open = false
-        fun chevron(open: Boolean) = lineIconDrawable(
-            if (open) LineIcon.CHEVRON_DOWN else LineIcon.CHEVRON_RIGHT,
-            UiTheme.TEXT, 16,
-        )
-        val header = Button(this).apply {
-            text = title
-            textSize = 14f
-            isAllCaps = false
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = dp(40)
-            minimumHeight = dp(40)
-            setPadding(dp(4), dp(4), dp(8), dp(4))
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setCompoundDrawablesWithIntrinsicBounds(chevron(false), null, null, null)
-            compoundDrawablePadding = dp(6)
-            setOnClickListener {
-                open = !open
-                section.visibility = if (open) View.VISIBLE else View.GONE
-                setCompoundDrawablesWithIntrinsicBounds(chevron(open), null, null, null)
-            }
-        }
-        box.addView(header)
-        box.addView(section)
     }
 
     /**
@@ -5419,7 +5141,7 @@ class OverlayService : Service() {
         )
         frame.addView(
             placeholder,
-            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER),
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER),
         )
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -5446,7 +5168,7 @@ class OverlayService : Service() {
             }
             frame.addView(
                 badge,
-                FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER),
+                FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER),
             )
         }
         frame.layoutParams = LinearLayout.LayoutParams(thumbW, dp(135))
@@ -5658,6 +5380,49 @@ class OverlayService : Service() {
     }
 
     /**
+     * Play prominent disclosure 블록(패널 인라인).
+     * 처음 누르면 무엇을 왜 읽는지 설명을 펼치고, 동의 버튼을
+     * 눌러야만 시스템 설정을 연다. 취소하면 아무것도 열지 않는다.
+     */
+    private fun permissionDisclosureBlock(
+        kind: PermissionDisclosure.Kind,
+        buttonLabel: String,
+        launchSettings: () -> Unit,
+    ): LinearLayout {
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        if (pendingDisclosure != kind) {
+            block.addView(Button(this).apply {
+                text = buttonLabel
+                setOnClickListener {
+                    pendingDisclosure = kind
+                    rebuildSettingsContent()
+                }
+            })
+            return block
+        }
+        block.addView(label(PermissionDisclosure.title(kind), bold = true))
+        block.addView(noteText(PermissionDisclosure.body(kind)))
+        block.addView(Button(this).apply {
+            text = PermissionDisclosure.confirmLabel(kind)
+            setOnClickListener {
+                pendingDisclosure = null
+                launchSettings()
+                rebuildSettingsContent()
+            }
+        })
+        block.addView(Button(this).apply {
+            text = PermissionDisclosure.CANCEL_LABEL
+            setOnClickListener {
+                pendingDisclosure = null
+                rebuildSettingsContent()
+            }
+        })
+        return block
+    }
+
+    /**
      * 활동 공유 공통 설정 블록(내 캐릭터 탭 전용).
      * 자동 감지가 기본이고, 직접 적은 문구는 감지가 없을 때만 대신 쓴다.
      */
@@ -5670,12 +5435,12 @@ class OverlayService : Service() {
         box.addView(shareSwitch)
         val statusNote = noteText("")
         box.addView(statusNote)
-        val permissionButton = Button(this).apply {
-            text = "사용정보 접근 켜기"
-            setOnClickListener {
-                runCatching { startActivity(UsageAccess.settingsIntent()) }
-                    .onFailure { toastLong("설정 화면을 열지 못했어요") }
-            }
+        val permissionButton = permissionDisclosureBlock(
+            PermissionDisclosure.Kind.USAGE_ACCESS,
+            "사용정보 접근 켜기",
+        ) {
+            runCatching { startActivity(UsageAccess.settingsIntent()) }
+                .onFailure { toastLong("설정 화면을 열지 못했어요") }
         }
         box.addView(permissionButton)
         fun refreshActivityUi() {
@@ -5823,8 +5588,8 @@ class OverlayService : Service() {
                     isAllCaps = false
                     minWidth = 0
                     minimumWidth = 0
-                    minHeight = dp(36)
-                    minimumHeight = dp(36)
+                    minHeight = dp(48)
+                    minimumHeight = dp(48)
                     setSingleLine(false)
                     ellipsize = null
                     breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -6111,8 +5876,8 @@ class OverlayService : Service() {
                     isAllCaps = false
                     minWidth = 0
                     minimumWidth = 0
-                    minHeight = dp(36)
-                    minimumHeight = dp(36)
+                    minHeight = dp(48)
+                    minimumHeight = dp(48)
                     setSingleLine(false)
                     ellipsize = null
                     breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -6205,8 +5970,8 @@ class OverlayService : Service() {
                     )
                     minWidth = 0
                     minimumWidth = 0
-                    minHeight = dp(36)
-                    minimumHeight = dp(36)
+                    minHeight = dp(48)
+                    minimumHeight = dp(48)
                     setPadding(dp(14), dp(3), dp(14), dp(3))
                     compoundDrawablePadding = dp(2)
                     isEnabled = index > 0
@@ -6219,7 +5984,7 @@ class OverlayService : Service() {
                         rebuildOrder()
                     }
                 }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(36),
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(48),
                 ).apply {
                     setMargins(dp(8), dp(4), 0, dp(4))
                 })
@@ -6233,8 +5998,8 @@ class OverlayService : Service() {
                     )
                     minWidth = 0
                     minimumWidth = 0
-                    minHeight = dp(36)
-                    minimumHeight = dp(36)
+                    minHeight = dp(48)
+                    minimumHeight = dp(48)
                     setPadding(dp(14), dp(3), dp(14), dp(3))
                     compoundDrawablePadding = dp(2)
                     isEnabled = index < order.size - 1
@@ -6247,7 +6012,7 @@ class OverlayService : Service() {
                         rebuildOrder()
                     }
                 }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(36),
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(48),
                 ).apply {
                     setMargins(dp(8), dp(4), 0, dp(4))
                 })
@@ -6281,12 +6046,15 @@ class OverlayService : Service() {
             }
         })
         if (!usageGranted) {
-            section.addView(Button(this).apply {
-                text = "사용정보 접근 켜기"
-                setOnClickListener {
+            section.addView(
+                permissionDisclosureBlock(
+                    PermissionDisclosure.Kind.USAGE_ACCESS,
+                    "사용정보 접근 켜기",
+                ) {
                     runCatching { startActivity(UsageAccess.settingsIntent()) }
-                }
-            })
+                        .onFailure { toastLong("설정 화면을 열지 못했어요") }
+                },
+            )
         }
         val currentPkg = foregroundPkg
         section.addView(TextView(this).apply {
@@ -6348,7 +6116,6 @@ class OverlayService : Service() {
         refreshPreview()
         return box
     }
-
 
     /**
      * 스냅샷 카드: 장면을 이미지로 그려 공유한다.
@@ -6474,80 +6241,6 @@ class OverlayService : Service() {
         }
     }
 
-    private fun drawSnapshotCharacter(
-        canvas: Canvas, variant: String, bodyColor: Int, name: String,
-        centerX: Float, baseY: Float, desaturate: Boolean,
-        bubble: String? = null,
-        customArt: CustomCharacterArt? = null,
-        cellWidth: Float = 360f,
-    ) {
-        val view = CharacterView(this).apply {
-            bare = true
-            pixel = 9
-            pose = Pose.IDLE
-            this.variant = variant
-            this.bodyColor = bodyColor
-            this.customArt = customArt
-            this.desaturate = desaturate
-            seasonTint = NowPackage.seasonTintArgb(
-                java.time.LocalDate.now(zone()).monthValue,
-            )
-        }
-        val w = view.spriteWidth()
-        val h = view.spriteHeight()
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-        )
-        view.layout(0, 0, w, h)
-        canvas.save()
-        canvas.translate(centerX - w / 2f, baseY - h)
-        view.draw(canvas)
-        canvas.restore()
-        val namePaint = Paint().apply {
-            isAntiAlias = true
-            color = 0xFF2E2A24.toInt()
-            textSize = 36f
-            textAlign = Paint.Align.CENTER
-        }
-        // 긴 닉네임이 옆 칸·이미지 밖으로 나가지 않게 칸 너비에 맞춰 줄인다.
-        val nameW = namePaint.measureText(name)
-        if (nameW > cellWidth - 16f && nameW > 0f) {
-            namePaint.textSize =
-                maxOf(18f, 36f * (cellWidth - 16f) / nameW)
-        }
-        canvas.drawText(name, centerX, baseY + 52f, namePaint)
-        if (!bubble.isNullOrBlank()) {
-            val bubblePaint = Paint().apply {
-                isAntiAlias = true
-                color = 0xFFFFFCF7.toInt()
-            }
-            val bubbleTextPaint = Paint().apply {
-                isAntiAlias = true
-                color = 0xFF2E2A24.toInt()
-                textSize = 32f
-                textAlign = Paint.Align.CENTER
-            }
-            var textW = bubbleTextPaint.measureText(bubble)
-            val maxBoxW = canvas.width - 40f
-            if (textW + 44f > maxBoxW && textW > 0f) {
-                bubbleTextPaint.textSize =
-                    maxOf(18f, 32f * (maxBoxW - 44f) / textW)
-                textW = bubbleTextPaint.measureText(bubble)
-            }
-            val boxW = minOf(textW + 44f, maxBoxW)
-            val boxH = 62f
-            val left = (centerX - boxW / 2f)
-                .coerceIn(20f, maxOf(20f, canvas.width - boxW - 20f))
-            val top = baseY - h - boxH - 18f
-            canvas.drawRoundRect(
-                android.graphics.RectF(left, top, left + boxW, top + boxH),
-                28f, 28f, bubblePaint,
-            )
-            canvas.drawText(bubble, left + boxW / 2f, top + 42f, bubbleTextPaint)
-        }
-    }
-
     /**
      * 활동·음악 공유 설정(내 캐릭터 탭). 상위 활동은 기본 꺼짐이고
      * 켜면 기본으로 보이며, 세부(곡명)는 눈 토글 기본 켜짐이다.
@@ -6602,12 +6295,12 @@ class OverlayService : Service() {
         // 세부로 쓴다. 알림 내용은 읽지 않고, 눈이 감기면 읽지 않는다.
         val mediaNote = noteText("")
         box.addView(mediaNote)
-        val mediaButton = Button(this).apply {
-            text = "미디어 세션 연결하기 (선택)"
-            setOnClickListener {
-                runCatching { startActivity(MediaDetail.settingsIntent()) }
-                    .onFailure { toastLong("설정 화면을 열지 못했어요") }
-            }
+        val mediaButton = permissionDisclosureBlock(
+            PermissionDisclosure.Kind.NOTIFICATION_ACCESS,
+            "미디어 세션 연결하기 (선택)",
+        ) {
+            runCatching { startActivity(MediaDetail.settingsIntent()) }
+                .onFailure { toastLong("설정 화면을 열지 못했어요") }
         }
         box.addView(mediaButton)
         fun refreshMediaUi() {
@@ -6652,58 +6345,6 @@ class OverlayService : Service() {
     }
 
     // ---------- 탭: 홈 (앱 홈과 같은 구성) ----------
-
-    private fun summaryCard(
-        title: String,
-        icon: LineIcon,
-        body: String,
-        fill: Int = UiTheme.CARD,
-        onClick: () -> Unit,
-    ): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            with(UiTheme) { asCard(fill, radiusDp = 18) }
-            isClickable = true
-            isFocusable = true
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(12)) }
-            setOnClickListener { onClick() }
-        }
-        val titleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        titleRow.addView(
-            LineIconView(this, icon, UiTheme.ACCENT),
-            LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                setMargins(0, 0, dp(8), 0)
-            },
-        )
-        titleRow.addView(
-            TextView(this).apply {
-                text = title
-                textSize = 15f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(UiTheme.TEXT)
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        titleRow.addView(
-            LineIconView(this, LineIcon.CHEVRON_RIGHT, UiTheme.MUTED),
-            LinearLayout.LayoutParams(dp(22), dp(22)),
-        )
-        card.addView(titleRow)
-        card.addView(TextView(this).apply {
-            text = body
-            textSize = 13.5f
-            setTextColor(UiTheme.MUTED)
-            setPadding(0, dp(6), 0, 0)
-        })
-        return card
-    }
 
     private fun buildHomeTab(): LinearLayout {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -6920,7 +6561,7 @@ class OverlayService : Service() {
         startActivity(
             Intent(
                 Intent.ACTION_VIEW,
-                android.net.Uri.parse(Auth.socialStartUrl(provider)),
+                android.net.Uri.parse(Auth.socialStartUrl(this, provider)),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
@@ -6929,7 +6570,7 @@ class OverlayService : Service() {
     private fun logoutFromPanel() {
         lastKnownLoggedIn = false
         panelRecoveryCode = null
-        Prefs.clearGroupCache(this)
+        Prefs.clearServerDerivedData(this)
         overlayGroups = emptyList()
         groupCodeNotice = null
         syncGroupActors(emptyList(), null)
@@ -7096,8 +6737,8 @@ class OverlayService : Service() {
                 isAllCaps = false
                 minWidth = 0
                 minimumWidth = 0
-                minHeight = dp(36)
-                minimumHeight = dp(36)
+                minHeight = dp(48)
+                minimumHeight = dp(48)
                 setSingleLine(false)
                 ellipsize = null
                 breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -7130,8 +6771,8 @@ class OverlayService : Service() {
                 isAllCaps = false
                 minWidth = 0
                 minimumWidth = 0
-                minHeight = dp(36)
-                minimumHeight = dp(36)
+                minHeight = dp(48)
+                minimumHeight = dp(48)
                 setSingleLine(false)
                 ellipsize = null
                 breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -7157,8 +6798,8 @@ class OverlayService : Service() {
                 isAllCaps = false
                 minWidth = 0
                 minimumWidth = 0
-                minHeight = dp(36)
-                minimumHeight = dp(36)
+                minHeight = dp(48)
+                minimumHeight = dp(48)
                 setSingleLine(false)
                 ellipsize = null
                 breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
@@ -7319,7 +6960,7 @@ class OverlayService : Service() {
                 text = emoji
                 textSize = 19f
                 gravity = Gravity.CENTER
-                minHeight = dp(36)
+                minHeight = dp(48)
                 setPadding(dp(6), dp(3), dp(6), dp(3))
                 setOnClickListener {
                     Prefs.setStatusEmoji(this@OverlayService, emoji)
@@ -7511,28 +7152,6 @@ class OverlayService : Service() {
     //
     // 조작은 +1(피웠을 때)/-1(잘못 누른 수정)뿐이다. 목표 개수·알림·
     // 리마인드는 만들지 않는다. 평소 무대 숫자는 공유 칩을 켰을 때만 보인다.
-
-    private fun zone(): ZoneId = ZoneId.systemDefault()
-
-    /** 미니 패널에 개수 행을 보여줄지. 캠페인 OFF·가림 모드면 채팅만 뜬다. */
-    private fun quitPanelVisible(): Boolean =
-        Prefs.quitMode(this) != QuitMode.MESSENGER && !Prefs.coverMode(this)
-
-    /**
-     * "오늘 3개비 · 요즘 이쯤 4~6개비" 한 줄(사분위 범위).
-     * 미기록 오늘은 "—"로 구분한다.
-     */
-    private fun paceLineText(records: QuitRecords, now: Long): String {
-        val today = QuitDomain.todayCount(records, now, zone())
-        val todayText = if (today == null) "오늘 —" else "오늘 ${today}개비"
-        val range = QuitDomain.paceRange(records, now, zone())
-        val prefix = if (Prefs.quitMode(this) == QuitMode.QUIT) "끊는 중 · " else ""
-        if (range == null) return prefix + todayText
-        val lo = kotlin.math.floor(range.first).toInt()
-        val hi = kotlin.math.ceil(range.second).toInt()
-        val rangeText = if (lo >= hi) "${hi}개비" else "$lo~${hi}개비"
-        return "$prefix$todayText · 요즘 이쯤 $rangeText"
-    }
 
     /** 미니 패널 감연 행을 현재 기록으로 다시 그린다. */
     private fun refreshQuitPanel() {
@@ -7794,7 +7413,7 @@ class OverlayService : Service() {
         })
         val importEdit = EditText(this).apply {
             hint = "MORAK2 코드 붙여넣기"
-            minHeight = dp(40)
+            minHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -7831,17 +7450,6 @@ class OverlayService : Service() {
             }
         })
         box.addView(feedback)
-    }
-
-    /** 민감 플래그를 붙여 클립보드에 복사한다(미리보기·기록 노출 방지). */
-    private fun copySensitive(label: String, text: String) {
-        val clip = ClipData.newPlainText(label, text)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            clip.description.extras = PersistableBundle().apply {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            }
-        }
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
     }
 
     /** 파싱 성공한 가져오기만 적용한다. null 필드는 기존 설정을 유지한다. */
@@ -7917,11 +7525,11 @@ class OverlayService : Service() {
             setTextColor(UiTheme.ON_SELECTED)
             setOnClickListener { onPlus(this) }
         }
-        minusBtn.minHeight = dp(44)
-        minusBtn.minimumHeight = dp(44)
+        minusBtn.minHeight = dp(48)
+        minusBtn.minimumHeight = dp(48)
         todayRow.addView(minusBtn)
-        plusBtn.minHeight = dp(44)
-        plusBtn.minimumHeight = dp(44)
+        plusBtn.minHeight = dp(48)
+        plusBtn.minimumHeight = dp(48)
         plusBtn.setPadding(dp(16), dp(4), dp(16), dp(4))
         val plusLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -7989,7 +7597,6 @@ class OverlayService : Service() {
                 "요즘 페이스보다 적으면 그만큼 앞서 걷고, 같거나 많으면 옆에 나란히 걸어요. " +
                 "목표 개수는 정하지 않아요.",
         ))
-
 
         // 개수 막대 7/30일
         box.addView(label("개수", bold = true))
@@ -8075,91 +7682,6 @@ class OverlayService : Service() {
         box.addView(buildHistoryTab())
         updateRecordDynamic()
         return box
-    }
-
-
-    /**
-     * 14일 재생: 슬라이더를 움직이면 그날 개수와 기준(요즘 이쯤)이
-     * 어떻게 변해 왔는지 보인다. 기록이 부족하면 샘플 기록으로
-     * 작동 방식을 보여주고 라벨을 붙인다. 심사 동선 가이드와
-     * 고정 시계는 웹 전용이라 여기에는 없다.
-     */
-    private fun addReplayBlock(box: LinearLayout) {
-        box.addView(label("14일 재생", bold = true))
-        val today = LocalDate.now(zone())
-        val realRecords = Prefs.quitRecords(this)
-        val useSample = QuitDomain.recordedDaysInWindow(
-            realRecords, System.currentTimeMillis(), zone(),
-        ) < QuitDomain.PACE_MIN_RECORDED_DAYS
-        val records = if (useSample) {
-            NowPackage.sampleReplayRecords(today)
-        } else {
-            realRecords
-        }
-        box.addView(noteText(
-            if (useSample) {
-                "샘플 기록으로 본 작동 방식이에요. 기록이 쌓이면 내 기록으로 재생돼요. " +
-                    "심사 동선 가이드와 고정 시계는 웹 전용이에요."
-            } else {
-                "내 기록 재생이에요. 슬라이더를 움직이면 기준이 내려가는 장면이 보여요. " +
-                    "심사 동선 가이드와 고정 시계는 웹 전용이에요."
-            },
-        ))
-        val frameText = TextView(this).apply {
-            textSize = 15f
-            setTextColor(UiTheme.TEXT)
-            setPadding(0, dp(6), 0, dp(2))
-        }
-        val distanceText = TextView(this).apply {
-            textSize = 14f
-            setTextColor(UiTheme.MUTED)
-        }
-        val foot = FootprintView(this)
-        fun render(offset: Int) {
-            // offset 0 = 13일 전, 13 = 오늘
-            val date = today.minusDays((13 - offset).toLong())
-            val frame = NowPackage.replayFrame(
-                records, date, java.time.LocalTime.now(zone()).hour, zone(),
-            )
-            frameText.text = NowPackage.replayPaceText(frame)
-            val widths = frame.distanceWidths
-            val dots = (widths * 2).toInt().coerceIn(0, 8)
-            distanceText.text = if (frame.pace == null) {
-                "요즘의 나 · 기록이 쌓이는 중"
-            } else {
-                "나 ●" + "─".repeat(dots) + "○ 요즘의 나"
-            }
-            val times = QuitDomain.timesOn(records, date)
-            foot.times = times ?: emptyList()
-            foot.dayStartMs = date.atStartOfDay(zone()).toInstant().toEpochMilli()
-            foot.nowMs = foot.dayStartMs + 86_400_000L
-            foot.recorded = times != null
-            foot.shadowGapMs = null
-            foot.invalidate()
-        }
-        box.addView(frameText)
-        box.addView(distanceText)
-        box.addView(
-            foot,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(30),
-            ),
-        )
-        box.addView(SeekBar(this).apply {
-            max = 13
-            progress = 13
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(
-                    sb: SeekBar?, progress: Int, fromUser: Boolean,
-                ) {
-                    render(progress)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        })
-        box.addView(noteText("왼쪽이 13일 전, 오른쪽이 오늘이에요."))
-        render(13)
     }
 
     /** 기록 탭의 숫자·발자국·막대를 제자리에서 다시 그린다(스크롤 위치 유지). */
@@ -8254,14 +7776,6 @@ class OverlayService : Service() {
     // 개수 차만큼 진행 방향 앞에 서고, 방향이 바뀌면 내 뒤(화면 안쪽)를 돌아간다.
     // 충돌 회피 대상이 아니며 친구와 겹칠 수 있고 친구보다 아래 레이어에 그려진다.
 
-    private data class PaceTarget(
-        val tx: Float,
-        val ty: Float,
-        val pose: Pose,
-        /** 목표가 내 반대편이라 내 옆을 돌아가야 하는지. */
-        val detour: Boolean,
-    )
-
     private fun pacemakerEligible(now: Long = System.currentTimeMillis()): Boolean {
         if (Prefs.quitMode(this) == QuitMode.MESSENGER) return false
         if (!Prefs.pacemakerOn(this)) return false
@@ -8302,10 +7816,16 @@ class OverlayService : Service() {
         }
         val tap = View(this).apply {
             visibility = View.GONE
+            // TalkBack: 이름표 탭 동작을 알린다.
+            contentDescription = "요즘의 나 이름표, 두 번 탭하면 요즘 범위를 보여줘요"
+            importantForAccessibility =
+                View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            isClickable = true
+            isFocusable = true
             setOnClickListener { showPacemakerBubble() }
         }
         pacemakerTapView = tap
-        pacemakerTapParams = baseParams(dp(80), dp(24), focusable = false)
+        pacemakerTapParams = baseParams(dp(80), dp(48), focusable = false)
     }
 
     /** 크기·투명도·종류·색은 내 캐릭터 설정을 그대로 따른다. */
@@ -8452,6 +7972,9 @@ class OverlayService : Service() {
         // 드래그 중에는 따라오지 않고, 내려놓은 뒤 걸어온다.
         if (me.dragging) return
         val target = pacemakerTarget(now) ?: return
+        val poseBefore = view.pose
+        val frameBefore = view.walkFrame
+        val facingBefore = view.facingLeft
         var dx = target.tx - pacemakerFx
         var dy = target.ty - pacemakerFy
         val dist = hypot(dx, dy)
@@ -8527,14 +8050,24 @@ class OverlayService : Service() {
                 tapView.visibility = View.GONE
             } else {
                 tapView.visibility = View.VISIBLE
-                tapParams.width = bounds.width().roundToInt().coerceAtLeast(1)
-                tapParams.height = bounds.height().roundToInt().coerceAtLeast(1)
-                tapParams.x = params.x + bounds.left.roundToInt()
-                tapParams.y = params.y + bounds.top.roundToInt()
+                // 이름표가 작아도 터치 영역은 48dp 이상으로 넓힌다.
+                tapParams.width = bounds.width().roundToInt()
+                    .coerceAtLeast(dp(48))
+                tapParams.height = bounds.height().roundToInt()
+                    .coerceAtLeast(dp(48))
+                tapParams.x = params.x +
+                    (bounds.centerX() - tapParams.width / 2f).roundToInt()
+                tapParams.y = params.y +
+                    (bounds.centerY() - tapParams.height / 2f).roundToInt()
                 runCatching { wm.updateViewLayout(tapView, tapParams) }
             }
         }
-        view.invalidate()
+        // 창 이동만으로는 다시 그리지 않는다(정지 시 invalidate 중단).
+        if (view.pose != poseBefore || view.walkFrame != frameBefore ||
+            view.facingLeft != facingBefore || view.isAnimating(now)
+        ) {
+            view.invalidate()
+        }
     }
 
     /** 이름표 탭: 말풍선 한 줄만. 재촉·평가 문구는 없다. */
@@ -8560,8 +8093,6 @@ class OverlayService : Service() {
     }
 
     // ---------- 현재 앱 감지 (UsageStats): 활동 공유·앱별 숨기기 ----------
-
-    private fun hasUsageAccess(): Boolean = UsageAccess.hasAccess(this)
 
     /**
      * 사용정보 접근 권한이 이미 있을 때만, 다른 앱을 쓰기 시작한 흔적
@@ -8667,6 +8198,9 @@ class OverlayService : Service() {
             if (hiddenByApp) {
                 hideInput()
                 closeSettings()
+            } else {
+                // 숨김 중 멈췄던 폴링을 즉시 재개한다.
+                startGroupPolling()
             }
             refreshVisibility()
         }
@@ -8709,13 +8243,6 @@ class OverlayService : Service() {
             clearAutoActivity(sync = true)
         }
     }
-
-    /**
-     * 앱 표시 이름(설치된 라벨 그대로). 패키지 가시성에 막힌 일부
-     * 앱은 라벨을 못 읽어 패키지 이름이 그대로 나온다.
-     */
-    private fun appLabel(pkg: String): String = UsageAccess.appLabel(this, pkg)
-
 
     /**
      * 캐릭터 고유행동: 주민 4종 시그니처(엎드리기·한 바퀴·기지개·빼꼼).
@@ -8815,10 +8342,17 @@ class OverlayService : Service() {
                 OverlayLogic.tickDelayMs(screenOn, hiddenByApp)?.let { scheduleTick(it) }
                 return
             }
-            // 상태 자동 판정은 1초에 한 번 다시 평가해 자세·점 색·라벨에 반영한다.
+            // 주기 작업은 tick 횟수가 아니라 시각으로 판정한다.
+            // 정지 상태에서 tick이 늦어져도 주기가 밀리지 않는다.
+            val secondDue = now - lastTickSecondAt >= 1_000L
+            if (secondDue) lastTickSecondAt = now
             // 다른 앱 활동 확인(사용정보 접근이 있을 때만)은 5초에 한 번이면 충분하다.
-            if (tickCount % 100 == 0) pollUsageInteraction(now)
-            if (tickCount % 20 == 0) {
+            if (now - lastTickFiveSecAt >= 5_000L) {
+                lastTickFiveSecAt = now
+                pollUsageInteraction(now)
+            }
+            if (secondDue) {
+                // 상태 자동 판정은 1초에 한 번 다시 평가해 자세·점 색·라벨에 반영한다.
                 refreshPresenceIfChanged()
                 // 자정 리셋: 날짜가 바뀌면 오늘 개수·페이스·칩을 새로 계산한다.
                 // 어제 기록은 날짜 키로 확정 저장돼 더 이상 수정되지 않는다.
@@ -8834,12 +8368,19 @@ class OverlayService : Service() {
                     )
                 }
             }
+            val pacemakerBeforeX = pacemakerFx
+            val pacemakerBeforeY = pacemakerFy
             stepPacemaker(now)
+            var anyMotion = pacemakerFx != pacemakerBeforeX ||
+                pacemakerFy != pacemakerBeforeY
             val edge = cachedEdge()
             val vertical = edge == Edge.LEFT || edge == Edge.RIGHT
             val myPresence = effectivePresence(now)
             for (actor in actors) {
                 val view = actor.view
+                val poseBefore = view.pose
+                val frameBefore = view.walkFrame
+                val facingBefore = view.facingLeft
                 val meResting = actor.name == "나" && myPresence != "online"
                 if (!actor.pinned && !actor.dragging && !actor.settling && !meResting &&
                     !isGroupActor(actor) && now > actor.stateUntil
@@ -8870,40 +8411,69 @@ class OverlayService : Service() {
                     view.pose == Pose.WALK && view.visibility == View.VISIBLE ->
                         stepEdge(actor, now, vertical)
                 }
-                if (view.visibility == View.VISIBLE) view.invalidate()
-            }
-            // 조향으로 피하지 못한 겹침을 매 프레임 직접 벌린다.
-            // 숨겨진 캐릭터는 visibleActors에서 빠지므로 대상이 아니다.
-            if (!hiddenByApp) resolveOverlaps()
-            // 주민 자율 말풍선: 최소 45초 간격, +1 직후 몇 초는 멈춘다.
-            if (tickCount % 300 == 0 && OverlayLogic.residentBubbleAllowed(
-                    now, lastResidentBubbleAt, lastPlusAt, cachedQuiet(),
-                )
-            ) {
-                val awake = actors.filter {
-                    it.name != "나" && !isGroupActor(it) && it.view.pose == Pose.WALK
+                // 창 이동만으로는 다시 그리지 않는다. 내용이 바뀐
+                // 캐릭터만 invalidate해 고정·수면·앉기 상태의
+                // 20fps 재그리기를 없앤다.
+                if (view.visibility == View.VISIBLE &&
+                    OverlayLogic.needsInvalidate(
+                        poseChanged = view.pose != poseBefore,
+                        walkFrameChanged = view.walkFrame != frameBefore,
+                        facingChanged = view.facingLeft != facingBefore,
+                        animating = view.isAnimating(now),
+                        growing = actor.growing,
+                        dragging = actor.dragging,
+                    )
+                ) {
+                    view.invalidate()
                 }
-                awake.randomOrNull()?.let { actor ->
-                    lastResidentBubbleAt = now
-                    val resident = residentOf(actor)
-                    val line = resident?.let {
-                        NowPackage.dailyLineAt(
-                            java.time.LocalDate.now(zone()),
-                            java.time.LocalTime.now(zone()),
-                            it,
+                if (view.visibility == View.VISIBLE && (
+                        actor.settling || actor.growing || actor.dragging ||
+                            view.isAnimating(now) ||
+                            (view.pose == Pose.WALK && !actor.pinned &&
+                                !meResting) ||
+                            (actor.freeMode && !actor.pinned &&
+                                now >= actor.freePauseUntil)
                         )
-                    } ?: "옆자리 지킬게"
-                    showBubble(actor, line, 3500)
+                ) {
+                    anyMotion = true
+                }
+            }
+            // 조향으로 피하지 못한 겹침을 벌린다. 아무도 움직이지
+            // 않으면 겹침도 새로 생기지 않으므로 1초 확인으로 족하다.
+            if (!hiddenByApp && (anyMotion || secondDue)) resolveOverlaps()
+            // 주민 자율 말풍선: 최소 45초 간격, +1 직후 몇 초는 멈춘다.
+            if (now - lastTickFifteenSecAt >= 15_000L) {
+                lastTickFifteenSecAt = now
+                if (OverlayLogic.residentBubbleAllowed(
+                        now, lastResidentBubbleAt, lastPlusAt, cachedQuiet(),
+                    )
+                ) {
+                    val awake = actors.filter {
+                        it.name != "나" && !isGroupActor(it) && it.view.pose == Pose.WALK
+                    }
+                    awake.randomOrNull()?.let { actor ->
+                        lastResidentBubbleAt = now
+                        val resident = residentOf(actor)
+                        val line = resident?.let {
+                            NowPackage.dailyLineAt(
+                                java.time.LocalDate.now(zone()),
+                                java.time.LocalTime.now(zone()),
+                                it,
+                            )
+                        } ?: "옆자리 지킬게"
+                        showBubble(actor, line, 3500)
+                    }
                 }
             }
             // 고유행동·주민 상호작용: 빈도 상한(90초에 한 번), 조용히
             // 모드와 +1 직후 몇 초에는 완전 정지. 화면 꺼짐이면 tick 자체가 멈춘다.
-            if (!cachedQuiet() && tickCount % 20 == 0) {
+            if (!cachedQuiet() && secondDue) {
                 maybeSignatureAction(now)
                 maybeSitBeside(now)
             }
             // 시간대·계절이 바뀌면 일과와 색감을 다시 적용한다.
-            if (tickCount % 200 == 0) {
+            if (now - lastTickTenSecAt >= 10_000L) {
+                lastTickTenSecAt = now
                 val bandKey = "${java.time.LocalDate.now(zone())}-${currentBand()}"
                 if (bandKey != lastBandKey) {
                     lastBandKey = bandKey
@@ -8915,12 +8485,17 @@ class OverlayService : Service() {
                     }
                     applyAppearance()
                 }
-                    }
+            }
             // 현재 앱 감지: 숨기기 판정은 1초, 활동 공유만이면 3초 간격
             // (간격 판정은 pollForegroundApp 안에서 한다).
-            if (tickCount % 20 == 0) pollForegroundApp(now)
+            if (secondDue) pollForegroundApp(now)
+            // 움직임이 없으면 tick 자체를 늦춘다(고정·수면·움직임 줄이기).
             // 화면 꺼짐이면 null이라 멈추고, 앱별 숨김이면 1초로 감속한다.
-            OverlayLogic.tickDelayMs(screenOn, hiddenByApp)?.let { scheduleTick(it) }
+            OverlayLogic.tickDelayMs(
+                screenOn, hiddenByApp,
+                anyMotion = anyMotion,
+                reduceMotion = reduceMotionNow(),
+            )?.let { scheduleTick(it) }
         }
     }
 
@@ -8936,14 +8511,11 @@ class OverlayService : Service() {
         /** 패널에서 시작한 소셜 로그인인지. 복귀 때 패널로 돌아간다. */
         @Volatile
         var socialLoginFromPanel: Boolean = false
-        /** 생성 응답 전 임시 그룹 id 접두사. 캐시·서버에는 저장하지 않는다. */
-        private const val PENDING_GROUP_PREFIX = "__pending_group__"
-        private const val TAG_HEADING = "unmHeading"
         const val ACTION_SEND_FILE = "com.morakmorak.overlay.SEND_FILE"
         const val EXTRA_ATTACHMENT_TOKEN = "attachmentToken"
 
-        /** 그룹 이벤트 폴링 간격. 화면이 꺼지면 폴링을 멈춘다. */
-        const val GROUP_POLL_MS: Long = 15_000L
+        /** 그룹 이벤트 폴링 활성 간격. 실제 간격은 [PollingLogic]이 정한다. */
+        const val GROUP_POLL_MS: Long = PollingLogic.ACTIVE_MS
 
         /** 이보다 오래된 수신 이벤트는 애니메이션 없이 기록만 남긴다. */
         const val GROUP_EVENT_FRESH_MS: Long = 5 * 60_000L
@@ -8965,5 +8537,11 @@ class OverlayService : Service() {
 
         /** MainActivity 하단 탭바 높이(dp, 구분선·여백 포함). */
         const val MAIN_TAB_BAR_CLEARANCE_DP: Int = 72
+
+        /** TalkBack 커스텀 액션 id(프로세스 안에서만 유효하면 된다). */
+        private val A11Y_ACTION_THROW: Int = View.generateViewId()
+        private val A11Y_ACTION_GROW: Int = View.generateViewId()
+        private val A11Y_ACTION_CHAT: Int = View.generateViewId()
+        private val A11Y_ACTION_PIN: Int = View.generateViewId()
     }
 }

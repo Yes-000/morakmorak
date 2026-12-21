@@ -32,7 +32,7 @@
   1. Cloudflare 대시보드 → Workers & Pages → Plans → Workers Paid 구독
      (결제 수단 등록 필요. 사업자/수익 관련 결정은 별도로 확인할 것)
   2. 코드 변경 없음. 한도/간격 설정값만 조정:
-     - 서버 `server/worker.js` 상단 CONFIG의 rate limit 값 상향
+     - 서버 `server/lib/config.js` CONFIG의 rate limit 값 상향
      - 클라이언트 폴링 설정의 최소 간격을 줄여 체감 지연 개선
   3. 지출 한도(spending limit) 설정 가능하면 켜서 폭주 방지
   4. usage-check로 전환 후 사용량 확인

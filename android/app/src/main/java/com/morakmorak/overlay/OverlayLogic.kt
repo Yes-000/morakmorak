@@ -55,19 +55,53 @@ object OverlayLogic {
     /** 앱별 숨김 중 tick 간격. 현재 앱 재확인만 하므로 1초면 충분하다. */
     const val HIDDEN_TICK_MS: Long = 1_000L
 
+    /** 아무도 움직이지 않을 때 tick 간격. 상태 전이 감지만 하면 된다. */
+    const val STILL_TICK_MS: Long = 250L
+
+    /** 움직임 줄이기 + 정지 상태 tick 간격. */
+    const val REDUCED_STILL_TICK_MS: Long = 500L
+
     /**
      * 다음 tick까지의 간격. null이면 tick을 멈춘다(재예약 안 함).
      * - 화면 꺼짐: 완전히 멈춘다. 화면 켜짐 수신기가 재개시킨다.
      *   포그라운드 서비스가 Doze에서도 20fps로 깨는 배터리 낭비를 막는다.
      * - 앱별 숨김 중: 애니메이션은 멈추고 현재 앱 확인만 1초 간격으로
      *   이어간다(숨김 해제 감지를 놓치지 않기 위해).
-     * - 그 외: 평소 50ms.
+     * - 움직임이 있으면 평소 50ms(20fps).
+     * - 전원 고정·수면·앉기 등 정지 상태면 250ms로 늦춘다.
+     *   자세 전이·상태 판정은 이 간격으로 확인해도 늦지 않다.
+     * - 움직임 줄이기까지 켜져 있으면 500ms.
      */
-    fun tickDelayMs(screenOn: Boolean, hiddenByApp: Boolean): Long? = when {
+    fun tickDelayMs(
+        screenOn: Boolean,
+        hiddenByApp: Boolean,
+        anyMotion: Boolean = true,
+        reduceMotion: Boolean = false,
+    ): Long? = when {
         !screenOn -> null
         hiddenByApp -> HIDDEN_TICK_MS
-        else -> TICK_MS
+        anyMotion -> TICK_MS
+        reduceMotion -> REDUCED_STILL_TICK_MS
+        else -> STILL_TICK_MS
     }
+
+    /**
+     * 캐릭터 내용이 바뀌어 다시 그려야 하는지.
+     * 창 이동만으로는 다시 그릴 필요가 없다(WindowManager가 창을
+     * 옮긴다). 자세·걷기 프레임·바라보는 방향이 바뀌거나,
+     * 몸짓 애니메이션·커지기·드래그 중일 때만 invalidate한다.
+     * 고정·수면·앉기처럼 정지한 캐릭터는 매 tick 다시 그리지 않는다.
+     */
+    fun needsInvalidate(
+        poseChanged: Boolean,
+        walkFrameChanged: Boolean,
+        facingChanged: Boolean,
+        animating: Boolean,
+        growing: Boolean,
+        dragging: Boolean,
+    ): Boolean =
+        poseChanged || walkFrameChanged || facingChanged ||
+            animating || growing || dragging
 
     /**
      * 위치 버튼을 눌렀을 때 i번째 캐릭터가 갈 가장자리 자리 비율(0~1).

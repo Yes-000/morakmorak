@@ -2,6 +2,7 @@ package com.morakmorak.overlay
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -44,6 +45,40 @@ object Updater {
     fun currentVersionName(context: Context): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
     }.getOrDefault("")
+
+    /**
+     * 스토어(Play) 빌드인지. 스토어 빌드는 자체 APK 업데이트를 하지 않고
+     * 업데이트 버튼이 Play 스토어로 안내한다([UpdatePolicy.isStoreBuild]).
+     * 직접배포 빌드(권한 선언 있음, Play 설치 아님)는 기존 동작 그대로다.
+     */
+    fun isStoreBuild(context: Context): Boolean = runCatching {
+        val pm = context.packageManager
+        @Suppress("DEPRECATION")
+        val requested = pm.getPackageInfo(
+            context.packageName, PackageManager.GET_PERMISSIONS,
+        ).requestedPermissions?.toList()
+        val installer = if (Build.VERSION.SDK_INT >= 30) {
+            pm.getInstallSourceInfo(context.packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getInstallerPackageName(context.packageName)
+        }
+        UpdatePolicy.isStoreBuild(requested, installer)
+    }.getOrDefault(false)
+
+    /** Play 스토어의 이 앱 페이지로 보낸다. Play 앱이 없으면 웹으로 연다. */
+    fun openStoreListing(context: Context): Boolean {
+        val pkg = context.packageName
+        val market = Intent(
+            Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(market) }.isSuccess) return true
+        val web = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/apps/details?id=$pkg"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(web) }.isSuccess
+    }
 
     /** 새 버전이 있으면 Info, 없거나 실패하면 null을 메인 스레드로 돌려준다. */
     fun check(context: Context, callback: (Info?) -> Unit) {
@@ -91,6 +126,11 @@ object Updater {
         onError: (String) -> Unit,
         onReady: () -> Unit = {},
     ) {
+        // 방어선: 스토어 빌드에서는 어떤 경로로도 자체 설치로 가지 않는다.
+        if (isStoreBuild(context)) {
+            onError("업데이트는 스토어에서 받아 주세요")
+            return
+        }
         if (!UpdatePolicy.isAllowedApkUrl(info.apkUrl)) {
             onError("업데이트 주소가 허용 목록에 없어 중단했어요")
             return

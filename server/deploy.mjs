@@ -10,18 +10,49 @@
 // 최초 1회는 Cloudflare 대시보드에서 Workers AI 활성화 + 모델 라이선스 동의가
 // 필요할 수 있다(CHARACTER_MODERATION.md). 한 번 붙은 AI 바인딩은
 // keep_bindings로 이후 배포에서도 유지된다.
-import { readFileSync, existsSync, writeFileSync, chmodSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, writeFileSync, chmodSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
+import { MIGRATIONS, migrationChecksum } from './migrations.mjs';
 
 const D1_ID = '32c7afbf-2913-4203-a013-88efaf326615';
 const SCRIPT = 'morakmorak-api';
 const here = new URL('.', import.meta.url).pathname;
 const workerSource = readFileSync(join(here, 'worker.js'), 'utf8');
 const schema = readFileSync(join(here, 'schema.sql'), 'utf8');
+
+// worker.js가 import하는 lib/*.js 모듈을 함께 올린다(다중 모듈 업로드).
+// 모듈 이름은 'lib/<파일명>'이라 worker.js의 './lib/<파일명>' import와
+// lib 모듈끼리의 './<파일명>' import가 그대로 해결된다.
+const libDir = join(here, 'lib');
+const moduleFiles = existsSync(libDir)
+  ? readdirSync(libDir).filter((f) => /^[A-Za-z0-9_-]+\.js$/.test(f)).sort()
+  : [];
+const modules = Object.fromEntries(moduleFiles.map((f) => [
+  'lib/' + f, readFileSync(join(libDir, f), 'utf8'),
+]));
+// 상대 import가 업로드 목록에 없으면 배포 전에 중단한다(깨진 배포 방지).
+{
+  const available = new Set(['worker.js', ...Object.keys(modules)]);
+  const sources = { 'worker.js': workerSource, ...modules };
+  for (const [name, src] of Object.entries(sources)) {
+    const dir = name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '';
+    for (const m of src.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+      const parts = (dir ? dir + '/' + m[1] : m[1]).split('/');
+      const resolved = [];
+      for (const p of parts) {
+        if (p === '.' || p === '') continue;
+        if (p === '..') resolved.pop(); else resolved.push(p);
+      }
+      if (!available.has(resolved.join('/'))) {
+        throw new Error(`deploy aborted: ${name} imports missing module ${m[1]}`);
+      }
+    }
+  }
+}
 
 const pepperPath = join(homedir(), '.morakmorak-pepper');
 if (!existsSync(pepperPath)) {
@@ -42,7 +73,11 @@ for (const key of ['KAKAO_REST_API_KEY', 'KAKAO_CLIENT_SECRET', 'GOOGLE_CLIENT_I
   // 메일 연동(선택): 둘 다 있어야 발송. MAIL_APP_URL은 링크 기준 주소.
   'BREVO_API_KEY', 'RESEND_API_KEY', 'MAIL_FROM', 'MAIL_APP_URL',
   // 백업 암호화 전용 키(선택, 없으면 PEPPER 유도). 바꾸면 기존 백업 복호화 불가.
-  'BACKUP_ENCRYPTION_KEY']) {
+  'BACKUP_ENCRYPTION_KEY',
+  // 운영 기본값은 localhost CORS 차단/기기 바인딩 선택/메일 전역 상한 250.
+  // 로컬 개발·강제 바인딩·상한 조정은 아래 env를 줄 때만 켜진다.
+  'ALLOW_LOCALHOST_ORIGINS', 'EXTRA_ALLOWED_ORIGINS',
+  'OAUTH_REQUIRE_DEVICE_CHALLENGE', 'MAIL_DAILY_LIMIT']) {
   if (process.env[key]) secrets[key] = process.env[key];
 }
 
@@ -55,66 +90,80 @@ const ungz = async (b64) => {
 };
 const schema = await ungz(${JSON.stringify(gz(schema))});
 const source = await ungz(${JSON.stringify(gz(workerSource))});
+const moduleSources = {};
+for (const [name, b64] of Object.entries(${JSON.stringify(Object.fromEntries(
+  Object.entries(modules).map(([name, src]) => [name, gz(src)])))})) {
+  moduleSources[name] = await ungz(b64);
+}
 const secrets = ${JSON.stringify(secrets)};
-// 기존 DB 마이그레이션을 스키마보다 먼저 적용한다.
-// - schema.sql의 CREATE INDEX idx_events_group는 events.group_id 컬럼이 있어야 하므로,
-//   기존 DB에서는 ALTER로 컬럼을 먼저 추가해야 스키마 적용이 실패하지 않는다.
-// - 신규 DB에서는 테이블이 없어 ALTER가 실패하지만 무시하고, 뒤의 스키마가 전부 만든다.
-// - 이미 적용된 ALTER(중복 컬럼)도 오류를 무시해 멱등하게 재실행할 수 있다.
-for (const sql of [
-  "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
-  'ALTER TABLE users ADD COLUMN last_active_at INTEGER',
-  'ALTER TABLE users ADD COLUMN mode TEXT',
-  'ALTER TABLE users ADD COLUMN stats_consent INTEGER NOT NULL DEFAULT 0',
-  'ALTER TABLE users ADD COLUMN recovery_hash TEXT',
-  "ALTER TABLE users ADD COLUMN character_variant TEXT DEFAULT 'cushion'",
-  "ALTER TABLE users ADD COLUMN character_color TEXT DEFAULT '#F3E5C8'",
-  'ALTER TABLE events ADD COLUMN group_id TEXT REFERENCES groups(id) ON DELETE SET NULL',
-  // 닉네임 동기화/활동 공유/파일 첨부(2026-12-19). 전부 멱등: 이미 있으면 오류 무시.
-  // activity_share 기본 0이라 기존 사용자는 활동 공유 꺼짐 상태로 시작한다.
-  'ALTER TABLE users ADD COLUMN activity_share INTEGER NOT NULL DEFAULT 0',
-  'ALTER TABLE users ADD COLUMN activity_text TEXT',
-  // 활동 2단계(2026-12-19): 세부(곡명·영상 제목)는 눈 토글.
-  // 기본값은 2026-12-20에 숨김→켜짐으로 바뀌었다(아래 마이그레이션).
-  'ALTER TABLE users ADD COLUMN activity_detail_share INTEGER NOT NULL DEFAULT 1',
-  // 세부 기본값 켜짐 마이그레이션 표시. 기존 행은 0으로 들어오고,
-  // 아래 UPDATE가 한 번만 켜짐으로 옮긴 뒤 표시를 1로 남긴다.
-  // 이후 사용자가 직접 끈 선택은 표시가 있어 재배포에도 존중된다.
-  // 신규 계정은 worker INSERT가 표시를 1로 넣어 기본 켜짐으로 시작한다.
-  'ALTER TABLE users ADD COLUMN activity_detail_default_v2 INTEGER NOT NULL DEFAULT 0',
-  'UPDATE users SET activity_detail_share = 1, activity_detail_default_v2 = 1 WHERE activity_detail_default_v2 = 0',
-  'ALTER TABLE users ADD COLUMN activity_detail_text TEXT',
-  'ALTER TABLE users ADD COLUMN activity_detail_url TEXT',
-  // attachments 테이블은 뒤의 schema.sql이 만들므로 FK 없이 컬럼만 추가한다
-  // (신규 DB는 schema.sql의 FK 있는 정의로 생성됨. 고아 id는 조회 JOIN이 걸러낸다).
-  'ALTER TABLE events ADD COLUMN attachment_id TEXT',
-  // 그룹 생성 멱등 키(2026-12-19). schema.sql의 유니크 인덱스보다 먼저 컬럼이 있어야 한다.
-  'ALTER TABLE groups ADD COLUMN client_request_id TEXT',
-  // 자체 캐릭터 공유(2026-12-19): 적용 참조 컬럼. 새 테이블(shared_characters 등)은
-  // 뒤의 schema.sql CREATE TABLE IF NOT EXISTS가 만든다.
-  'ALTER TABLE users ADD COLUMN custom_character_source TEXT',
-  // 이메일 인증(2026-12-20): 기존 사용자는 NULL=미확인으로 시작, 로그인 무차단.
-  // email_tokens 테이블은 schema.sql이 만든다.
-  'ALTER TABLE users ADD COLUMN email_verified_at INTEGER',
-  'ALTER TABLE users ADD COLUMN custom_character_id TEXT',
-  // shared_characters가 이미 있는 DB(부분 배포 등)에 심사 컬럼 보강.
-  // 테이블이 아직 없으면 실패하지만 무시되고 schema.sql이 전부 만든다.
-  'ALTER TABLE shared_characters ADD COLUMN ai_verdict TEXT',
-  'ALTER TABLE shared_characters ADD COLUMN ai_reason TEXT',
-  'ALTER TABLE shared_characters ADD COLUMN moderation_note TEXT',
-  'ALTER TABLE shared_characters ADD COLUMN reviewed_by TEXT',
-  'ALTER TABLE shared_characters ADD COLUMN reviewed_at INTEGER',
-  // 로그인 수단 표시 + 고정 그룹코드(2026-12-20). 전부 멱등: 이미 있으면 오류 무시.
-  // sessions.provider가 NULL인 구 세션은 worker가 pw_hash/identity로 추론한다.
-  'ALTER TABLE sessions ADD COLUMN provider TEXT',
-  'ALTER TABLE exchange_codes ADD COLUMN provider TEXT',
-  // invite_code_plain이 NULL인 구 그룹은 목록 조회 시 worker가 한 번만
-  // 새 고정 코드를 생성해 plain+hash를 채우고 만료를 제거한다.
-  'ALTER TABLE groups ADD COLUMN invite_code_plain TEXT',
-]) { try { await cloudflare.request({method:'POST', path:'/accounts/' + accountId + '/d1/database/32c7afbf-2913-4203-a013-88efaf326615/query', body:{sql}}); } catch(e) {} }
+// 명명 마이그레이션(migrations.mjs)을 스키마보다 먼저 적용하고 원장
+// (schema_migrations)에 체크섬과 함께 기록한다.
+// - 이미 적용된 id는 건너뛰되, 체크섬이 다르면 배포 중단(적용된 SQL 수정 금지).
+// - 중복 컬럼/이미 존재는 'already_present', 테이블 없음(신규 DB는 뒤의
+//   schema.sql이 컬럼까지 만든다)은 'table_absent_schema_creates'로 기록 후 통과.
+// - 그 외 오류는 진짜 실패로 보고 배포를 중단한다(깨진 스키마로 worker 교체 방지).
+const migrations = ${JSON.stringify(MIGRATIONS)};
+const d1Query = async (sql, params = []) => cloudflare.request({method:'POST',
+  path:'/accounts/' + accountId + '/d1/database/${D1_ID}/query', body:{sql, params}});
+const d1ErrorText = (res) => {
+  try { return JSON.stringify(res).slice(0, 1000); } catch { return String(res); }
+};
+const classifyMigrationError = (text) => {
+  if (/duplicate column/i.test(text)) return 'already_present';
+  if (/already exists/i.test(text)) return 'already_present';
+  if (/no such table/i.test(text)) return 'table_absent_schema_creates';
+  return null;
+};
+{
+  const ledger = await d1Query('CREATE TABLE IF NOT EXISTS schema_migrations (
+    id TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL, note TEXT)');
+  if (ledger.success === false) throw new Error('schema_migrations create failed: ' + d1ErrorText(ledger));
+  const appliedRes = await d1Query('SELECT id, checksum FROM schema_migrations');
+  if (appliedRes.success === false) throw new Error('schema_migrations read failed: ' + d1ErrorText(appliedRes));
+  const applied = new Map((appliedRes.result?.[0]?.results ?? []).map((r) => [r.id, r.checksum]));
+  for (const migration of migrations) {
+    const existing = applied.get(migration.id);
+    if (existing !== undefined) {
+      if (existing !== migration.checksum) {
+        throw new Error('migration checksum mismatch: ' + migration.id +
+          ' (already-applied migration SQL must not be edited; add a new migration)');
+      }
+      continue;
+    }
+    let note = 'applied';
+    try {
+      const res = await d1Query(migration.sql);
+      if (res.success === false) {
+        note = classifyMigrationError(d1ErrorText(res));
+        if (!note) throw new Error('migration failed: ' + migration.id + ' ' + d1ErrorText(res));
+      }
+    } catch (e) {
+      if (String(e?.message ?? '').startsWith('migration failed:')) throw e;
+      note = classifyMigrationError(e?.message ?? e);
+      if (!note) throw new Error('migration failed: ' + migration.id + ' ' + String(e?.message ?? e));
+    }
+    const recorded = await d1Query(
+      'INSERT INTO schema_migrations (id, checksum, applied_at, note) VALUES (?, ?, ?, ?)',
+      [migration.id, migration.checksum, Date.now(), note]);
+    if (recorded.success === false) {
+      throw new Error('schema_migrations record failed: ' + migration.id + ' ' + d1ErrorText(recorded));
+    }
+  }
+}
 const d1 = await cloudflare.request({method:'POST',
   path:\`/accounts/\${accountId}/d1/database/${D1_ID}/query\`, body:{sql: schema}});
 if (d1.success === false) throw new Error('d1 schema failed: ' + JSON.stringify(d1).slice(0, 500));
+{
+  const schemaChecksum = ${JSON.stringify(migrationChecksum(schema))};
+  const recorded = await d1Query(
+    'INSERT INTO schema_migrations (id, checksum, applied_at, note) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET checksum = excluded.checksum, ' +
+    'applied_at = excluded.applied_at, note = excluded.note',
+    ['schema.sql', schemaChecksum, Date.now(), 'schema']);
+  if (recorded.success === false) {
+    throw new Error('schema_migrations schema record failed: ' + d1ErrorText(recorded));
+  }
+}
 const bindings = [{type:'d1', name:'DB', id:'${D1_ID}'}];
 for (const [name, text] of Object.entries(secrets)) bindings.push({type:'secret_text', name, text});
 if (${JSON.stringify(process.env.ENABLE_WORKERS_AI === '1')}) bindings.push({type:'ai', name:'AI'});
@@ -128,6 +177,9 @@ form.append('metadata', new Blob([JSON.stringify({
   observability: { enabled: true, head_sampling_rate: 1, redact_query_string: true },
 })], {type:'application/json'}));
 form.append('worker.js', new Blob([source], {type:'application/javascript+module'}), 'worker.js');
+for (const [name, src] of Object.entries(moduleSources)) {
+  form.append(name, new Blob([src], {type:'application/javascript+module'}), name);
+}
 const up = await cloudflare.request({method:'PUT',
   path:\`/accounts/\${accountId}/workers/scripts/${SCRIPT}\`, body: form});
 if (up.success === false) throw new Error('worker upload failed: ' + JSON.stringify(up).slice(0, 800));

@@ -66,6 +66,15 @@ import {
 } from '../application/api';
 import { validateNickname } from './stageRules';
 import {
+  enqueueChat,
+  flushChatQueue,
+  loadChatQueue,
+  newClientRequestId,
+  retryFailedChat,
+  saveChatQueue,
+  type ChatQueueItem,
+} from '../application/chatQueue';
+import {
   mergeServerGroups,
   visibleGroups,
   visibleRealMembers,
@@ -147,6 +156,13 @@ export default function App() {
   const [accountAuthMode, setAccountAuthMode] = useState<'login' | 'register' | undefined>(undefined);
   const [accountAuthModeNonce, setAccountAuthModeNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  // 채팅 재전송 큐: 전송 실패한 그룹 채팅을 남겨 자동 재시도한다.
+  const [chatQueue, setChatQueue] = useState<ChatQueueItem[]>(() =>
+    loadChatQueue(localStorage),
+  );
+  const chatQueueRef = useRef(chatQueue);
+  chatQueueRef.current = chatQueue;
+  const chatFlushingRef = useRef(false);
   const [notice, setNotice] = useState<{ title: string; body: string } | null>(null);
   const [pendingLink, setPendingLink] = useState<PendingLink>(parsePendingLink);
   const [reviewingOnboarding, setReviewingOnboarding] = useState(false);
@@ -404,9 +420,7 @@ export default function App() {
   useEffect(() => {
     if (demo) return;
     api.appConfig().then((cfg) => { if (cfg.notice) setNotice(cfg.notice); }).catch(() => {});
-    // 오류 수집: 코드만, 통계 동의자만 서버가 받는다(개인정보 없음)
-    const onError = () => { if (loadToken()) api.reportError('window_error').catch(() => {}); };
-    window.addEventListener('error', onError);
+    // 오류 수집(window_error/unhandledrejection/render_error)은 main.tsx가 맡는다.
     handleAuthCallback().then(({ user: u, resetPending, emailVerified }) => {
       if (u) setAuthUser(u);
       if (resetPending) {
@@ -423,7 +437,6 @@ export default function App() {
         showToast(`${u.name} 님, 로그인했어요.`);
       }
     }).catch((e) => showToast(e instanceof Error ? e.message : '소셜 로그인에 실패했어요.'));
-    return () => window.removeEventListener('error', onError);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo]);
 
@@ -903,6 +916,7 @@ export default function App() {
   /** 프로필 로그아웃: 서버 세션을 끊고 로컬 로그인 상태를 비운다. */
   async function handleLogout() {
     await api.logout();
+    setChatQueue([]);
     setAuthUser(null);
     setGroups([]);
     setAcceptedFriends([]);
@@ -924,22 +938,74 @@ export default function App() {
     return entries;
   }
 
+  /** 큐에 쌓인 채팅을 보낸다. 실패하면 큐에 남아 자동 재시도된다. */
+  async function flushChat(items: ChatQueueItem[]) {
+    if (chatFlushingRef.current || demo || !loadToken()) return;
+    chatFlushingRef.current = true;
+    try {
+      const result = await flushChatQueue(items, async (item) => {
+        if (item.targetKind === 'group') {
+          await api.sendGroupEvent(item.targetId, 'chat', item.text, undefined, item.clientRequestId);
+        } else {
+          await api.sendEvent(item.targetId, 'chat', item.text, undefined, item.clientRequestId);
+        }
+      });
+      // 보낸 것도, 상태가 바뀐 것도 없으면 상태를 건드리지 않는다(재실행 루프 방지).
+      const unchanged =
+        result.sent === 0 &&
+        result.items.length === items.length &&
+        result.items.every((item, index) => item === items[index]);
+      if (unchanged) return;
+      setChatQueue(result.items);
+      saveChatQueue(localStorage, result.items);
+      if (result.newlyFailed > 0) {
+        showToast('채팅을 보내지 못했어요. 아래에서 다시 보낼 수 있어요.');
+      }
+    } finally {
+      chatFlushingRef.current = false;
+    }
+  }
+
   function handleGroupChat(text: string) {
     const targets = visibleGroups(groupsRef.current);
     if (targets.length === 0) return;
-    void Promise.allSettled(
-      targets.map((group) => api.sendGroupEvent(group.id, 'chat', text)),
-    ).then((results) => {
-      const failed = results.filter((r) => r.status === 'rejected').length;
-      if (failed > 0) {
-        showToast(
-          failed === targets.length
-            ? '그룹 채팅을 보내지 못했어요. 연결을 확인해 주세요.'
-            : '일부 그룹에만 채팅이 보내졌어요.',
-        );
-      }
-    });
+    let items = chatQueueRef.current;
+    for (const group of targets) {
+      items = enqueueChat(items, {
+        clientRequestId: newClientRequestId(),
+        targetKind: 'group',
+        targetId: group.id,
+        text,
+      });
+    }
+    setChatQueue(items);
+    saveChatQueue(localStorage, items);
+    void flushChat(items);
   }
+
+  // 큐 자동 재시도: 로그인 직후·온라인 복귀·다음 재시도 시각에 맞춘 타이머.
+  useEffect(() => {
+    if (demo || !authUser) return;
+    void flushChat(chatQueueRef.current);
+    const onOnline = () => void flushChat(chatQueueRef.current);
+    window.addEventListener('online', onOnline);
+    const pending = chatQueueRef.current.filter((i) => i.status === 'pending');
+    const nextAt = pending.length
+      ? Math.min(...pending.map((i) => i.nextRetryAt))
+      : null;
+    const timer =
+      nextAt !== null
+        ? window.setTimeout(
+            () => void flushChat(chatQueueRef.current),
+            Math.max(1000, nextAt - Date.now()),
+          )
+        : undefined;
+    return () => {
+      window.removeEventListener('online', onOnline);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo, authUser, chatQueue]);
 
   const showOnboarding = !pendingLink && !loginFlow && (!state.onboardingDone || reviewingOnboarding);
   const isHome = !pendingLink && !showOnboarding && screen === 'home';
@@ -1366,6 +1432,38 @@ export default function App() {
           <button type="button" onClick={() => setNotice(null)}>닫기</button>
         </div>
       )}
+      {chatQueue.some((i) => i.status === 'failed') && (
+        <div className="toast chat-queue-toast" role="alert">
+          보내지 못한 채팅 {chatQueue.filter((i) => i.status === 'failed').length}개가 있어요.{' '}
+          <button
+            type="button"
+            onClick={() => {
+              const items = retryFailedChat(chatQueueRef.current);
+              setChatQueue(items);
+              saveChatQueue(localStorage, items);
+              void flushChat(items);
+            }}
+          >
+            다시 보내기
+          </button>{' '}
+          <button
+            type="button"
+            onClick={() => {
+              const items = chatQueueRef.current.filter((i) => i.status !== 'failed');
+              setChatQueue(items);
+              saveChatQueue(localStorage, items);
+            }}
+          >
+            버리기
+          </button>
+        </div>
+      )}
+      {chatQueue.some((i) => i.status === 'pending' && i.attempts > 0) &&
+        !chatQueue.some((i) => i.status === 'failed') && (
+          <div className="toast" role="status">
+            채팅을 다시 보내는 중이에요…
+          </div>
+        )}
       {toast && (
         <div className="toast" role="status">
           {toast}

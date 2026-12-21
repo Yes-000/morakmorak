@@ -222,6 +222,32 @@ class FilePickerActivity : Activity() {
             }
             return null
         }
+        // 사진 메타데이터(EXIF 위치·기기 정보 등)는 보내기 전에 지운다.
+        // 방향이 틀어진 사진은 방향을 적용해 다시 인코딩되며,
+        // 그 과정에서 형식이 바뀌면 파일 이름 확장자도 맞춘다.
+        // 정리할 수 없는 사진은 원본을 보내지 않고 막는다.
+        if (ImageSanitizer.needsSanitize(checked.mimeType)) {
+            val sanitized = ImageSanitizer.sanitize(bytes, checked.mimeType!!)
+            if (sanitized == null ||
+                sanitized.bytes.size > AttachmentLogic.MAX_BYTES
+            ) {
+                runOnUiThread { toast("사진을 준비하지 못했어요. 다시 선택해 주세요") }
+                return null
+            }
+            val name = if (sanitized.mimeType == checked.mimeType) {
+                checked.fileName!!
+            } else {
+                val stem = checked.fileName!!.substringBeforeLast('.')
+                val ext = when (sanitized.mimeType) {
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    else -> checked.fileName!!.substringAfterLast('.', "")
+                }
+                if (ext.isBlank()) stem else "$stem.$ext"
+            }
+            return Triple(name, sanitized.mimeType, sanitized.bytes)
+        }
         return Triple(checked.fileName!!, checked.mimeType!!, bytes)
     }
 
@@ -293,6 +319,15 @@ object PendingAttachment {
         if (!token.matches(Regex("[A-Za-z0-9-]{8,64}"))) return
         runCatching { File(dir(ctx), "$token.bin").delete() }
         runCatching { File(dir(ctx), "$token.json").delete() }
+    }
+
+    /** 로그아웃 정리: 아직 보내지 않은 선택 첨부를 전부 지운다. */
+    fun clearAll(ctx: Context) {
+        runCatching {
+            dir(ctx).listFiles()?.forEach { file ->
+                runCatching { file.delete() }
+            }
+        }
     }
 
     private fun cleanupOld(ctx: Context) {

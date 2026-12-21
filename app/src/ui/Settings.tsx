@@ -944,7 +944,7 @@ export function Settings(props: SettingsProps) {
                       props.serverActivity !== buildActivityText(prefs)
                       ? `켜짐 · 지금은 “${composeActivityText(props.serverActivity, props.activityDetailShare ? props.serverActivityDetail : null)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
                       : `켜짐 · “${composeActivityText(buildActivityText(prefs), props.activityDetailShare ? buildActivityDetail(prefs) : null)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
-                    : '꺼짐(기본) · 누구에게도 안 보여요. 켜면 앱 이름 같은 상위 활동이 기본으로 보여요.'
+                    : '꺼짐(기본) · 누구에게도 안 보여요. 켜면 앱 이름 같은 상위 활동이 보이고, 세부 활동(곡명·영상 제목)도 기본으로 켜져 있어 함께 보여요. 세부만 숨기려면 아래 눈을 감아 주세요.'
                 }
                 checked={props.activityShare}
                 onChange={props.onToggleActivityShare}

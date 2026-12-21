@@ -700,14 +700,61 @@ object Prefs {
     /** 캐시를 받은 시각(ms). 없으면 0. */
     fun groupCacheAt(ctx: Context): Long = sp(ctx).getLong("groupCacheAt", 0L)
 
-    /** 로그아웃 정리: 그룹 캐시·이벤트 커서·적용 중인 커스텀 캐릭터를 지운다. */
-    fun clearGroupCache(ctx: Context) {
-        sp(ctx).edit()
+    // ---------- 채팅 재전송 큐 (서버 파생, 로그아웃 시 삭제) ----------
+
+    /** 전송 실패해 재시도를 기다리는 채팅. 앱을 껐다 켜도 남는다. */
+    fun pendingChats(ctx: Context): List<PendingChat> =
+        ChatOutboxLogic.decode(sp(ctx).getString("pendingChats", null))
+
+    fun setPendingChats(ctx: Context, items: List<PendingChat>) {
+        val edit = sp(ctx).edit()
+        if (items.isEmpty()) edit.remove("pendingChats")
+        else edit.putString("pendingChats", ChatOutboxLogic.encode(items))
+        edit.apply()
+    }
+
+    /**
+     * 로그아웃 정리: 서버에서 파생된 로컬 데이터를 지운다.
+     * - 그룹 캐시·이벤트 커서·적용 중인 커스텀 캐릭터(계정 전용)
+     * - 대화 기록(상대 메시지·첨부 메타 포함)과 재전송 큐
+     * - 그룹 멤버 캐릭터의 고정 위치·순서·숨김 표시
+     * - 못 보낸 프로필/활동 동기화 표시(다음 계정에 넘어가지 않게)
+     *
+     * 본인 로컬 기록은 유지한다: 감연 기록(morakmorak_quit 전체),
+     * 내 캐릭터 종류·색·이름표, 주민 친밀감·상호작용 outbox,
+     * 에디터 임시 저장, 각종 표시 설정.
+     * 첨부 원본 캐시 파일은 [AttachmentCache.clearAll]이 따로 지운다.
+     */
+    fun clearServerDerivedData(ctx: Context) {
+        chatRaw = null
+        chatCache = null
+        val prefs = sp(ctx)
+        // 그룹 멤버 키가 섞인 로컬 배치 값에서 그룹 몫만 걷어낸다.
+        val keptPins = pins(ctx).filterKeys { !GroupLogic.isGroupActorKey(it) }
+        val keptOrder = order(ctx).filter { !GroupLogic.isGroupActorKey(it) }
+        val keptHidden = hiddenChars(ctx)
+            .filter { !GroupLogic.isGroupActorKey(it) }.toSet()
+        prefs.edit()
             .remove("groupCache").remove("groupCacheAt")
             .remove("groupEventCursor")
             .remove("appliedCustom")
+            .remove("chatHistory")
+            .remove("pendingChats")
+            .remove("profileSyncDirty")
+            .remove("activitySyncDirty")
+            .putString(
+                "pins",
+                keptPins.entries.joinToString(";") {
+                    "${it.key}:${it.value.first}:${it.value.second}"
+                },
+            )
+            .putString("order", keptOrder.joinToString(","))
+            .putStringSet("hiddenChars", keptHidden)
             .apply()
     }
+
+    /** 로그아웃 정리(옛 이름). [clearServerDerivedData]와 같다. */
+    fun clearGroupCache(ctx: Context) = clearServerDerivedData(ctx)
 
     /**
      * 이벤트 폴링 커서(마지막으로 처리한 이벤트 id).

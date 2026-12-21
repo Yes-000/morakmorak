@@ -28,6 +28,7 @@ import {
   type UpdateManifest,
 } from './updatePolicy';
 import { buildHelperScript } from './updateHelper';
+import { BOOT_HEALTHY_AFTER_MS, decideBoot, parseBootMarker } from './bootGuard';
 
 const FIRST_CHECK_DELAY_MS = 15_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -51,6 +52,10 @@ function updatesDir(): string {
 
 function pendingPath(): string {
   return path.join(updatesDir(), 'pending.json');
+}
+
+function bootMarkerPath(): string {
+  return path.join(updatesDir(), 'boot-marker.json');
 }
 
 function installedAsarPath(): string {
@@ -214,6 +219,8 @@ function applyPendingAndRestart(pending: PendingUpdate): void {
       process.execPath,
       pendingPath(),
       path.join(updatesDir(), 'update.log'),
+      bootMarkerPath(),
+      pending.manifest.version,
     ],
     {
       detached: true,
@@ -224,6 +231,73 @@ function applyPendingAndRestart(pending: PendingUpdate): void {
   child.unref();
   app.quit();
 }
+
+/**
+ * 업데이트 직후 크래시 루프 확인. attempts가 상한에 닿았으면 .bak
+ * 복원을 도우미에 맡기고 true를 돌려준다(호출 쪽은 창을 만들지 않는다).
+ * 도우미 감시가 정상 동작하면 여기 닿기 전에 복원되므로, 이건
+ * 도우미가 먼저 죽은 경우의 안전망이다.
+ */
+export function restoreIfBootLoop(): boolean {
+  if (!canSelfUpdate()) return false;
+  let raw: string | null = null;
+  try {
+    raw = fs.readFileSync(bootMarkerPath(), 'utf-8');
+  } catch {
+    return false;
+  }
+  const marker = parseBootMarker(raw);
+  const decision = decideBoot(marker, app.getVersion());
+  if (decision === 'none') {
+    // 깨진 마커거나 이미 복원된 상태면 정리만 한다.
+    try { fs.rmSync(bootMarkerPath(), { force: true }); } catch { /* 무시 */ }
+    return false;
+  }
+  if (decision === 'watch') return false;
+  const backup = installedAsarPath() + '.bak';
+  if (!fs.existsSync(backup) || !installDirWritable()) return false;
+  const helperPath = path.join(updatesDir(), 'apply-update.cjs');
+  fs.mkdirSync(updatesDir(), { recursive: true });
+  fs.writeFileSync(helperPath, buildHelperScript());
+  const child = spawn(
+    process.execPath,
+    [
+      helperPath,
+      String(process.pid),
+      backup,
+      installedAsarPath(),
+      process.execPath,
+      bootMarkerPath(),
+      path.join(updatesDir(), 'update.log'),
+      bootMarkerPath(),
+      '',
+    ],
+    {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    },
+  );
+  child.unref();
+  app.quit();
+  return true;
+}
+
+/** 정상 실행 확인: 부팅 마커와 .bak을 지운다. */
+export function markBootHealthy(): void {
+  try { fs.rmSync(bootMarkerPath(), { force: true }); } catch { /* 무시 */ }
+  try { fs.rmSync(installedAsarPath() + '.bak', { force: true }); } catch { /* 무시 */ }
+}
+
+/**
+ * 정상 종료 시 부팅 마커만 지운다(.bak은 다음 정상 실행 확인까지 유지).
+ * 도우미 감시가 정상 종료를 크래시로 오인하지 않게 한다.
+ */
+export function clearBootMarkerOnCleanQuit(): void {
+  try { fs.rmSync(bootMarkerPath(), { force: true }); } catch { /* 무시 */ }
+}
+
+export { BOOT_HEALTHY_AFTER_MS };
 
 /**
  * 시작 직후 staging된 업데이트가 있으면 적용하고 재시작한다.

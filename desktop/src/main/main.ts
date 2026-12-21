@@ -12,7 +12,7 @@ import {
   session,
   shell,
 } from 'electron';
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ActivityConfirmer, activityLabel, classifyProcess } from './activity';
@@ -42,8 +42,19 @@ import {
 } from '../shared/types';
 import { POLL_INTERVAL_MS, PollGate } from './pollGuard';
 import {
+  PS_SENTINEL,
+  buildPsHelperScript,
+  parsePsForeground,
+  powershellPath,
+  psRestartDelayMs,
+} from './psHelper';
+import {
+  BOOT_HEALTHY_AFTER_MS,
   applyStagedUpdateOnLaunch,
   checkForUpdates,
+  clearBootMarkerOnCleanQuit,
+  markBootHealthy,
+  restoreIfBootLoop,
   scheduleUpdateChecks,
   stopUpdateChecks,
 } from './updater';
@@ -371,73 +382,134 @@ interface ForegroundInfo {
  * 프로세스 이름은 활동 공유가 켜져 있을 때만 함께 읽는다. 창 제목은 읽지 않는다(§5.4).
  * 실패하면 null — 전체 화면 자동 숨김도, 활동 표시도 하지 않는 쪽으로 무해하게 폴백한다.
  */
-function foregroundInfo(includeProcessName: boolean): Promise<ForegroundInfo> {
-  if (process.platform !== 'win32') {
-    return Promise.resolve({ window: null, processName: null });
+// PowerShell 상주 헬퍼 1개를 재사용한다. 죽으면 백오프를 두고 다시 띄우고,
+// 질의가 4초 안에 끝나지 않으면 프로세스를 버리고 다음 폴링에서 재시작한다.
+let psHelper: ChildProcessWithoutNullStreams | null = null;
+let psBuffer = '';
+let psWaiter: ((lines: string[] | null) => void) | null = null;
+let psFailures = 0;
+let psRestartAt = 0;
+
+function stopPsHelper(): void {
+  const helper = psHelper;
+  psHelper = null;
+  psBuffer = '';
+  if (psWaiter) {
+    const waiter = psWaiter;
+    psWaiter = null;
+    waiter(null);
   }
-  const lines = [
-    'Add-Type @"',
-    'using System;',
-    'using System.Runtime.InteropServices;',
-    'using System.Text;',
-    'public class MorakFg {',
-    '  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();',
-    '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);',
-    '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);',
-    '  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);',
-    '  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }',
-    '}',
-    '"@',
-    '$h = [MorakFg]::GetForegroundWindow()',
-    '$rect = New-Object MorakFg+RECT',
-    '[void][MorakFg]::GetWindowRect($h, [ref]$rect)',
-    '$sb = New-Object System.Text.StringBuilder 256',
-    '[void][MorakFg]::GetClassName($h, $sb, 256)',
-    'Write-Output $sb.ToString()',
-    'Write-Output $rect.Left',
-    'Write-Output $rect.Top',
-    'Write-Output $rect.Right',
-    'Write-Output $rect.Bottom',
-  ];
-  if (includeProcessName) {
-    lines.push(
-      '$pid2 = 0',
-      '[void][MorakFg]::GetWindowThreadProcessId($h, [ref]$pid2)',
-      'if ($pid2 -gt 0) { (Get-Process -Id $pid2 -ErrorAction SilentlyContinue).ProcessName }',
+  try {
+    helper?.stdin.end();
+    helper?.kill();
+  } catch {
+    /* 이미 죽었으면 무시 */
+  }
+}
+
+function ensurePsHelper(): ChildProcessWithoutNullStreams | null {
+  if (psHelper && !psHelper.killed && psHelper.exitCode === null) return psHelper;
+  if (Date.now() < psRestartAt) return null;
+  try {
+    // 스크립트는 EncodedCommand로 넘겨 stdin을 질의 전용으로 비워 둔다.
+    const encoded = Buffer.from(buildPsHelperScript(), 'utf16le').toString('base64');
+    const helper = spawn(
+      powershellPath(),
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { windowsHide: true },
     );
+    psHelper = helper;
+    psBuffer = '';
+    helper.stdout.setEncoding('utf-8');
+    helper.stdout.on('data', (chunk: string) => {
+      psBuffer += chunk;
+      const lines = psBuffer.split(/\r?\n/);
+      const sentinelAt = lines.findIndex((line) => line.trim() === PS_SENTINEL);
+      if (sentinelAt < 0) {
+        // 센티넬 없이 버퍼만 자라면 비정상 출력으로 보고 버린다.
+        if (psBuffer.length > 8192) stopPsHelper();
+        return;
+      }
+      const answer = lines.slice(0, sentinelAt);
+      psBuffer = lines.slice(sentinelAt + 1).join('\n');
+      psFailures = 0;
+      if (psWaiter) {
+        const waiter = psWaiter;
+        psWaiter = null;
+        waiter(answer);
+      }
+    });
+    helper.on('error', () => {
+      if (psHelper === helper) {
+        psHelper = null;
+        psFailures += 1;
+        psRestartAt = Date.now() + psRestartDelayMs(psFailures);
+      }
+      if (psWaiter) {
+        const waiter = psWaiter;
+        psWaiter = null;
+        waiter(null);
+      }
+    });
+    helper.on('exit', () => {
+      if (psHelper === helper) {
+        psHelper = null;
+        psFailures += 1;
+        psRestartAt = Date.now() + psRestartDelayMs(psFailures);
+      }
+    });
+    return helper;
+  } catch {
+    psFailures += 1;
+    psRestartAt = Date.now() + psRestartDelayMs(psFailures);
+    return null;
   }
+}
+
+function queryPsHelper(includeProcessName: boolean): Promise<string[] | null> {
+  const helper = ensurePsHelper();
+  if (!helper || psWaiter) return Promise.resolve(null);
   return new Promise((resolve) => {
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', lines.join('\n')],
-      { timeout: 4000, windowsHide: true },
-      (err, stdout) => {
-        if (err) return resolve({ window: null, processName: null });
-        const out = stdout.trim().split(/\r?\n/).map((s) => s.trim());
-        const [className, left, top, right, bottom, processName] = out;
-        const nums = [left, top, right, bottom].map(Number);
-        if (!className || nums.some((n) => Number.isNaN(n))) {
-          return resolve({ window: null, processName: null });
-        }
-        // GetWindowRect는 물리 픽셀, Electron 화면 좌표는 DIP — 변환을 시도하고 실패하면 원본 사용
-        let rect = {
-          x: nums[0],
-          y: nums[1],
-          width: nums[2] - nums[0],
-          height: nums[3] - nums[1],
-        };
-        try {
-          rect = screen.screenToDipRect(win, rect);
-        } catch {
-          /* 원본 좌표로 판정 */
-        }
-        resolve({
-          window: { rect, className },
-          processName: processName ? processName : null,
-        });
-      },
-    );
+    const timer = setTimeout(() => {
+      // 응답이 없으면 헬퍼가 멈춘 것으로 보고 버린다(다음 폴링에서 재시작).
+      psWaiter = null;
+      psFailures += 1;
+      psRestartAt = Date.now() + psRestartDelayMs(psFailures);
+      stopPsHelper();
+      resolve(null);
+    }, 4000);
+    psWaiter = (lines) => {
+      clearTimeout(timer);
+      resolve(lines);
+    };
+    try {
+      helper.stdin.write(includeProcessName ? 'Q1\n' : 'Q0\n');
+    } catch {
+      clearTimeout(timer);
+      psWaiter = null;
+      resolve(null);
+    }
   });
+}
+
+async function foregroundInfo(includeProcessName: boolean): Promise<ForegroundInfo> {
+  if (process.platform !== 'win32') {
+    return { window: null, processName: null };
+  }
+  const lines = await queryPsHelper(includeProcessName);
+  const parsed = lines ? parsePsForeground(lines) : null;
+  if (!parsed) return { window: null, processName: null };
+  // GetWindowRect는 물리 픽셀, Electron 화면 좌표는 DIP — 변환을 시도하고 실패하면 원본 사용
+  let rect = parsed.rect;
+  try {
+    rect = screen.screenToDipRect(win, rect);
+  } catch {
+    /* 원본 좌표로 판정 */
+  }
+  return {
+    window: { rect, className: parsed.className },
+    processName: includeProcessName ? parsed.processName : null,
+  };
 }
 
 function applyVisibility(): void {
@@ -571,6 +643,8 @@ function createWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // preload는 contextBridge/ipcRenderer만 쓰므로 샌드박스에서 동작한다.
+      sandbox: true,
     },
   });
   // 기본은 클릭 통과. 캐릭터/패널 위에서만 렌더러가 상호작용을 켠다.
@@ -622,6 +696,13 @@ function createWindow(): void {
       search: query || undefined,
     });
   }
+
+  // 업데이트 직후 크래시 루프 감시 해제: 렌더러가 뜨고 일정 시간
+  // 살아 있으면 정상 실행으로 보고 부팅 마커와 .bak을 지운다.
+  win.webContents.once('did-finish-load', () => {
+    const timer = setTimeout(markBootHealthy, BOOT_HEALTHY_AFTER_MS);
+    timer.unref?.();
+  });
 
   const shot = process.env.MORAK_SCREENSHOT;
   if (shot) {
@@ -736,6 +817,8 @@ function createTray(): void {
 }
 
 app.whenReady().then(() => {
+  // 업데이트 직후 크래시 루프면 이전 버전(.bak)으로 복원하고 재시작한다.
+  if (restoreIfBootLoop()) return;
   // 지난번에 받아 둔 업데이트가 있으면 창을 만들기 전에 적용하고
   // 재시작한다(도우미가 교체 후 다시 켠다).
   if (applyStagedUpdateOnLaunch()) return;
@@ -876,6 +959,8 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopUpdateChecks();
   stopPolling();
+  stopPsHelper();
+  clearBootMarkerOnCleanQuit();
   stopIdlePush();
 });
 

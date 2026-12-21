@@ -1817,3 +1817,45 @@ html[data-motion='reduce'] *::after {
 
 /* 기록 탭 하단 채팅 입력 */
 .record-chat-bar { position: sticky; bottom: 8px; z-index: 6; margin-top: 8px; }
+
+/* 터치/클릭 영역 실효 44px: 보이는 크기는 그대로, 히트 영역만 넓힌다.
+   캐릭터(.character)·스위치(input.switch, ::after가 손잡이)는 제외한다. */
+button:not(.character),
+a[href],
+[role='button'] {
+  position: relative;
+}
+button:not(.character)::after,
+a[href]::after,
+[role='button']::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  transform: translate(-50%, -50%);
+}
+/* 채팅 재전송 실패 안내 */
+.chat-queue-banner {
+  position: relative;
+  z-index: 30;
+  margin: 0 auto 8px;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--panel, #fffcf7);
+  color: var(--ink, #33302b);
+  border: 1px solid var(--line, #e4dad0);
+  box-shadow: var(--control-shadow, 0 8px 24px rgba(51, 48, 43, 0.18));
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.chat-queue-banner button {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-weight: 800;
+  text-decoration: underline;
+}

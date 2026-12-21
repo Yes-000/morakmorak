@@ -4,7 +4,7 @@
 혼자가 아니라, 옆자리에서 함께해요. 감연 캠페인은 설정에서 켜는 선택 기능이에요.
 
 - 웹/다운로드: https://morakmorak.pages.dev/download (Android APK·Windows·웹)
-- 현재 버전: v0.14.18 (2026-12-20 기준)
+- 현재 버전: v0.14.28 (versionCode 56, release.json 기준)
 - 구성: `app/`(웹/PWA) · `android/`(오버레이 앱) · `desktop/`(Electron) · `server/`(Cloudflare Workers + D1)
 - 옛 이름 모락모락은 내부 식별자·도메인·패키지에만 남아 있어요.
 

@@ -212,14 +212,14 @@ internal fun Context.lineIconDrawable(
     sizeDp: Int = 18,
 ): LineIconDrawable = LineIconDrawable(icon, color, dp(sizeDp))
 
-/** 닫기 선 아이콘 버튼(터치 영역 40dp). */
+/** 닫기 선 아이콘 버튼(터치 영역 48dp). */
 internal fun Context.closeIconButton(onClick: () -> Unit): LineIconView =
     LineIconView(this, LineIcon.CLOSE, UiTheme.MUTED).apply {
         contentDescription = "닫기"
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         isClickable = true
         isFocusable = true
-        setPadding(dp(11), dp(11), dp(11), dp(11))
-        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        setPadding(dp(15), dp(15), dp(15), dp(15))
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         setOnClickListener { onClick() }
     }

@@ -79,6 +79,20 @@ object AttachmentCache {
         ).ok
     }
 
+    /**
+     * 로그아웃 정리: 내려받은 첨부 원본 캐시를 전부 지운다.
+     * 상대가 보낸 파일이 다음 계정/사용자에게 남지 않게 한다.
+     * 썸네일 메모리 캐시도 함께 비운다.
+     */
+    fun clearAll(ctx: Context) {
+        runCatching {
+            dir(ctx).listFiles()?.forEach { file ->
+                runCatching { file.delete() }
+            }
+        }
+        AttachmentThumbnails.clearMemory()
+    }
+
     /** 임시 파일에 먼저 쓰고 바꿔치기해, 중간에 끊겨도 반쪽 파일이 남지 않는다. */
     private fun writeAtomically(file: File, bytes: ByteArray) {
         val tmp = File(file.parentFile, file.name + ".part")
@@ -119,6 +133,12 @@ object AttachmentThumbnails {
 
     private fun keyOf(meta: AttachmentMeta, maxDim: Int): String =
         "${AttachmentLogic.sanitizeId(meta.id)}@$maxDim"
+
+    /** 로그아웃 정리: 메모리 썸네일·실패 기록을 비운다. */
+    fun clearMemory() {
+        memory.evictAll()
+        failedAt.clear()
+    }
 
     /**
      * 썸네일을 비동기로 불러온다. 콜백은 메인 스레드에서 불리며

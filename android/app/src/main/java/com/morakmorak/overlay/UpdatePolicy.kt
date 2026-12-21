@@ -26,6 +26,33 @@ object UpdatePolicy {
     /** 따라갈 리다이렉트 최대 횟수. */
     const val MAX_REDIRECTS: Int = 3
 
+    /** 직접배포 빌드만 선언하는 자체 업데이트 설치 권한. */
+    const val INSTALL_PACKAGES_PERMISSION: String =
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+
+    /** Google Play 설치본의 설치자 패키지명. */
+    const val PLAY_INSTALLER_PACKAGE: String = "com.android.vending"
+
+    /**
+     * 스토어 빌드인지 판정한다(순수 함수).
+     *
+     * 스토어 AAB(build-aab.sh)는 매니페스트에서
+     * REQUEST_INSTALL_PACKAGES를 제거하므로, 선언 권한 목록에 그 권한이
+     * 없으면 스토어 빌드다. Play에서 설치된 경우도 스토어 빌드로 본다
+     * (권한이 남아 있어도 자체 업데이트로 우회하면 안 된다).
+     * 권한 목록을 읽지 못한 경우(null)는 기존 직접배포 동작을 깨지
+     * 않도록 스토어 빌드가 아닌 것으로 본다 — 직접배포 매니페스트에는
+     * 권한이 선언돼 있어 정상 기기에서는 목록이 항상 읽힌다.
+     */
+    fun isStoreBuild(
+        requestedPermissions: Collection<String>?,
+        installerPackage: String?,
+    ): Boolean {
+        if (installerPackage == PLAY_INSTALLER_PACKAGE) return true
+        return requestedPermissions != null &&
+            INSTALL_PACKAGES_PERMISSION !in requestedPermissions
+    }
+
     fun isAllowedApkUrl(url: String): Boolean {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false

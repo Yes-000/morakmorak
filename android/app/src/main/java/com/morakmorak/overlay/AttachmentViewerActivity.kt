@@ -116,7 +116,7 @@ class AttachmentViewerActivity : Activity() {
                         setPadding(dp(10), dp(10), dp(10), dp(10))
                         setOnClickListener { finish() }
                     },
-                LinearLayout.LayoutParams(dp(44), dp(44)),
+                LinearLayout.LayoutParams(dp(48), dp(48)),
             )
         }
         topBar = bar
