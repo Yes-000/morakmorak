@@ -33,7 +33,7 @@
 | B3 | **계정 삭제 웹 URL 없음** | 해결(2026-12-20 확인): https://morakmorak.pages.dev/account-deletion.html 배포됨, 문의 이메일 기재됨 |
 | B4 | **개인정보처리방침에 개발자 이름·연락 이메일 없음** | 해결(2026-12-20 확인): privacy.html·terms.html 배포됨, 문의 이메일 기재됨 |
 | B5 | **건강 앱 조직 계정 리스크**: 의료·인체연구 앱은 조직 계정 필수. 감연 기록이 건강 앱 선언에서 어떻게 분류되느냐에 따라 개인 계정이 거절될 수 있음 | 아래 1장 참고. 카테고리는 소셜로, 의료 효능 주장 금지 |
-| B6 | 버전 불일치 | 해결: 버전 단일 원본 `release.json`(현재 0.14.29/code57) + `node scripts/version.mjs check`가 Manifest·build.gradle·package.json·README·version.json을 대조한다. 릴리스마다 check 실행 |
+| B6 | 버전 불일치 | 해결: 버전 단일 원본 `release.json`(현재 0.14.30/code58) + `node scripts/version.mjs check`가 Manifest·build.gradle·package.json·README·version.json을 대조한다. 릴리스마다 check 실행 |
 | B7 | 디버그 키 서명: 현재 APK는 debug.keystore 서명. Play 업로드 불가 | 업로드 키 신규 생성 + Play 앱 서명 사용 (아래 4장) |
 
 ---
@@ -208,7 +208,7 @@ STORE_PASS='...' KEY_PASS='...' \
   패키지명 등 내부 식별자는 그대로 유지)
 
 ### 빌드
-- [x] 버전 동기화: `release.json` 단일 원본 + `scripts/version.mjs check`로 일치 확인 (0.14.29/57). 제출 빌드 때 versionCode 증가 재확인
+- [x] 버전 동기화: `release.json` 단일 원본 + `scripts/version.mjs check`로 일치 확인 (0.14.30/58). 제출 빌드 때 versionCode 증가 재확인
 - [ ] targetSdk 36 실기기 검증: `verification/08-targetsdk36-device-checklist.md` 실행 (edge-to-edge, 오버레이, FGS, 알림, 소셜 로그인 복귀)
 - [x] 스토어 빌드에서 업데이트 버튼 분기(Play 안내) — 2026-12-20 구현, 실기기 확인은 위 체크리스트 T5
 - [ ] 업로드 키 생성·백업, build-aab.sh로 서명 AAB 생성

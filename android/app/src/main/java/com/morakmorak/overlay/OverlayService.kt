@@ -157,7 +157,7 @@ class OverlayService : Service() {
         val now = System.currentTimeMillis()
         if (!force && now - prefsCacheAt < 1000L) return
         prefsCacheAt = now
-        cachedEdgeValue = cachedEdge()
+        cachedEdgeValue = Prefs.edge(this)
         cachedQuietValue = Prefs.quiet(this)
         cachedHideInAppsValue = Prefs.hideInApps(this)
         cachedPresenceModeValue = Prefs.presenceMode(this)

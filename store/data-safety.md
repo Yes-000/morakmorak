@@ -1,7 +1,7 @@
 # UnM(유엔엠) 데이터 안전(Data safety) 양식 답변안 — 실제 구현 기준
 
 기준: `server/schema.sql`, `server/worker.js`, `app/public/privacy.html`,
-`android/app/src/main/AndroidManifest.xml` (v0.14.29, versionCode 57 기준).
+`android/app/src/main/AndroidManifest.xml` (v0.14.30, versionCode 58 기준).
 "수집" = 기기 밖 서버로 전송됨. 로컬 전용 데이터(캐릭터 위치, 개수 시각 목록)는 수집 아님.
 "공유" = 제3자 제공. 친구·그룹 멤버에게 보여주는 것, 공유판에 공개하는 것은
 사용자 지시에 따른 전달이라 양식상 공유로 보지 않으며, Cloudflare(Workers/D1)와

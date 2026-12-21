@@ -1,9 +1,9 @@
 {
-  "version": "0.14.29",
+  "version": "0.14.30",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "9cfa7537077d980940f79b07ce0c29537ddc2929bf1a4a1c0a843d437eaca831",
-  "size": 825216,
+  "sha256": "dcb58b0e69bd9c9436dd913d12b6bc0323612c565f7d422f7d2ecf7e23ee72fb",
+  "size": 828331,
   "electronVersion": "39.8.10",
   "notes": "보안과 안정성을 크게 다듬었어요. 채팅 재전송, 사진 위치정보 제거, 배터리 절약이 들어갔어요.",
-  "signature": "DKdVyzBuCEiZ6XJZaSOp8q+9czf2T6Eo8EmN4NW/IfTgMP0o82AO3QdF2ylkeahTdZPs38ORhOOVsqCkgAttCw=="
+  "signature": "lPjcJwkcsoVkM9OxphhsHCEreeen0P661GArl7UupDYDvOXrOP78zQAtoMaE1W8Fi1QPkbdUqQ3vcoB29+gRCw=="
 }

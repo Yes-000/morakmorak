@@ -1,7 +1,7 @@
 {
   "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
   "notes": "보안과 안정성을 크게 다듬었어요. 채팅 재전송, 사진 위치정보 제거, 배터리 절약이 들어갔어요.",
-  "versionCode": 57,
-  "versionName": "0.14.29",
-  "sha256": "aede2e16ee87b460c54468cdf52505dcdd414daeb75605990612c6dae24b685d"
+  "versionCode": 58,
+  "versionName": "0.14.30",
+  "sha256": "0a086d24b0d458618cbd17707848b9ab20b24ceeb7b1c27a01deafb08ca5eb80"
 }

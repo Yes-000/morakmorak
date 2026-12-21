@@ -1,6 +1,6 @@
 # UnM(유엔엠) 피드백 수집 체계
 
-기준: v0.14.29 구현 상태. 공개 연락처는
+기준: v0.14.30 구현 상태. 공개 연락처는
 minminy1346@gmail.com (변경 시 listing-ko.md·privacy.html·terms.html·
 account-deletion.html과 함께 교체).
 원칙: 피드백으로 개수 기록·채팅 원문 같은 민감한 내용을 수집하지 않는다.
