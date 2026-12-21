@@ -132,7 +132,7 @@ export async function clearAuthToken(): Promise<void> {
   } catch { /* 무시 */ }
   const bridge = typeof window !== 'undefined' ? window.morak : undefined;
   if (bridge) await bridge.clearAuthToken().catch(() => undefined);
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event(SERVER_DATA_PURGED_EVENT));
   }
 }

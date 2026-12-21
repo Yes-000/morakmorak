@@ -38,7 +38,10 @@ import {
   DEFAULT_SETTINGS,
   DisplayInfo,
   MyActivity,
+  PRIVACY_VERSION,
+  RequiredConsent,
   SocialLoginResult,
+  TERMS_VERSION,
 } from '../shared/types';
 import { POLL_INTERVAL_MS, PollGate } from './pollGuard';
 import {
@@ -143,6 +146,7 @@ let socialLoginWin: BrowserWindow | null = null;
 
 function openSocialLoginWindow(
   provider: 'kakao' | 'google',
+  consent?: RequiredConsent,
 ): Promise<SocialLoginResult> {
   if (socialLoginWin && !socialLoginWin.isDestroyed()) {
     socialLoginWin.focus();
@@ -235,8 +239,17 @@ function openSocialLoginWindow(
       authWin.focus();
     });
 
+    // 필수 동의를 체크한 경우에만 현재 버전을 실어 보낸다. 서버는 신규
+    // 가입 때만 검사·기록하고 기존 계정 로그인에는 소급 강제하지 않는다.
+    const consentQuery = consent?.termsAgreed === true &&
+        consent?.privacyAgreed === true &&
+        consent?.termsVersion === TERMS_VERSION &&
+        consent?.privacyVersion === PRIVACY_VERSION
+      ? `&consent_terms_version=${TERMS_VERSION}` +
+        `&consent_privacy_version=${PRIVACY_VERSION}&platform=desktop`
+      : '';
     const startUrl = `${SOCIAL_API_BASE}/auth/oauth/${provider}/start` +
-      `?redirect=${encodeURIComponent(SOCIAL_AUTH_CALLBACK_URL)}`;
+      `?redirect=${encodeURIComponent(SOCIAL_AUTH_CALLBACK_URL)}${consentQuery}`;
     authWin.loadURL(startUrl).catch(() => finish({ error: 'load_failed' }));
   });
 }
@@ -871,12 +884,20 @@ app.whenReady().then(() => {
   ipcMain.handle('morak:clear-auth-token', (e) => {
     if (fromOwnWindow(e)) clearAuthTokenFile();
   });
-  ipcMain.handle('morak:social-login', (e, provider: unknown) => {
+  ipcMain.handle('morak:social-login', (e, provider: unknown, consent: unknown) => {
     if (!fromOwnWindow(e)) return { error: 'forbidden' } satisfies SocialLoginResult;
     if (provider !== 'kakao' && provider !== 'google') {
       return { error: 'bad_provider' } satisfies SocialLoginResult;
     }
-    return openSocialLoginWindow(provider);
+    const c = consent as Partial<RequiredConsent> | null;
+    const checked = c?.termsAgreed === true && c?.privacyAgreed === true &&
+        c?.termsVersion === TERMS_VERSION && c?.privacyVersion === PRIVACY_VERSION
+      ? {
+          termsAgreed: true, privacyAgreed: true,
+          termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION,
+        }
+      : undefined;
+    return openSocialLoginWindow(provider, checked);
   });
   ipcMain.handle('morak:get-displays', () => displayInfos());
   ipcMain.handle('morak:select-display', (_e, id: unknown) =>

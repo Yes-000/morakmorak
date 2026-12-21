@@ -120,8 +120,8 @@ print('deploy call finished')
 # 롤백 기록: 배포 ID를 releases/deployments.jsonl에 남긴다(비밀값 없음).
 try:
     import datetime
-    dep_id = re.search(r'"id"\s*:\s*"([0-9a-f-]{8,})"', out)
-    dep_url = re.search(r'"url"\s*:\s*"(https://[^"]+)"', out)
+    dep_id = re.search(r'\\?"id\\?"\s*:\s*\\?"([0-9a-f-]{8,})', out)
+    dep_url = re.search(r'\\?"url\\?"\s*:\s*\\?"(https://[^"\\]+)', out)
     release = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'release.json')))
     record = {
         'at': datetime.datetime.now(datetime.timezone.utc).isoformat(),

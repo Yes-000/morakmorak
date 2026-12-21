@@ -35,7 +35,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i].startsWith('--')) opts[args[i].slice(2)] = args[++i];
   else positional.push(args[i]);
 }
-const notes = positional.join(' ') || '새 버전이 나왔어요.';
+const notesArg = positional.join(' ');
 const keyPath =
   opts.key ||
   process.env.UNM_UPDATE_KEY ||
@@ -78,6 +78,17 @@ if (!fs.existsSync(asarPath)) {
 const pkg = JSON.parse(
   fs.readFileSync(path.join(desktopDir, 'package.json'), 'utf-8'),
 );
+// 버전 단일 원본(release.json)과 어긋난 채 서명하지 않는다.
+const release = JSON.parse(
+  fs.readFileSync(path.join(desktopDir, '..', 'release.json'), 'utf-8'),
+);
+if (pkg.version !== release.versionName) {
+  console.error(
+    `버전 불일치: desktop/package.json ${pkg.version} != release.json ${release.versionName}`,
+  );
+  console.error('release.json을 고치고 node ../scripts/version.mjs sync를 먼저 실행하세요.');
+  process.exit(1);
+}
 const electronPkg = JSON.parse(
   fs.readFileSync(
     path.join(desktopDir, 'node_modules', 'electron', 'package.json'),
@@ -91,7 +102,7 @@ const manifest = {
   sha256: createHash('sha256').update(asar).digest('hex'),
   size: asar.byteLength,
   electronVersion: electronPkg.version,
-  notes,
+  notes: notesArg || release.notes || '새 버전이 나왔어요.',
 };
 // 서명 대상 문자열 규격은 src/main/updatePolicy.ts의
 // canonicalManifestPayload와 같아야 한다.

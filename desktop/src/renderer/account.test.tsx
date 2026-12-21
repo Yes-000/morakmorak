@@ -120,7 +120,7 @@ describe('로그인 방식 표시', () => {
 });
 
 describe('비로그인 계정 화면', () => {
-  it('모바일 순서: 안내 → 탭 → 아이디 (이메일)/비밀번호 → 소셜 → 비밀번호 찾기 → 약관 → 계정 카드', () => {
+  it('모바일 순서: 안내 → 탭 → 아이디 (이메일)/비밀번호 → 필수 동의 → 소셜 → 비밀번호 찾기 → 약관 → 계정 카드', () => {
     stubStorage({});
     const html = renderToString(<AccountSection />);
     expect(html).toContain('로그인 없이도 쓸 수 있어요. 실제 친구와 주고받을 때만 필요해요.');
@@ -135,16 +135,23 @@ describe('비로그인 계정 화면', () => {
       'role="tablist"',
       'placeholder="아이디 (이메일)"',
       'placeholder="비밀번호 (8자 이상)"',
+      '신규 가입 시 필수 동의예요',
       '카카오 로그인',
       'Google 계정으로 로그인',
       '>비밀번호 찾기<',
-      '개인정보처리방침',
-      '이용약관',
       'account-bottom-actions',
     ];
     for (let i = 1; i < order.length; i += 1) {
       expect(html.indexOf(order[i])).toBeGreaterThan(html.indexOf(order[i - 1]));
     }
+    // 필수 동의 체크 2개(약관/처리방침)와 열람 링크가 가입·소셜보다 앞에 있다
+    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(html).toContain('(필수)');
+    expect(html.indexOf('이용약관')).toBeLessThan(html.indexOf('카카오 로그인'));
+    expect(html.indexOf('개인정보처리방침')).toBeLessThan(html.indexOf('카카오 로그인'));
+    // 맨 아래 약관 링크도 그대로 있다
+    expect(html.lastIndexOf('개인정보처리방침'))
+      .toBeGreaterThan(html.indexOf('>비밀번호 찾기<'));
     expect(html).toContain('https://morakmorak.pages.dev/privacy.html');
     expect(html).toContain('https://morakmorak.pages.dev/terms.html');
     // 맨 아래 "계정" 카드에 로그인/회원가입 버튼이 있다

@@ -44,8 +44,26 @@ form.append('branch','main');
 form.append('_headers',new Blob([{json.dumps(headers)}],{{type:'text/plain'}}),'_headers');
 form.append('_worker.js',new Blob([{json.dumps(worker)}],{{type:'application/javascript'}}),'_worker.js');
 const dep=await cloudflare.request({{method:'POST',path:`/accounts/${{accountId}}/pages/projects/morakmorak/deployments`,body:form}});
-return JSON.stringify(dep.result&&{{url:dep.result.url,stage:dep.result.latest_stage}});
+return JSON.stringify(dep.result&&{{id:dep.result.id,url:dep.result.url,stage:dep.result.latest_stage}});
 """
 args=json.dumps({'code':'async()=>{'+deploy_code+'}'})
 p=subprocess.run(['/opt/hatch/bin/cloudflare','execute','--arguments-json',args],capture_output=True,text=True,timeout=600)
 print(p.stdout[:2000]); print(p.stderr[:500])
+# 롤백 기록: 배포 ID를 releases/deployments.jsonl에 남긴다(비밀값 없음).
+try:
+    import datetime, os
+    dep_id=re.search(r'"id"\s*:\s*"([0-9a-f-]{8,})"', p.stdout)
+    dep_url=re.search(r'"url"\s*:\s*"(https://[^"]+)"', p.stdout)
+    base=pathlib.Path(__file__).resolve().parent
+    release=json.load(open(base/'release.json'))
+    record={'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'project':'morakmorak',
+            'deploymentId':dep_id.group(1) if dep_id else None,
+            'url':dep_url.group(1) if dep_url else None,
+            'versionName':release.get('versionName'),'versionCode':release.get('versionCode'),
+            'script':'deploy-direct.py'}
+    os.makedirs(base/'releases',exist_ok=True)
+    with open(base/'releases'/'deployments.jsonl','a',encoding='utf-8') as f:
+        f.write(json.dumps(record,ensure_ascii=False)+'\n')
+    print('deployment recorded:',record['deploymentId'],record['url'])
+except Exception as e:
+    print('deployment record failed (deploy itself finished):',e)

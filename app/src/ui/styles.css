@@ -1234,6 +1234,8 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 .settings-card .text-input { width: 100%; box-sizing: border-box; margin: 4px 0; }
 .settings-card .wide { width: 100%; margin: 4px 0; }
 .share-toggle { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.required-consent { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; text-align: left; }
+.required-consent .hint { margin: 0; }
 .admin-stats p { margin: 4px 0; font-size: 14px; }
 
 /* ── 첫 화면 개편 (2026-12-19): 장면이 먼저, 선택은 압축 ── */

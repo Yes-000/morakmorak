@@ -39,6 +39,7 @@ import {
   saveAuthToken,
 } from './serverApi';
 import { checkNickname } from '../shared/nickname';
+import { PRIVACY_VERSION, TERMS_VERSION } from '../shared/types';
 import { LineIcon } from './LineIcon';
 
 export type AuthProvider = 'kakao' | 'google' | 'email';
@@ -139,6 +140,7 @@ const MESSAGES: Record<string, string> = {
   unauthorized: '로그인이 필요해요.',
   sharing_off: '개수 공유를 먼저 켜 주세요.',
   consent_required: '통계 동의가 필요해요.',
+  signup_consent_required: '이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.',
 };
 
 function errorText(e: unknown, fallback: string): string {
@@ -212,6 +214,53 @@ function LegalLinks({ withSocialNote = false }: { withSocialNote?: boolean }) {
   );
 }
 
+/**
+ * 가입 필수 동의 체크(이용약관·개인정보처리방침). 선택 동의(통계/공유)와
+ * 분리해 두 항목을 모두 체크해야 신규 가입(이메일/소셜)을 진행할 수 있다.
+ * 기존 계정 로그인에는 동의 기록을 새로 만들지 않는다.
+ */
+function RequiredConsent(props: {
+  termsAgreed: boolean;
+  privacyAgreed: boolean;
+  onTermsChange: (agreed: boolean) => void;
+  onPrivacyChange: (agreed: boolean) => void;
+}) {
+  const open = (path: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    openExternal(WEB_BASE + path);
+  };
+  return (
+    <div className="required-consent">
+      <p className="note">
+        신규 가입 시 필수 동의예요. 이미 계정이 있으면 로그인에 동의 기록을
+        새로 만들지 않아요.
+      </p>
+      <label>
+        <input
+          type="checkbox"
+          checked={props.termsAgreed}
+          onChange={(e) => props.onTermsChange(e.target.checked)}
+        />
+        {' '}(필수){' '}
+        <a href={`${WEB_BASE}/terms.html`} onClick={open('/terms.html')}>이용약관</a>
+        에 동의합니다
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={props.privacyAgreed}
+          onChange={(e) => props.onPrivacyChange(e.target.checked)}
+        />
+        {' '}(필수){' '}
+        <a href={`${WEB_BASE}/privacy.html`} onClick={open('/privacy.html')}>
+          개인정보처리방침
+        </a>
+        에 동의합니다
+      </label>
+    </div>
+  );
+}
+
 export interface AccountSectionProps {
   /** 로컬 기록 내보내기 코드(기록 백업용). 없으면 백업 버튼이 비활성이다. */
   backupCode?: string;
@@ -243,6 +292,15 @@ export function AccountSection(props: AccountSectionProps = {}) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [termsAgreed, setTermsAgreed] = useState(false);
+  const [privacyAgreed, setPrivacyAgreed] = useState(false);
+  const consentAgreed = termsAgreed && privacyAgreed;
+  const requiredConsent = {
+    termsAgreed,
+    privacyAgreed,
+    termsVersion: TERMS_VERSION,
+    privacyVersion: PRIVACY_VERSION,
+  };
 
   const refreshFriends = useCallback(async () => {
     try {
@@ -313,6 +371,10 @@ export function AccountSection(props: AccountSectionProps = {}) {
       setMessage('아이디 (이메일)를 입력해 주세요.');
       return;
     }
+    if (isRegister && !consentAgreed) {
+      setMessage('이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.');
+      return;
+    }
     if (isRegister) {
       const check = checkNickname(name);
       if (!check.ok) {
@@ -331,7 +393,10 @@ export function AccountSection(props: AccountSectionProps = {}) {
     try {
       const r = await call(isRegister ? '/auth/register' : '/auth/login',
         isRegister
-          ? { email: trimmedEmail, password, name: name.trim() }
+          ? {
+              email: trimmedEmail, password, name: name.trim(),
+              consent: requiredConsent,
+            }
           : { email: trimmedEmail, password });
       // 가입 직후 한 번만 주는 복구 코드를 반드시 보여준다(잊으면 재설정 불가).
       if (isRegister && typeof r.recoveryCode === 'string') setRecoveryCode(r.recoveryCode);
@@ -351,6 +416,10 @@ export function AccountSection(props: AccountSectionProps = {}) {
    * 진행한다. 창이 돌려준 1회용 코드를 세션으로 교환해 패널에서 끝낸다.
    */
   const socialLogin = async (provider: 'kakao' | 'google') => {
+    if (!consentAgreed) {
+      setMessage('이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.');
+      return;
+    }
     const bridge = window.morak;
     if (!bridge?.openSocialLogin) {
       setMessage('소셜 로그인은 UnM 앱 안에서만 할 수 있어요.');
@@ -359,7 +428,7 @@ export function AccountSection(props: AccountSectionProps = {}) {
     setBusy(true);
     setMessage('');
     try {
-      const result = await bridge.openSocialLogin(provider);
+      const result = await bridge.openSocialLogin(provider, requiredConsent);
       if (result.cancelled) {
         setMessage('소셜 로그인을 취소했어요.');
         return;
@@ -367,7 +436,9 @@ export function AccountSection(props: AccountSectionProps = {}) {
       if (!result.code) {
         setMessage(result.error === 'access_denied'
           ? '소셜 로그인을 취소했어요.'
-          : '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
+          : result.error === 'signup_consent_required'
+            ? '이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.'
+            : '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
         return;
       }
       const r = await call('/auth/exchange', { code: result.code });
@@ -858,8 +929,15 @@ export function AccountSection(props: AccountSectionProps = {}) {
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
                 onChange={(e) => setPassword(e.target.value)} />
             </div>
+            <RequiredConsent
+              termsAgreed={termsAgreed}
+              privacyAgreed={privacyAgreed}
+              onTermsChange={setTermsAgreed}
+              onPrivacyChange={setPrivacyAgreed}
+            />
             <div className="row account-submit-row">
-              <button type="submit" className="primary-inline" disabled={busy}>
+              <button type="submit" className="primary-inline"
+                disabled={busy || (isRegister && !consentAgreed)}>
                 {isRegister ? '회원가입' : '로그인'}
               </button>
             </div>

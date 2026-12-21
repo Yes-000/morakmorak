@@ -29,7 +29,8 @@ const bridge: MorakBridge = {
   getAuthToken: () => ipcRenderer.invoke('morak:get-auth-token'),
   setAuthToken: (token) => ipcRenderer.invoke('morak:set-auth-token', token),
   clearAuthToken: () => ipcRenderer.invoke('morak:clear-auth-token'),
-  openSocialLogin: (provider) => ipcRenderer.invoke('morak:social-login', provider),
+  openSocialLogin: (provider, consent) =>
+    ipcRenderer.invoke('morak:social-login', provider, consent),
 };
 
 contextBridge.exposeInMainWorld('morak', bridge);
