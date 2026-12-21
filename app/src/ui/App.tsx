@@ -1142,7 +1142,9 @@ export default function App() {
           }}
           onClose={() => setReviewingOnboarding(false)}
           loggedIn={Boolean(authUser)}
-          onSocialLogin={(provider) => { window.location.href = socialStartUrl(provider); }}
+          onSocialLogin={(provider, consentAgreed) => {
+            window.location.href = socialStartUrl(provider, consentAgreed);
+          }}
           onEmailLogin={() => { setLoginFlow(true); openSettings('account'); }}
         />
       )}

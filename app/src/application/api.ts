@@ -48,6 +48,28 @@ export const SERVER_DATA_PURGED_EVENT = 'unm:server-data-purged';
 export const AUTH_CHANGED_EVENT = 'unm:auth-changed';
 
 export type AuthProvider = 'kakao' | 'google' | 'email';
+
+/**
+ * 가입 필수 동의 문서 버전(public/terms.html·privacy.html 시행일).
+ * 서버 lib/config.js의 TERMS_VERSION/PRIVACY_VERSION과 같아야 한다.
+ * 선택 동의(통계/공유)와는 분리한다.
+ */
+export const TERMS_VERSION = '2026-12-21';
+export const PRIVACY_VERSION = '2026-12-21';
+export interface RequiredConsent {
+  termsAgreed: boolean;
+  privacyAgreed: boolean;
+  termsVersion: string;
+  privacyVersion: string;
+}
+export function requiredConsent(termsAgreed: boolean, privacyAgreed: boolean): RequiredConsent {
+  return {
+    termsAgreed,
+    privacyAgreed,
+    termsVersion: TERMS_VERSION,
+    privacyVersion: PRIVACY_VERSION,
+  };
+}
 export interface AuthUser {
   id: string;
   email: string | null;
@@ -276,7 +298,7 @@ export function clearAuth() {
   try {
     sessionStorage.removeItem('morakmorak:reset-token');
   } catch { /* 무시 */ }
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new Event(SERVER_DATA_PURGED_EVENT));
   }
 }
@@ -381,9 +403,9 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 
 export const api = {
   providers: () => call<Providers>('/auth/providers'),
-  async register(email: string, password: string, name: string) {
+  async register(email: string, password: string, name: string, consent: RequiredConsent) {
     const r = await call<{ token?: string; user: AuthUser; recoveryCode: string; verificationEmailSent?: boolean; verificationEmail?: MailGuidance }>('/auth/register', {
-      method: 'POST', body: { email, password, name },
+      method: 'POST', body: { email, password, name, consent },
     });
     saveAuth(r.token, r.user);
     return {
@@ -742,10 +764,18 @@ export const api = {
   adminResolveReport: (id: number) => call(`/admin/reports/${id}/resolve`, { method: 'POST', body: {} }),
 };
 
-/** 소셜 로그인 시작 주소. 키가 없으면 서버가 503을 주므로 버튼을 비활성화한다. */
-export function socialStartUrl(provider: 'kakao' | 'google'): string {
+/**
+ * 소셜 로그인 시작 주소. 키가 없으면 서버가 503을 주므로 버튼을 비활성화한다.
+ * 필수 동의를 체크한 경우에만 버전을 실어 보내고, 서버는 신규 가입 때만
+ * 검사·기록한다(기존 계정 로그인에는 소급 강제하지 않는다).
+ */
+export function socialStartUrl(provider: 'kakao' | 'google', consentAgreed = false): string {
+  const consent = consentAgreed
+    ? `&consent_terms_version=${TERMS_VERSION}` +
+      `&consent_privacy_version=${PRIVACY_VERSION}&platform=web`
+    : '';
   return `${API_ORIGIN}/auth/oauth/${provider}/start?redirect=${encodeURIComponent(
-    'https://morakmorak.pages.dev/auth-callback')}`;
+    'https://morakmorak.pages.dev/auth-callback')}${consent}`;
 }
 
 /** 소셜 로그인 복귀 시 URL의 1회용 코드를 세션으로 교환한다. */
@@ -791,7 +821,9 @@ export async function handleAuthCallback(): Promise<AuthCallbackResult> {
       window.history.replaceState(null, '', window.location.pathname);
       throw new Error(loginError === 'access_denied'
         ? '로그인을 취소했어요.'
-        : '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
+        : loginError === 'signup_consent_required'
+          ? '처음 가입하려면 이용약관과 개인정보처리방침 필수 동의에 체크한 뒤 다시 로그인해 주세요.'
+          : '소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요.');
     }
     const code = params.get('code');
     if (!code) return { user: null, resetPending: pendingResetToken() !== null };
@@ -827,6 +859,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   unauthorized: '로그인이 필요해요.',
   sharing_off: '개수 공유를 먼저 켜 주세요.',
   consent_required: '통계 동의가 필요해요.',
+  signup_consent_required: '이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.',
   visible_limit: '표시 그룹은 최대 2개예요. 다른 그룹 표시를 먼저 꺼 주세요.',
   group_full: '그룹 정원이 찼어요. 정원 5명이라 본인 외 최대 4명까지 초대할 수 있어요.',
   member_limit: '그룹 정원이 찼어요. 정원 5명이라 본인 외 최대 4명까지 초대할 수 있어요.',

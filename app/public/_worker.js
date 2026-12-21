@@ -4,31 +4,31 @@
 const DOWNLOADS = {
   '/morakmorak-windows.zip': {
     prefix: '/win/win-part-',
-    parts: 7,
-    total: 125392071,
+    parts: 6,
+    total: 125378145,
     type: 'application/zip',
-    filename: 'morakmorak-windows.zip',
+    filename: 'UnM-0.14.29-win.zip',
   },
   '/UnM-Setup.exe': {
     prefix: '/win-exe/exe-part-',
     parts: 5,
-    total: 91557237,
+    total: 91566752,
     type: 'application/octet-stream',
-    filename: 'UnM-Setup-0.14.25.exe',
+    filename: 'UnM-Setup-0.14.29.exe',
   },
   '/UnM-mac-arm64.zip': {
     prefix: '/mac-arm64/part-',
     parts: 5,
-    total: 97237330,
+    total: 97250071,
     type: 'application/zip',
-    filename: 'UnM-0.14.26-arm64-mac.zip',
+    filename: 'UnM-0.14.29-arm64-mac.zip',
   },
   '/UnM-mac-x64.zip': {
     prefix: '/mac-x64/part-',
     parts: 5,
-    total: 102711006,
+    total: 102723748,
     type: 'application/zip',
-    filename: 'UnM-0.14.26-mac.zip',
+    filename: 'UnM-0.14.29-mac.zip',
   },
 };
 const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';
@@ -37,7 +37,7 @@ export default {
     const url = new URL(request.url);
     // 같은 출처 /api 프록시: 세션 쿠키가 1자 쿠키(httpOnly)가 되고
     // 토큰 원문이 JS/localStorage에 남지 않는다. 원본 IP는 공유 비밀
-    // (Pages 환경변수 UNM_PROXY_SECRET = 서버 PROXY_SECRET)이 있을 때만
+    // (Pages 환경변수 UNM_PROXY_SECRET, 값은 코드에 두지 않는다)이 있을 때만
     // 서명해 넘긴다. 없으면 서버가 프록시 IP 기준으로 속도 제한을 건다.
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const target = new URL(url.pathname.slice(4) || '/', API_ORIGIN);

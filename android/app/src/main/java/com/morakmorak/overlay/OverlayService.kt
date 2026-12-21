@@ -6561,7 +6561,10 @@ class OverlayService : Service() {
         startActivity(
             Intent(
                 Intent.ACTION_VIEW,
-                android.net.Uri.parse(Auth.socialStartUrl(this, provider)),
+                // AccountForm이 필수 동의를 모두 체크한 경우에만 호출한다.
+                android.net.Uri.parse(
+                    Auth.socialStartUrl(this, provider, consentAgreed = true),
+                ),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
@@ -7071,6 +7074,8 @@ class OverlayService : Service() {
                 "로그인하면 친구 캐릭터가 옆자리에 떠요."
             },
         ))
+        // 처리방침·약관은 로그인 여부와 무관하게 계정 영역에서 열 수 있다.
+        box.addView(legalLinksRow(this) { toastLong(it) })
         if (account == null) {
             val bottomRow = ChipFlowLayout(this)
             bottomRow.addView(overlayPillButton("로그인", primary = true) {

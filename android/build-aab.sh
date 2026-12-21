@@ -6,8 +6,9 @@
 #  - Play 빌드에는 REQUEST_INSTALL_PACKAGES(자체 업데이트 설치)를 넣으면 안 된다.
 #    패키지 설치가 핵심 목적이 아닌 앱은 이 권한으로 심사 거절된다.
 #    그래서 이 스크립트는 매니페스트 복사본에서 해당 권한만 제거한다.
-#    (Updater 코드 자체는 남아 있지만 권한이 없어 설치 단계로 못 간다.
-#     스토어 빌드에서는 업데이트 버튼을 숨기는 분기를 넣는 것이 정석이다. STORE_PREP.md 참고)
+#    (Updater.isStoreBuild가 선언 권한 부재/Play 설치를 감지해 업데이트
+#     버튼을 Play 스토어 안내로 바꾸고 자체 설치 경로를 차단한다.
+#     직접배포 APK는 권한이 선언돼 있어 기존 인앱 업데이트 그대로다.)
 #  - Play 신규 앱은 targetSdk 36(Android 16) 이상이어야 한다(2026-08-31부터).
 #
 # 사용법:
@@ -22,6 +23,9 @@
 #   KEYSTORE   서명 키스토어 경로 (필수. 디버그 키는 Play가 거부한다)
 #   KEY_ALIAS  키 별칭 (기본 upload)
 #   STORE_PASS / KEY_PASS  비밀번호. 셸 히스토리에 남지 않게 주의.
+#                          STORE_PASS_FILE / KEY_PASS_FILE(파일 경로)로도
+#                          줄 수 있다. 비밀번호는 명령행 인자로 넘기지
+#                          않는다(ps 노출 방지, 환경변수로 전달).
 #   TARGET_SDK 기본 36. 낮추면 Play 업로드가 거부된다.
 #   OUT        산출물 경로 (기본 morakmorak-release.aab)
 set -euo pipefail
@@ -36,8 +40,25 @@ KEY_ALIAS="${KEY_ALIAS:-upload}"
 BUNDLETOOL="$PWD/tools/bundletool-all.jar"
 
 : "${KEYSTORE:?KEYSTORE 환경변수에 업로드 키스토어 경로를 지정하세요}"
-if [[ "$KEYSTORE" == *"debug.keystore"* ]]; then
-  echo "경고: 디버그 키로 서명한 AAB는 Play에 업로드할 수 없습니다(파이프라인 검증용으로만 사용)." >&2
+[[ -f "$KEYSTORE" ]] || { echo "KEYSTORE 파일이 없습니다: $KEYSTORE" >&2; exit 1; }
+# 비밀번호 파일 방식 지원(값은 출력하지 않는다).
+read_pass_file() {
+  if [[ -n "${2:-}" ]]; then
+    [[ -f "$2" ]] || { echo "비밀번호 파일이 없습니다: $2" >&2; exit 1; }
+    local value
+    value="$(cat "$2")"
+    export "$1=$value"
+  fi
+}
+read_pass_file STORE_PASS "${STORE_PASS_FILE:-}"
+read_pass_file KEY_PASS "${KEY_PASS_FILE:-}"
+: "${STORE_PASS:?STORE_PASS(또는 STORE_PASS_FILE)가 필요합니다}"
+KEY_PASS="${KEY_PASS:-$STORE_PASS}"
+export STORE_PASS KEY_PASS
+if [[ "$KEYSTORE" == *"debug.keystore"* && "${ALLOW_DEBUG_AAB:-}" != "1" ]]; then
+  echo "디버그 키로 서명한 AAB는 Play에 업로드할 수 없습니다." >&2
+  echo "파이프라인 검증용이면 ALLOW_DEBUG_AAB=1 을 명시하세요." >&2
+  exit 1
 fi
 if [[ ! -f "$BUNDLETOOL" ]]; then
   echo "bundletool이 없습니다. 한 번만 받아 두세요:" >&2
@@ -85,8 +106,8 @@ if [[ -d "$WORK/module-extract/res" ]]; then cp -r "$WORK/module-extract/res" "$
 java -jar "$BUNDLETOOL" build-bundle \
   --modules="$WORK/base-module.zip" --output="$WORK/unsigned.aab" --overwrite
 cp "$WORK/unsigned.aab" "$OUT"
-jarsigner -keystore "$KEYSTORE" -storepass "${STORE_PASS:?STORE_PASS 필요}" \
-  -keypass "${KEY_PASS:-$STORE_PASS}" -signedjar "$OUT.signed" "$OUT" "$KEY_ALIAS" >/dev/null
+jarsigner -keystore "$KEYSTORE" -storepass:env STORE_PASS \
+  -keypass:env KEY_PASS -signedjar "$OUT.signed" "$OUT" "$KEY_ALIAS" >/dev/null
 mv "$OUT.signed" "$OUT"
 
 echo "완료: $OUT (targetSdk $TARGET_SDK)"

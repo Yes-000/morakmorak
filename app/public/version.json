@@ -1,1 +1,7 @@
-{"apkUrl": "https://morakmorak.pages.dev/morakmorak.apk", "notes": "기록 탭에서 바로 채팅할 수 있어요. 스크린샷에도 캐릭터가 찍혀요.", "versionCode": 55, "versionName": "0.14.27", "sha256": "ecc67c1058e6f2423bc9e51e7d57c72e94e9061799854f3c875d3b96ac833756"}
+{
+  "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
+  "notes": "보안과 안정성을 크게 다듬었어요. 채팅 재전송, 사진 위치정보 제거, 배터리 절약이 들어갔어요.",
+  "versionCode": 57,
+  "versionName": "0.14.29",
+  "sha256": "aede2e16ee87b460c54468cdf52505dcdd414daeb75605990612c6dae24b685d"
+}

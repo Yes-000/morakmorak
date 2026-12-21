@@ -3,6 +3,7 @@ import type { QuitMode } from '../domain/model';
 import { Character, pixelColor } from './Character';
 import { CHARACTER_COLORS, VARIANTS, type CharacterVariant } from './prefs';
 import { SocialLoginButtons } from './SocialButtons';
+import { RequiredConsent } from './RequiredConsent';
 import { LineIcon } from './LineIcon';
 
 // 첫 실행 온보딩 2단계. 기본은 친구·회사 동료·연인·가족 캐릭터
@@ -27,10 +28,13 @@ export function Onboarding(props: {
   onClose: () => void;
   /** 로그인 상태면 로그인/회원가입 진입점을 어디에도 남기지 않는다. */
   loggedIn?: boolean;
-  onSocialLogin?: (provider: 'kakao' | 'google') => void;
+  onSocialLogin?: (provider: 'kakao' | 'google', consentAgreed: boolean) => void;
   onEmailLogin?: () => void;
 }) {
   const [step, setStep] = useState(0);
+  const [termsAgreed, setTermsAgreed] = useState(false);
+  const [privacyAgreed, setPrivacyAgreed] = useState(false);
+  const [consentHint, setConsentHint] = useState(false);
   const [variant, setVariant] = useState<CharacterVariant>(props.variant);
   const [color, setColor] = useState(props.cushionColor);
 
@@ -115,8 +119,25 @@ export function Onboarding(props: {
           {!props.reviewing && !props.loggedIn && props.onSocialLogin && (
             <div className="onboarding-login">
               <span className="login-divider"><i />이미 계정이 있어요<i /></span>
+              <RequiredConsent
+                termsAgreed={termsAgreed}
+                privacyAgreed={privacyAgreed}
+                onTermsChange={setTermsAgreed}
+                onPrivacyChange={setPrivacyAgreed}
+              />
+              {consentHint && !(termsAgreed && privacyAgreed) && (
+                <p className="hint" role="alert">
+                  이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.
+                </p>
+              )}
               <SocialLoginButtons
-                onSocialLogin={props.onSocialLogin}
+                onSocialLogin={(provider) => {
+                  if (!(termsAgreed && privacyAgreed)) {
+                    setConsentHint(true);
+                    return;
+                  }
+                  props.onSocialLogin?.(provider, true);
+                }}
                 onEmailLogin={props.onEmailLogin}
               />
               <p className="hint">로그인 없이 바로 시작할 수 있어요.</p>

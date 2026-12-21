@@ -5,12 +5,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AUTH_CHANGED_EVENT,
   api, clearAuth, clearPendingResetToken, errorMessage, loadToken, loadUser,
-  pendingResetToken, socialStartUrl,
+  pendingResetToken, requiredConsent, socialStartUrl,
   type AuthUser, type Providers, type ServerFriend,
 } from '../application/api';
 import { copyText } from './links';
 import { validateNickname } from './stageRules';
 import { AuthProviderBadge, SocialLoginButtons } from './SocialButtons';
+import { RequiredConsent } from './RequiredConsent';
 
 export type AccountAuthMode = 'login' | 'register';
 
@@ -41,6 +42,9 @@ export function AccountSection(props: Props) {
     if (props.initialAuthMode) setIsRegister(props.initialAuthMode === 'register');
   }, [props.initialAuthMode, props.authModeNonce]);
   const [busy, setBusy] = useState(false);
+  const [termsAgreed, setTermsAgreed] = useState(false);
+  const [privacyAgreed, setPrivacyAgreed] = useState(false);
+  const consentAgreed = termsAgreed && privacyAgreed;
   const [friends, setFriends] = useState<ServerFriend[]>([]);
   const [statsConsent, setStatsConsent] = useState(false);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
@@ -76,6 +80,10 @@ export function AccountSection(props: Props) {
 
   const submit = async () => {
     let registerName = name.trim();
+    if (isRegister && !consentAgreed) {
+      props.showToast('이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.');
+      return;
+    }
     if (isRegister) {
       const checked = validateNickname(name);
       if (!checked.ok) {
@@ -89,7 +97,9 @@ export function AccountSection(props: Props) {
     try {
       let u: AuthUser;
       if (isRegister) {
-        const r = await api.register(email.trim(), password, registerName);
+        const r = await api.register(
+          email.trim(), password, registerName,
+          requiredConsent(termsAgreed, privacyAgreed));
         u = r.user;
         setRecoveryCode(r.recoveryCode);
         // 인증 메일 발송 결과(실패 포함)를 가입 직후 바로 알려준다.
@@ -168,7 +178,14 @@ export function AccountSection(props: Props) {
         <input className="text-input" placeholder="비밀번호 (8자 이상)" aria-label="비밀번호" type="password" value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete={isRegister ? 'new-password' : 'current-password'} />
-        <button type="button" className="primary wide" disabled={busy} onClick={submit}>
+        <RequiredConsent
+          termsAgreed={termsAgreed}
+          privacyAgreed={privacyAgreed}
+          onTermsChange={setTermsAgreed}
+          onPrivacyChange={setPrivacyAgreed}
+        />
+        <button type="button" className="primary wide"
+          disabled={busy || (isRegister && !consentAgreed)} onClick={submit}>
           {isRegister ? '회원가입' : '로그인'}
         </button>
         {isRegister && (
@@ -180,7 +197,13 @@ export function AccountSection(props: Props) {
         )}
         <span className="login-divider"><i />또는<i /></span>
         <SocialLoginButtons
-          onSocialLogin={(provider) => { window.location.href = socialStartUrl(provider); }}
+          onSocialLogin={(provider) => {
+            if (!consentAgreed) {
+              props.showToast('이용약관과 개인정보처리방침 필수 동의에 체크해 주세요.');
+              return;
+            }
+            window.location.href = socialStartUrl(provider, true);
+          }}
           kakaoReady={Boolean(providers?.kakao)}
           googleReady={Boolean(providers?.google)}
         />

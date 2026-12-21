@@ -1,9 +1,9 @@
 {
-  "version": "0.14.27",
+  "version": "0.14.29",
   "asarUrl": "https://morakmorak.pages.dev/UnM-app.asar",
-  "sha256": "f4c86cc2f9b35fca793de1fe373dc2208e7da3d55331a9288121f74a22b767db",
-  "size": 781707,
+  "sha256": "9cfa7537077d980940f79b07ce0c29537ddc2929bf1a4a1c0a843d437eaca831",
+  "size": 825216,
   "electronVersion": "39.8.10",
-  "notes": "기록 탭에서 바로 채팅할 수 있어요. 스크린샷에도 캐릭터가 찍혀요.",
-  "signature": "DX7oXqjRPKZ7nC+E7fq0BIynrfwuvLjnn6+ok66D3FV6evEWf5Jqlr79pHtzEMiFUpIvyqolucnsX/ESAoAiAQ=="
+  "notes": "보안과 안정성을 크게 다듬었어요. 채팅 재전송, 사진 위치정보 제거, 배터리 절약이 들어갔어요.",
+  "signature": "DKdVyzBuCEiZ6XJZaSOp8q+9czf2T6Eo8EmN4NW/IfTgMP0o82AO3QdF2ylkeahTdZPs38ORhOOVsqCkgAttCw=="
 }

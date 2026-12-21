@@ -47,6 +47,32 @@ fun main() {
         "방식 모르고 이메일 없으면 확인 문구",
         AccountLogic.needsPasswordForDelete(null, null), false,
     )
+    checkEq(
+        "필수 동의 둘 다 체크해야 가입 가능",
+        AccountLogic.canSignup(termsAgreed = true, privacyAgreed = true), true,
+    )
+    checkEq(
+        "약관만 체크하면 가입 불가",
+        AccountLogic.canSignup(termsAgreed = true, privacyAgreed = false), false,
+    )
+    checkEq(
+        "처리방침만 체크하면 가입 불가",
+        AccountLogic.canSignup(termsAgreed = false, privacyAgreed = true), false,
+    )
+    checkEq(
+        "둘 다 체크 안 하면 가입 불가",
+        AccountLogic.canSignup(termsAgreed = false, privacyAgreed = false), false,
+    )
+    checkEq("약관 버전", AccountLogic.TERMS_VERSION, "2026-12-21")
+    checkEq("처리방침 버전", AccountLogic.PRIVACY_VERSION, "2026-12-21")
+    checkEq(
+        "약관 링크",
+        AccountLogic.TERMS_URL, "https://morakmorak.pages.dev/terms.html",
+    )
+    checkEq(
+        "처리방침 링크",
+        AccountLogic.PRIVACY_URL, "https://morakmorak.pages.dev/privacy.html",
+    )
     println("checks=$checks failures=$failures")
     if (failures > 0) kotlin.system.exitProcess(1)
 }
