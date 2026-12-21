@@ -6,6 +6,19 @@ package com.morakmorak.overlay
  */
 object AccountLogic {
 
+    /**
+     * 가입 필수 동의 문서 버전(terms.html·privacy.html 시행일).
+     * 서버 lib/config.js와 같아야 하며, 선택 동의(통계/공유)와 분리한다.
+     */
+    const val TERMS_VERSION = "2026-12-21"
+    const val PRIVACY_VERSION = "2026-12-21"
+    const val TERMS_URL = "https://morakmorak.pages.dev/terms.html"
+    const val PRIVACY_URL = "https://morakmorak.pages.dev/privacy.html"
+
+    /** 신규 가입(이메일/소셜)은 약관·처리방침 필수 동의를 모두 체크해야 한다. */
+    fun canSignup(termsAgreed: Boolean, privacyAgreed: Boolean): Boolean =
+        termsAgreed && privacyAgreed
+
     /** 서버 authProvider 정규화: 아는 값만 남기고 나머지는 null. */
     fun normalizeAuthProvider(raw: String?): String? =
         when (raw?.trim()?.lowercase()) {

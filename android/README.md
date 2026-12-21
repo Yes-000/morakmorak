@@ -264,6 +264,15 @@ versionCode/versionName/notes 갱신 → 웹 배포. 그러면 설치된 앱이 
 
 - `build-manual/debug.keystore` 파일을 **반드시 따로 백업**하세요.
   이 파일을 잃으면 같은 서명의 업데이트를 영원히 만들 수 없습니다.
+- 서명 비밀번호는 스크립트에 적지 않습니다. `build-manual.sh`는
+  `KEYSTORE`/`KEY_ALIAS`/`STORE_PASS`/`KEY_PASS`(또는
+  `STORE_PASS_FILE`/`KEY_PASS_FILE`) 환경변수로 배포 서명을 하고,
+  로컬 확인용 디버그 서명은 `UNM_DEBUG_SIGNING=1`을 명시해야 하며
+  비밀번호는 `DEBUG_STORE_PASS` 환경변수나
+  `build-manual/debug.keystore.pass` 파일에서 읽습니다.
+  둘 다 없으면 빌드 전에 실패합니다. `build-aab.sh`도 같은
+  환경변수 방식을 쓰고, 디버그 키 AAB는 `ALLOW_DEBUG_AAB=1`을
+  명시하지 않으면 거부합니다.
 - 키 파일이 유출되면, 배포 호스트까지 탈취당했을 때 위조 업데이트가
   서명 검증을 통과할 수 있습니다. 키는 레포에 올리지 말고 접근을
   제한하세요.

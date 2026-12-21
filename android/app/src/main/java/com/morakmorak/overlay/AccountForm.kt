@@ -3,11 +3,14 @@ package com.morakmorak.overlay
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.text.InputType
 import android.text.Layout
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -19,6 +22,8 @@ import android.widget.TextView
  * - 로그인: 이메일+비밀번호만. 닉네임 칸은 회원가입 때만 보인다.
  * - 비밀번호 찾기: 복구 코드 재설정 + (메일 연동 시) 재설정 링크 메일.
  * - 소셜: 카카오/Google 공식 형태 버튼([socialLoginButton]).
+ * - 가입 필수 동의: 이용약관·개인정보처리방침을 모두 체크해야 신규
+ *   가입(이메일/소셜)을 진행할 수 있다. 선택 동의와 분리한다.
  */
 internal class AccountForm(
     private val context: Context,
@@ -67,6 +72,33 @@ internal class AccountForm(
             InputType.TYPE_TEXT_VARIATION_PASSWORD
         setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
     }
+
+    private val termsCheck = CheckBox(context).apply {
+        text = "(필수) 이용약관에 동의합니다"
+        textSize = 14f
+        setTextColor(UiTheme.TEXT)
+        minHeight = context.dp(48)
+        setSingleLine(false)
+        ellipsize = null
+        setOnCheckedChangeListener { _, _ -> paint() }
+    }
+    private val privacyCheck = CheckBox(context).apply {
+        text = "(필수) 개인정보처리방침에 동의합니다"
+        textSize = 14f
+        setTextColor(UiTheme.TEXT)
+        minHeight = context.dp(48)
+        setSingleLine(false)
+        ellipsize = null
+        setOnCheckedChangeListener { _, _ -> paint() }
+    }
+    private val consentBox = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = true
+        clipToPadding = true
+    }
+
+    private fun consentAgreed(): Boolean =
+        AccountLogic.canSignup(termsCheck.isChecked, privacyCheck.isChecked)
 
     private val submitBtn = Button(context).apply {
         setOnClickListener { submit() }
@@ -134,6 +166,22 @@ internal class AccountForm(
         root.addView(passwordEdit)
         root.addView(recoveryEdit)
         root.addView(newPasswordEdit)
+        consentBox.addView(TextView(context).apply {
+            text = "신규 가입 시 필수 동의예요. 이미 계정이 있으면 " +
+                "로그인에 동의 기록을 새로 만들지 않아요."
+            textSize = 12.5f
+            setTextColor(UiTheme.MUTED)
+            setLineSpacing(0f, 1.35f)
+            setSingleLine(false)
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            setPadding(0, context.dp(8), 0, 0)
+        })
+        consentBox.addView(consentRow(termsCheck, "이용약관 보기", AccountLogic.TERMS_URL))
+        consentBox.addView(
+            consentRow(privacyCheck, "개인정보처리방침 보기", AccountLogic.PRIVACY_URL),
+        )
+        root.addView(consentBox)
         context.stylePrimary(submitBtn)
         submitBtn.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -181,6 +229,29 @@ internal class AccountForm(
         }
         paint()
         loadProviders()
+    }
+
+    /** 필수 동의 한 줄: 체크박스 + 문서 열람 버튼. */
+    private fun consentRow(check: CheckBox, linkText: String, url: String): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = true
+            clipToPadding = true
+        }
+        row.addView(
+            check,
+            LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            ),
+        )
+        val linkBtn = Button(context).apply {
+            text = linkText
+            setOnClickListener { openLegalUrl(context, url, toast) }
+        }
+        context.styleSoft(linkBtn)
+        row.addView(linkBtn)
+        return row
     }
 
     private fun wrapParams(top: Int) = LinearLayout.LayoutParams(
@@ -251,6 +322,8 @@ internal class AccountForm(
             if (mode == Mode.RESET) View.VISIBLE else View.GONE
         newPasswordEdit.visibility =
             if (mode == Mode.RESET) View.VISIBLE else View.GONE
+        consentBox.visibility =
+            if (mode == Mode.RESET) View.GONE else View.VISIBLE
         submitBtn.text = when {
             busy && mode == Mode.LOGIN -> "로그인 중"
             busy && mode == Mode.REGISTER -> "가입 중"
@@ -259,8 +332,10 @@ internal class AccountForm(
             mode == Mode.REGISTER -> "회원가입"
             else -> "비밀번호 재설정"
         }
-        submitBtn.isEnabled = !busy
-        submitBtn.alpha = if (busy) 0.55f else 1f
+        val submitEnabled = !busy &&
+            (mode != Mode.REGISTER || consentAgreed())
+        submitBtn.isEnabled = submitEnabled
+        submitBtn.alpha = if (submitEnabled) 1f else 0.55f
         forgotBtn.visibility =
             if (mode == Mode.LOGIN) View.VISIBLE else View.GONE
         mailResetBtn.visibility =
@@ -298,15 +373,24 @@ internal class AccountForm(
         if (showSocial) {
             socialBox.addView(
                 context.socialLoginButton("kakao", providers?.kakao == true) {
-                    onSocialLogin("kakao")
+                    startSocialLogin("kakao")
                 },
             )
             socialBox.addView(
                 context.socialLoginButton("google", providers?.google == true) {
-                    onSocialLogin("google")
+                    startSocialLogin("google")
                 },
             )
         }
+    }
+
+    /** 소셜 신규 가입도 필수 동의를 모두 체크한 경우에만 시작한다. */
+    private fun startSocialLogin(provider: String) {
+        if (!consentAgreed()) {
+            toast("이용약관과 개인정보처리방침 필수 동의에 체크해 주세요")
+            return
+        }
+        onSocialLogin(provider)
     }
 
     private fun setBusy(value: Boolean) {
@@ -355,6 +439,10 @@ internal class AccountForm(
                 }.start()
             }
             Mode.REGISTER -> {
+                if (!consentAgreed()) {
+                    toast("이용약관과 개인정보처리방침 필수 동의에 체크해 주세요")
+                    return
+                }
                 val checked = NicknameLogic.validate(nicknameEdit.text.toString())
                 if (!checked.ok) {
                     toast(NicknameLogic.errorMessage(checked.error!!))
@@ -372,6 +460,7 @@ internal class AccountForm(
                     try {
                         val user = Auth.register(
                             context, email, password, checked.name!!,
+                            termsCheck.isChecked, privacyCheck.isChecked,
                         )
                         val code = Auth.lastRecoveryCode
                         Auth.lastRecoveryCode = null
@@ -464,6 +553,37 @@ internal class AccountForm(
     private fun errorText(e: Exception): String =
         if (e is Auth.ApiException) e.serverMessage ?: Auth.errorMessage(e.code)
         else "네트워크 문제가 생겼어요"
+}
+
+/** 약관·처리방침 문서를 기본 브라우저로 연다(오버레이 서비스에서도 호출). */
+internal fun openLegalUrl(context: Context, url: String, toast: (String) -> Unit) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.onFailure { toast("링크를 열지 못했어요") }
+}
+
+/**
+ * 설정/계정 영역 약관 링크 줄. 로그인 여부와 무관하게 항상 보여준다.
+ * 앱(MainActivity)과 오버레이 패널(OverlayService)이 같은 줄을 쓴다.
+ */
+internal fun legalLinksRow(context: Context, toast: (String) -> Unit): ChipFlowLayout {
+    val row = ChipFlowLayout(context)
+    val privacyBtn = Button(context).apply {
+        text = "개인정보처리방침"
+        setOnClickListener { openLegalUrl(context, AccountLogic.PRIVACY_URL, toast) }
+    }
+    context.styleSoft(privacyBtn)
+    row.addView(privacyBtn)
+    val termsBtn = Button(context).apply {
+        text = "이용약관"
+        setOnClickListener { openLegalUrl(context, AccountLogic.TERMS_URL, toast) }
+    }
+    context.styleSoft(termsBtn)
+    row.addView(termsBtn)
+    return row
 }
 
 /** 텍스트 변경 콜백만 쓰는 간단한 TextWatcher. */

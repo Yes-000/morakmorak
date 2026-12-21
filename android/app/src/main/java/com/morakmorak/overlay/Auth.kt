@@ -295,11 +295,28 @@ object Auth {
     /** 가입 직후 인증 메일 발송 실패 안내(성공이면 null). 화면에 한 번 보여준다. */
     var lastMailMessage: String? = null
 
-    /** 백그라운드 스레드에서 호출할 것. */
-    fun register(context: Context, email: String, password: String, name: String): User {
+    /**
+     * 백그라운드 스레드에서 호출할 것.
+     * [termsAgreed]/[privacyAgreed]는 가입 화면 필수 동의 체크값이다.
+     * 둘 다 true가 아니면 서버가 가입을 거부한다.
+     */
+    fun register(
+        context: Context,
+        email: String,
+        password: String,
+        name: String,
+        termsAgreed: Boolean,
+        privacyAgreed: Boolean,
+    ): User {
+        val consent = JSONObject()
+            .put("termsAgreed", termsAgreed)
+            .put("privacyAgreed", privacyAgreed)
+            .put("termsVersion", AccountLogic.TERMS_VERSION)
+            .put("privacyVersion", AccountLogic.PRIVACY_VERSION)
         val json = call(
             context, "/auth/register", "POST",
-            JSONObject().put("email", email).put("password", password).put("name", name),
+            JSONObject().put("email", email).put("password", password)
+                .put("name", name).put("consent", consent),
         )
         saveToken(context, json.getString("token"))
         lastRecoveryCode = json.optString("recoveryCode").ifBlank { null }
@@ -425,12 +442,24 @@ object Auth {
      * 소셜 로그인 시작 URL. 이 기기의 code_challenge를 실어
      * 딥링크 복귀 code가 이 기기에서만 교환되게 묶는다.
      * 부를 때마다 새 verifier를 만들므로 이전 시도는 무효가 된다.
+     * [consentAgreed]는 가입 화면 필수 동의 체크를 모두 마친 경우에만
+     * true로 넘긴다. 서버는 신규 가입 때만 검사·기록하고 기존 계정
+     * 로그인에는 소급 강제하지 않는다.
      */
-    fun socialStartUrl(context: Context, provider: String): String {
+    fun socialStartUrl(
+        context: Context,
+        provider: String,
+        consentAgreed: Boolean,
+    ): String {
         val challenge = beginOAuthBinding(context)
+        val consent = if (consentAgreed) {
+            "&consent_terms_version=${AccountLogic.TERMS_VERSION}" +
+                "&consent_privacy_version=${AccountLogic.PRIVACY_VERSION}" +
+                "&platform=android"
+        } else ""
         return "$API_BASE/auth/oauth/$provider/start" +
             "?redirect=morakmorak%3A%2F%2Fauth" +
-            "&code_challenge=$challenge&code_challenge_method=S256"
+            "&code_challenge=$challenge&code_challenge_method=S256" + consent
     }
 
     // ---------- 그룹 ----------
@@ -1187,6 +1216,8 @@ object Auth {
 
     fun errorMessage(code: String): String = when (code) {
         "invalid_input" -> "입력값을 확인해 주세요. 비밀번호는 8자 이상이에요."
+        "signup_consent_required" ->
+            "이용약관과 개인정보처리방침 필수 동의에 체크해 주세요."
         "email_taken" -> "이미 가입된 이메일이에요. 로그인해 주세요."
         "invalid_credentials" -> "이메일이나 비밀번호가 맞지 않아요."
         "login_locked" -> "로그인 시도가 많아 잠시 잠겼어요. 15분 뒤에 다시 해주세요."

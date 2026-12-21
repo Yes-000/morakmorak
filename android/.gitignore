@@ -7,3 +7,7 @@ app/build/
 *.apk
 *.aab
 build-aab/
+*.keystore
+*.jks
+*.pass
+signing.env

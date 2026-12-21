@@ -47,7 +47,17 @@
 - 웹+APK: `./release.sh "안내 문구"` → `python3 deploy-pages.py`
   (version.json/APK 해시 검증 포함, 버전 후퇴 방지)
 - 서버: `node server/deploy.mjs` (기존 secret은 keep_bindings로 유지)
-- 버전은 AndroidManifest와 build.gradle 두 곳을 함께 올린다.
+- 버전 단일 원본은 루트 `release.json`이다. 버전을 올릴 때는
+  release.json과 AndroidManifest/build.gradle을 맞추고
+  `node scripts/version.mjs sync`로 나머지 표기(package.json들,
+  README, version.json, desktop-version.json, _worker.js DOWNLOADS)를
+  맞춘 뒤 `node scripts/version.mjs check`로 확인한다.
+- 배포 스크립트는 배포 ID를 `releases/deployments.jsonl`에 기록한다.
+  롤백 절차는 `releases/README.md`, 배포 후 확인은
+  `node scripts/verify-live.mjs`.
+- 모니터링: `node scripts/health-check.mjs`,
+  `node scripts/usage-alert.mjs`(사용량 주의/위험 시 웹훅·메일 알림,
+  환경변수는 스크립트 머리말 참고).
 
 ## 알려진 부채 (우선순위순)
 
@@ -80,8 +90,11 @@
 
 ## 테스트
 
-- 웹: `app`에서 `npm test` (vitest)
-- 데스크톱: `desktop`에서 `npm test`
+- 웹: `app`에서 `npm test` (vitest), 커버리지는 `npm run test:coverage`
+- 데스크톱: `desktop`에서 `npm test`, 커버리지는 `npm run test:coverage`
+- e2e 스모크: 웹 빌드 후 루트에서 `node e2e/smoke.mjs`
+  (다운로드/온보딩/기록 채팅 산출물 확인, 브라우저 의존성 없음)
+- CI: `.github/workflows/ci.yml` (버전 검사·타입·테스트·커버리지·빌드·스모크)
 - 서버: `server`에서 `node --test worker.test.mjs`
 - Android: `android/build-manual.sh`·`build-aab.sh`가 패키징 전에
   `android/run-unit-tests.sh`로 `android/app/src/test/`의 순수 로직

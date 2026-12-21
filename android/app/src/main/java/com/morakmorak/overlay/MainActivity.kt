@@ -337,8 +337,12 @@ class MainActivity : Activity() {
         if (loginError != null) {
             // 취소·실패한 시도의 verifier는 남기지 않는다.
             Auth.clearOAuthVerifier(this)
-            toast(if (loginError == "access_denied") "로그인을 취소했어요"
-                  else "소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요")
+            toast(when (loginError) {
+                "access_denied" -> "로그인을 취소했어요"
+                "signup_consent_required" ->
+                    "이용약관과 개인정보처리방침 필수 동의에 체크해 주세요"
+                else -> "소셜 로그인에 실패했어요. 잠시 뒤 다시 해주세요"
+            })
             returnToPanelIfNeeded()
             return
         }
@@ -743,7 +747,11 @@ class MainActivity : Activity() {
             toast = { toast(it) },
             onSocialLogin = { provider ->
                 startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(Auth.socialStartUrl(this, provider))),
+                    // AccountForm이 필수 동의를 모두 체크한 경우에만 호출한다.
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(Auth.socialStartUrl(this, provider, consentAgreed = true)),
+                    ),
                 )
             },
             onLoggedIn = { user, recoveryCode ->
@@ -1033,6 +1041,8 @@ class MainActivity : Activity() {
         }
         bottomAccountStatusText = bottomStatus
         root.addView(bottomStatus)
+        // 처리방침·약관은 로그인 여부와 무관하게 계정 영역에서 열 수 있다.
+        root.addView(legalLinksRow(this) { toast(it) })
         val bottomRow = ChipFlowLayout(this)
         val bLogin = Button(this).apply {
             text = "로그인"
