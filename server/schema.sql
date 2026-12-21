@@ -31,6 +31,21 @@ CREATE TABLE IF NOT EXISTS identities (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY (provider, provider_user_id)
 );
+-- 가입 필수 동의 기록: 이용약관·개인정보처리방침 버전, 동의 일시, 가입 경로.
+-- 선택 동의(통계 stats_consent, 개수/활동 공유)와 분리해 보관한다.
+-- 이 기능 전에 가입한 기존 사용자는 행이 없어도 되며 소급 동의를 강제하지 않는다.
+-- 약관이 바뀌어 재동의를 받으면 같은 사용자에게 새 행이 쌓인다.
+CREATE TABLE IF NOT EXISTS user_consents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  terms_version TEXT NOT NULL,
+  privacy_version TEXT NOT NULL,
+  agreed_at INTEGER NOT NULL,
+  signup_source TEXT NOT NULL,     -- 'email' | 'kakao' | 'google'
+  signup_platform TEXT,            -- 'web' | 'desktop' | 'android' | NULL(미상)
+  UNIQUE (user_id, terms_version, privacy_version)
+);
+CREATE INDEX IF NOT EXISTS idx_user_consents_user ON user_consents(user_id, agreed_at);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,     -- 토큰 원문은 저장하지 않는다
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -54,6 +69,9 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   redirect_uri TEXT NOT NULL,      -- 클라이언트 복귀 주소(allowlist 검증됨)
   code_verifier TEXT,              -- PKCE (google)
   device_code_challenge TEXT,      -- 기기 바인딩: 클라이언트 PKCE S256 challenge(교환 시 verifier 검증)
+  consent_terms_version TEXT,      -- 시작 화면에서 체크한 이용약관 버전(신규 가입 때만 기록·검사)
+  consent_privacy_version TEXT,    -- 시작 화면에서 체크한 개인정보처리방침 버전
+  signup_platform TEXT,            -- 'web' | 'desktop' | 'android' | NULL(구버전)
   expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS exchange_codes (

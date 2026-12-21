@@ -1,8 +1,8 @@
 # UnM 검증·준비 문서 모음 (2026-12-20)
 
-기준 버전: **v0.14.20 (versionCode 49)** — AndroidManifest·`app/build.gradle`·
-데스크톱 `package.json`·라이브 `version.json`·서버 `/app-config`
-(latestVersionCode 49)가 모두 일치함을 2026-12-20에 확인했다.
+기준 버전: **v0.14.29 (versionCode 57)** — 버전 단일 원본은 루트
+`release.json`이며, `node scripts/version.mjs check`로 표기 일치를,
+`node scripts/verify-live.mjs`로 라이브 일치를 확인한다.
 
 이 폴더는 "코드로 확인할 수 있는 것"과 "사용자가 실기기·콘솔에서 직접 해야
 하는 것"을 분리해 둔 실행 문서다. **이 문서들을 만들면서 배포·스토어
@@ -19,6 +19,7 @@
 | `05-console-rename-unm.md` | 카카오·Google 콘솔 표시명을 UnM으로 바꾸는 정확한 단계 | 사용자 (브라우저) |
 | `06-store-prep-final-check.md` | STORE_PREP.md 기준 스토어 준비 마무리 점검, 남은 항목 분리 | 점검 완료 / 등록·결제는 사용자 결정 후 |
 | `07-key-backup-guide.md` | 키 이중 보관 안내 (PEPPER·서명 키·시크릿) | 사용자 실행 |
+| `08-targetsdk36-device-checklist.md` | targetSdk 36 스토어 빌드(AAB) 실기기 검증: edge-to-edge·FGS·스토어 업데이트 분기 (기준 0.14.22/51, 2026-12-20 추가) | 사용자 (실기기) |
 
 ## 사용자가 직접 해야 하는 일 (전부 모으면)
 
@@ -34,7 +35,7 @@
 ## 이미 확인된 것 (2026-12-20, 코드·라이브 점검)
 
 - 서버 `/health` 정상, `/auth/providers` = 이메일·카카오·구글 모두 활성.
-- 라이브 `version.json` 0.14.20/code 49, 서버 latestVersionCode 49 일치.
+- (2026-12-20 당시) 라이브 `version.json` 0.14.20/code 49 일치 확인. 현재 기준은 위 v0.14.29.
 - 스토어 자산 규격: 아이콘 512×512, 피처 그래픽 1024×500,
   스크린샷 8장 1080×1920 — 규격은 맞으나 내용은 12-19 캡처라 재촬영 권장 (`06`).
 - 버전 불일치 블로커(STORE_PREP B6)는 해소됨. 나머지 블로커는 `06` 참고.

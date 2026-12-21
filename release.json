@@ -1,0 +1,36 @@
+{
+  "_comment": "버전 단일 원본. 버전 올릴 때 여기만 고치고 node scripts/version.mjs sync 실행. downloads는 실제 업로드된 조각 메타와 일치해야 하며, 새 설치 파일을 올릴 때 total/parts/filename을 함께 갱신한다.",
+  "versionName": "0.14.29",
+  "versionCode": 57,
+  "notes": "보안과 안정성을 크게 다듬었어요. 채팅 재전송, 사진 위치정보 제거, 배터리 절약이 들어갔어요.",
+  "downloads": {
+    "/morakmorak-windows.zip": {
+      "prefix": "/win/win-part-",
+      "parts": 6,
+      "total": 125378145,
+      "type": "application/zip",
+      "filename": "UnM-0.14.29-win.zip"
+    },
+    "/UnM-Setup.exe": {
+      "prefix": "/win-exe/exe-part-",
+      "parts": 5,
+      "total": 91566752,
+      "type": "application/octet-stream",
+      "filename": "UnM-Setup-0.14.29.exe"
+    },
+    "/UnM-mac-arm64.zip": {
+      "prefix": "/mac-arm64/part-",
+      "parts": 5,
+      "total": 97250071,
+      "type": "application/zip",
+      "filename": "UnM-0.14.29-arm64-mac.zip"
+    },
+    "/UnM-mac-x64.zip": {
+      "prefix": "/mac-x64/part-",
+      "parts": 5,
+      "total": 102723748,
+      "type": "application/zip",
+      "filename": "UnM-0.14.29-mac.zip"
+    }
+  }
+}

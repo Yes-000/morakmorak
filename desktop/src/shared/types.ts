@@ -45,6 +45,19 @@ export interface DisplayInfo {
   current: boolean;
 }
 
+/**
+ * 가입 필수 동의 문서 버전(terms.html·privacy.html 시행일).
+ * 서버 lib/config.js와 같아야 하며, 선택 동의(통계/공유)와 분리한다.
+ */
+export const TERMS_VERSION = '2026-12-21';
+export const PRIVACY_VERSION = '2026-12-21';
+export interface RequiredConsent {
+  termsAgreed: boolean;
+  privacyAgreed: boolean;
+  termsVersion: string;
+  privacyVersion: string;
+}
+
 /** 앱 안 소셜 로그인 창 결과. 성공하면 1회용 교환 코드만 돌아온다. */
 export interface SocialLoginResult {
   code?: string;
@@ -91,7 +104,10 @@ export interface MorakBridge {
    * 소셜 로그인을 외부 브라우저가 아니라 앱 안 로그인 창에서 진행한다.
    * 완료되면 1회용 교환 코드를 돌려주고, 렌더러가 세션으로 바꾼다.
    */
-  openSocialLogin(provider: 'kakao' | 'google'): Promise<SocialLoginResult>;
+  openSocialLogin(
+    provider: 'kakao' | 'google',
+    consent?: RequiredConsent,
+  ): Promise<SocialLoginResult>;
 }
 
 declare global {

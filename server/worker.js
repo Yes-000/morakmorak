@@ -26,6 +26,11 @@
 //   숨긴다(삭제 아님). 첨부 다운로드도 404. 차단을 풀면 보관 기간 안의
 //   이벤트는 다시 보인다. 이미 기기에 저장된 로컬 채팅 기록은 클라이언트
 //   정책 영역이라 서버가 지우지 않는다.
+// - 가입 필수 동의(이용약관·개인정보처리방침)는 체크 없이는 계정을 만들지
+//   않고, 버전·동의 일시·가입 경로를 user_consents에 기록한다. 소셜도
+//   시작 화면 체크를 oauth_states로 전파해 신규 가입 때만 검사·기록하며,
+//   기존 사용자의 로그인에는 소급 동의를 강제하지 않는다. 선택 동의
+//   (통계/개수·활동 공유)는 필수 동의와 분리해 유지한다.
 // - 개수 기록은 기본 비공개. 친구별 share_grants 동의가 있을 때만 조회 가능.
 //   공유를 끄면 즉시 차단된다(조회 시점에 검사).
 // - 캐릭터 위치/드래그는 서버로 보내지 않는다(로컬 전용).
@@ -141,6 +146,8 @@ import {
   allowedOrigins,
   allowedRedirects,
   ACTIVITY_DETAIL_NOTICE,
+  TERMS_VERSION,
+  PRIVACY_VERSION,
 } from './lib/config.js';
 import {
   enc,
@@ -432,6 +439,25 @@ function customCharacterFromRow(row) {
 const AUTH_PROVIDERS = new Set(['kakao', 'google', 'email']);
 function normalizeAuthProvider(v) {
   return AUTH_PROVIDERS.has(v) ? v : null;
+}
+// 가입 필수 동의: 클라이언트가 화면에서 체크한 문서 버전을 그대로 보내고,
+// 서버 현재 버전과 정확히 같을 때만 가입을 허용한다(낡은 화면의 동의로
+// 새 약관에 동의한 것으로 기록하지 않는다).
+const SIGNUP_PLATFORMS = new Set(['web', 'desktop', 'android']);
+function normalizeSignupPlatform(v) {
+  return SIGNUP_PLATFORMS.has(v) ? v : null;
+}
+function hasRequiredConsent(termsVersion, privacyVersion) {
+  return termsVersion === TERMS_VERSION && privacyVersion === PRIVACY_VERSION;
+}
+async function recordRequiredConsent(db, userId, source, platform, agreedAt = Date.now()) {
+  await db.prepare(
+    `INSERT INTO user_consents
+       (user_id, terms_version, privacy_version, agreed_at, signup_source, signup_platform)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, terms_version, privacy_version) DO NOTHING`)
+    .bind(userId, TERMS_VERSION, PRIVACY_VERSION, agreedAt, source,
+      normalizeSignupPlatform(platform)).run();
 }
 // 로그인 수단 결정: 세션에 기록된 provider가 우선이고, 구 세션(provider
 // NULL)은 비밀번호가 있으면 'email', 없고 소셜 identity가 있으면 그
@@ -1109,6 +1135,7 @@ async function deleteUserExplicit(db, userId) {
   await del('DELETE FROM backups WHERE user_id = ?', userId);
   await del('DELETE FROM email_tokens WHERE user_id = ?', userId);
   await del('DELETE FROM exchange_codes WHERE user_id = ?', userId);
+  await del('DELETE FROM user_consents WHERE user_id = ?', userId);
   await del('DELETE FROM identities WHERE user_id = ?', userId);
   await del('DELETE FROM sessions WHERE user_id = ?', userId);
   await del('DELETE FROM users WHERE id = ?', userId);
@@ -1213,6 +1240,17 @@ async function oauthStart(request, env, provider, origin) {
   if (!deviceChallenge && env.OAUTH_REQUIRE_DEVICE_CHALLENGE === '1') {
     return fail(400, 'code_challenge_required', origin);
   }
+  // 가입 필수 동의: 시작 화면에서 두 항목을 모두 체크한 클라이언트만
+  // 버전을 실어 보낸다. 여기서는 형식만 보고 state에 보관하며, 실제
+  // 검사·기록은 콜백에서 신규 가입인 경우에만 한다(기존 사용자의
+  // 로그인은 동의가 없어도 막지 않는다).
+  const consentTermsVersion = url.searchParams.get('consent_terms_version');
+  const consentPrivacyVersion = url.searchParams.get('consent_privacy_version');
+  const versionOk = (v) => v === null || /^[0-9A-Za-z._-]{1,32}$/.test(v);
+  if (!versionOk(consentTermsVersion) || !versionOk(consentPrivacyVersion)) {
+    return fail(400, 'bad_consent_version', origin);
+  }
+  const signupPlatform = normalizeSignupPlatform(url.searchParams.get('platform'));
   const state = randomToken(24);
   const callback = new URL(request.url).origin + `/auth/oauth/${provider}/callback`;
   let verifier = null;
@@ -1230,8 +1268,12 @@ async function oauthStart(request, env, provider, origin) {
     params.set('code_challenge_method', 'S256');
   }
   await env.DB.prepare(
-    'INSERT INTO oauth_states (state_hash, provider, redirect_uri, code_verifier, device_code_challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    `INSERT INTO oauth_states
+       (state_hash, provider, redirect_uri, code_verifier, device_code_challenge,
+        consent_terms_version, consent_privacy_version, signup_platform, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(await sha256Hex(state), provider, redirect, verifier, deviceChallenge,
+      consentTermsVersion, consentPrivacyVersion, signupPlatform,
       Date.now() + OAUTH_STATE_TTL_MS).run();
   return Response.redirect(cfg.authUrl + '?' + params.toString(), 302);
 }
@@ -1256,7 +1298,9 @@ async function oauthCallback(request, env, provider, origin) {
   if (!state || (code && code.length > 500)) return oauthFail(null, provider, 'bad_request', {}, env);
   const stateHash = await sha256Hex(state);
   const saved = await env.DB.prepare(
-    'SELECT redirect_uri, code_verifier, device_code_challenge, expires_at FROM oauth_states WHERE state_hash = ? AND provider = ?')
+    `SELECT redirect_uri, code_verifier, device_code_challenge,
+       consent_terms_version, consent_privacy_version, signup_platform, expires_at
+     FROM oauth_states WHERE state_hash = ? AND provider = ?`)
     .bind(stateHash, provider).first();
   if (saved) await env.DB.prepare('DELETE FROM oauth_states WHERE state_hash = ?').bind(stateHash).run();
   if (!saved || saved.expires_at < Date.now()) return oauthFail(saved?.redirect_uri, provider, 'bad_state', {}, env);
@@ -1321,15 +1365,24 @@ async function oauthCallback(request, env, provider, origin) {
     .bind(provider, providerUserId).first();
   let userId;
   if (identity) {
+    // 기존 계정 로그인: 필수 동의를 소급 강제하지 않고 기록도 새로 만들지 않는다.
     userId = identity.user_id;
   } else {
+    // 최초 소셜 가입: 시작 화면에서 체크한 동의가 현재 버전과 같을 때만
+    // 계정을 만든다. 체크 UI 없는 구버전 클라이언트의 신규 가입은
+    // signup_consent_required로 돌려보내고 계정을 만들지 않는다.
+    if (!hasRequiredConsent(saved.consent_terms_version, saved.consent_privacy_version)) {
+      return oauthFail(saved.redirect_uri, provider, 'signup_consent_required', {}, env);
+    }
     userId = crypto.randomUUID();
+    const now = Date.now();
     await db.prepare(
       'INSERT INTO users (id, email, pw_hash, display_name, friend_code, activity_detail_default_v2, created_at) VALUES (?, NULL, NULL, ?, ?, 1, ?)')
-      .bind(userId, nickname, await newFriendCode(db), Date.now()).run();
+      .bind(userId, nickname, await newFriendCode(db), now).run();
     await db.prepare(
       'INSERT INTO identities (provider, provider_user_id, user_id) VALUES (?, ?, ?)')
       .bind(provider, providerUserId, userId).run();
+    await recordRequiredConsent(db, userId, provider, saved.signup_platform, now);
   }
   // 토큰을 URL에 직접 싣지 않고 1회용 교환 코드만 전달
   const exchange = randomToken(24);
@@ -1587,6 +1640,12 @@ export async function handle(request, env) {
       if (!body || !validEmail(body.email) || !validPassword(body.password) || !validName(body.name)) {
         return fail(400, 'invalid_input', origin);
       }
+      // 필수 동의 체크 없이는 가입 불가. 선택 동의(통계/공유)는 여기서 받지 않는다.
+      const consent = body.consent;
+      if (!consent || consent.termsAgreed !== true || consent.privacyAgreed !== true ||
+          !hasRequiredConsent(consent.termsVersion, consent.privacyVersion)) {
+        return fail(400, 'signup_consent_required', origin);
+      }
       const email = body.email.trim().toLowerCase();
       const exists = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
       if (exists) return fail(409, 'email_taken', origin);
@@ -1594,11 +1653,14 @@ export async function handle(request, env) {
       // 복구 코드: 메일 발송 없이 비밀번호를 재설정하는 수단. 해시만 저장하고
       // 원문은 가입 응답으로 한 번만 보여준다.
       const recoveryCode = newRecoveryCode();
+      const now = Date.now();
       await db.prepare(
         'INSERT INTO users (id, email, pw_hash, display_name, friend_code, recovery_hash, activity_detail_default_v2, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
         .bind(id, email, await hashPassword(body.password, env.PEPPER),
           cleanName(body.name), await newFriendCode(db),
-          await recoveryHash(recoveryCode, env.PEPPER), Date.now()).run();
+          await recoveryHash(recoveryCode, env.PEPPER), now).run();
+      await recordRequiredConsent(
+        db, id, 'email', request.headers.get('X-Platform'), now);
       const user = { id, email, display_name: cleanName(body.name), friend_code: null, auth_provider: 'email' };
       const saved = await db.prepare('SELECT friend_code FROM users WHERE id = ?').bind(id).first();
       user.friend_code = saved.friend_code;
@@ -1928,6 +1990,10 @@ export async function handle(request, env) {
         .bind(me.id).all();
       const grants = await db.prepare('SELECT viewer_id, enabled FROM share_grants WHERE owner_id = ?')
         .bind(me.id).all();
+      const consents = await db.prepare(
+        `SELECT terms_version, privacy_version, agreed_at, signup_source, signup_platform
+         FROM user_consents WHERE user_id = ? ORDER BY agreed_at ASC`)
+        .bind(me.id).all();
       const groups = await listMyGroups(db, me.id, env.PEPPER);
       // 첨부는 메타데이터만 내보낸다(원본 바이트 제외)
       const attachments = await db.prepare(
@@ -1951,6 +2017,7 @@ export async function handle(request, env) {
         friends: friends.results,
         counts: counts.results,
         shareGrants: grants.results,
+        consents: consents.results,
         groups,
         attachments: attachments.results.map(attachmentMeta),
         myCustomCharacters: myCharacters.results.map((r) => shapeMyCharacter(r)),

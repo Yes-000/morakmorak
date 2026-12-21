@@ -48,8 +48,10 @@ const listed = await cloudflare.request({method:'POST',
   path:'/accounts/' + accountId + '/d1/database/${D1_ID}/query',
   body:{sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"}});
 if (listed.success === false) throw new Error('table list failed: ' + JSON.stringify(listed).slice(0, 500));
+// D1 내부 테이블(_cf_KV 등)은 읽으면 SQLITE_AUTH로 막히고 복원 대상도
+// 아니므로 제외한다(2026-12-21 첫 자동 백업에서 실제로 막힌 원인).
 const tables = (listed.result?.[0]?.results ?? []).map((r) => r.name)
-  .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+  .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !name.startsWith('_cf_'));
 const dump = {};
 for (const t of tables) {
   const r = await cloudflare.request({method:'POST',
@@ -63,7 +65,14 @@ return JSON.stringify(dump);
 const out = execFileSync('/opt/hatch/bin/cloudflare',
   ['execute', '--arguments-json', JSON.stringify({ code: 'async()=>{' + code + '}' })],
   { encoding: 'utf8', timeout: 600_000, maxBuffer: 256 * 1024 * 1024 });
-const parsed = JSON.parse(out);
+// cloudflare CLI는 API 오류를 종료 코드 0 + 평문으로 낼 수 있다.
+// JSON 파싱 오류로 원인을 가리지 않고 원문 앞부분을 그대로 드러낸다
+// (덤프 데이터가 아니라 오류 메시지이므로 출력해도 된다).
+let parsed;
+try { parsed = JSON.parse(out); } catch {
+  console.error('backup failed: cloudflare CLI returned non-JSON:', out.slice(0, 500));
+  process.exit(1);
+}
 const data = JSON.parse(parsed.content[0].text);
 const { ordered, unknown } = orderTables(Object.keys(data));
 if (unknown.length > 0) {

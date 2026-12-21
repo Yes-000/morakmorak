@@ -113,9 +113,16 @@ const WEBM_SIZED_BYTES = new Uint8Array([
   ]),
 ]);
 const MATROSKA_BYTES = new Uint8Array([...webmHead('matroska'), ...WEBM_BYTES.slice(webmHead('webm').length)]);
+const CONSENT = {
+  termsAgreed: true, privacyAgreed: true,
+  termsVersion: '2026-12-21', privacyVersion: '2026-12-21',
+};
+const CONSENT_QUERY =
+  'consent_terms_version=2026-12-21&consent_privacy_version=2026-12-21&platform=web';
 async function register(env, email, name = '테스터', ip) {
   const res = await handle(req('/auth/register', {
-    method: 'POST', ip, body: { email, password: 'password-1234', name },
+    method: 'POST', ip, headers: { 'X-Platform': 'web' },
+    body: { email, password: 'password-1234', name, consent: CONSENT },
   }), env);
   return { res, json: await res.json() };
 }
@@ -145,6 +152,82 @@ test('회원가입→로그인→내 정보, 비밀번호는 해시로만 저장
   }), env);
   assert.equal(login.status, 200);
   assert.equal((await login.json()).user.authProvider, 'email');
+});
+
+test('가입 필수 동의: 체크·현재 버전 없으면 가입 불가, 동의 기록 저장', async () => {
+  const env = makeEnv();
+  const base = { email: 'consent@example.com', password: 'password-1234', name: '동의' };
+  for (const consent of [
+    undefined,
+    { ...CONSENT, termsAgreed: false },
+    { ...CONSENT, privacyAgreed: false },
+    { ...CONSENT, termsVersion: '2020-01-01' },
+    { ...CONSENT, privacyVersion: '2020-01-01' },
+  ]) {
+    const res = await handle(req('/auth/register', {
+      method: 'POST', body: { ...base, consent },
+    }), env);
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, 'signup_consent_required');
+  }
+  assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM users').get().c, 0);
+  const before = Date.now();
+  const { res, json } = await register(env, 'consent@example.com', '동의');
+  assert.equal(res.status, 201);
+  const row = env._sqlite.prepare('SELECT * FROM user_consents').get();
+  assert.equal(row.user_id, json.user.id);
+  assert.equal(row.terms_version, '2026-12-21');
+  assert.equal(row.privacy_version, '2026-12-21');
+  assert.ok(row.agreed_at >= before && row.agreed_at <= Date.now());
+  assert.equal(row.signup_source, 'email');
+  assert.equal(row.signup_platform, 'web');
+  // 선택 동의(통계)는 필수 동의와 분리돼 기본 꺼짐 그대로다.
+  assert.equal(env._sqlite.prepare('SELECT stats_consent FROM users').get().stats_consent, 0);
+  const exported = await (await handle(req('/me/export', { token: json.token }), env)).json();
+  assert.equal(exported.consents.length, 1);
+  assert.equal(exported.consents[0].signup_source, 'email');
+});
+
+test('소셜 가입 필수 동의: 신규는 체크 필요·기록, 기존 로그인은 소급 강제 없음', async () => {
+  const env = makeEnv({ KAKAO_REST_API_KEY: 'rest-key' });
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('kauth.kakao.com/oauth/token')) {
+      return Response.json({ access_token: 'kakao-access' });
+    }
+    return Response.json({ id: 987654, kakao_account: { profile: { nickname: '소셜동의' } } });
+  };
+  const runCallback = async (query) => {
+    const start = await handle(req(`/auth/oauth/kakao/start${query}`), env);
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get('Location')).searchParams.get('state');
+    return handle(req(`/auth/oauth/kakao/callback?code=auth-code&state=${state}`), env);
+  };
+  try {
+    // 체크 없이(구버전 클라이언트) 최초 가입 시도: 계정을 만들지 않는다.
+    let cb = await runCallback('');
+    assert.equal(cb.status, 302);
+    assert.ok(cb.headers.get('Location').includes('login_error=signup_consent_required'));
+    assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM users').get().c, 0);
+    // 체크하고 가입: 버전·일시·경로가 기록된다.
+    cb = await runCallback(`?${CONSENT_QUERY.replace('platform=web', 'platform=android')}`);
+    assert.equal(cb.status, 302);
+    assert.ok(cb.headers.get('Location').includes('code='));
+    const row = env._sqlite.prepare('SELECT * FROM user_consents').get();
+    assert.equal(row.terms_version, '2026-12-21');
+    assert.equal(row.privacy_version, '2026-12-21');
+    assert.ok(row.agreed_at > 0);
+    assert.equal(row.signup_source, 'kakao');
+    assert.equal(row.signup_platform, 'android');
+    // 기존 계정 재로그인은 동의 파라미터가 없어도 되고 기록이 늘지 않는다.
+    cb = await runCallback('');
+    assert.equal(cb.status, 302);
+    assert.ok(cb.headers.get('Location').includes('code='));
+    assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM user_consents').get().c, 1);
+    assert.equal(env._sqlite.prepare('SELECT COUNT(*) c FROM users').get().c, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
 
 test('인증 없는 API 접근 차단', async () => {
@@ -1477,7 +1560,7 @@ test('카카오 클라이언트 시크릿: 있으면 토큰 교환에 포함, �
       [{ KAKAO_REST_API_KEY: 'rest-key' }, null],
     ]) {
       const env = makeEnv(extra);
-      const start = await handle(req('/auth/oauth/kakao/start'), env);
+      const start = await handle(req(`/auth/oauth/kakao/start?${CONSENT_QUERY}`), env);
       assert.equal(start.status, 302);
       const state = new URL(start.headers.get('Location')).searchParams.get('state');
       const cb = await handle(req(`/auth/oauth/kakao/callback?code=auth-code&state=${state}`), env);
@@ -2298,8 +2381,8 @@ test('웹 세션 쿠키: 본문에 토큰 없음, 쿠키만으로 인증, 헤더
   const env = makeEnv();
   const res = await handle(req('/auth/register', {
     method: 'POST',
-    headers: { 'X-UnM-Client': 'web', 'X-Session-Cookie': '1' },
-    body: { email: 'cookie@example.com', password: 'password-1234', name: '쿠키' },
+    headers: { 'X-UnM-Client': 'web', 'X-Session-Cookie': '1', 'X-Platform': 'web' },
+    body: { email: 'cookie@example.com', password: 'password-1234', name: '쿠키', consent: CONSENT },
   }), env);
   assert.equal(res.status, 201);
   const json = await res.json();
@@ -2834,7 +2917,7 @@ test('감사3 딥링크 교환코드 기기 바인딩: verifier 맞는 기기만
     const verifier = 'device-verifier-' + 'a'.repeat(40);
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const start = await handle(req(
-      `/auth/oauth/kakao/start?redirect=morakmorak://auth&code_challenge=${challenge}&code_challenge_method=S256`), env);
+      `/auth/oauth/kakao/start?redirect=morakmorak://auth&code_challenge=${challenge}&code_challenge_method=S256&consent_terms_version=2026-12-21&consent_privacy_version=2026-12-21&platform=android`), env);
     assert.equal(start.status, 302);
     const state = new URL(start.headers.get('Location')).searchParams.get('state');
     const cb = await handle(req(`/auth/oauth/kakao/callback?code=auth-code&state=${state}`), env);
@@ -3257,6 +3340,7 @@ test('감사14 마이그레이션 원장: 명명/체크섬/오류 분류', async
   const tables = db.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
   assert.ok(tables.includes('group_bans'));
+  assert.ok(tables.includes('user_consents'));
   assert.ok(tables.includes('schema_migrations'));
 });
 

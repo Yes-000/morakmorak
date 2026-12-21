@@ -1141,6 +1141,9 @@ kbd {
    소셜 버튼은 공식 형태(브랜드 심볼+문구)를 따른다. 이모지는 쓰지 않는다. */
 .account-form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .account-form input { width: 100%; }
+.required-consent { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 14px; }
+.required-consent label { display: flex; gap: 6px; align-items: center; min-height: 32px; }
+.required-consent .note { margin: 0; }
 .account-submit-row button { flex: 1 1 160px; min-height: 40px; font-size: 14px; }
 .account-mode-links button { flex: 1 1 120px; }
 .account-who { display: flex; flex-direction: column; gap: 1px; margin: 0; }

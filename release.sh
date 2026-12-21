@@ -34,7 +34,7 @@ dist = json.load(open("app/dist/version.json", encoding="utf-8"))
 assert pub == dist, f"version.json 불일치 public={pub} dist={dist}"
 assert dist["versionCode"] == release["versionCode"] and dist["versionName"] == release["versionName"], "release.json과 version.json 불일치"
 h = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-assert h("app/public/morakmorak.apk") == h("app/dist/morakmorak.apk") == h("android/morakmorak-debug.apk"), "APK 해시 불일치"
+assert h("app/public/morakmorak.apk") == h("app/dist/morakmorak.apk") == h("android/morakmorak-debug.apk") == dist["sha256"], "APK 해시 불일치"
 print(f"검증 통과: {release['versionName']} (versionCode {release['versionCode']}), APK 해시 일치")
 PY
 echo "릴리스 준비 완료. 배포는 별도로: python3 deploy-pages.py (배포 ID는 releases/deployments.jsonl에 기록됨)"

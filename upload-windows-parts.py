@@ -14,6 +14,8 @@ app/public/_worker.js가 다운로드 때 순서대로 이어 붙인다.
   python3 upload-windows-parts.py --mac-x64 "desktop/dist/UnM-0.14.26-mac.zip"
 
 기존 manifest 항목은 지우지 않고 병합한다(ZIP과 exe 공존).
+업로드 후 release.json의 downloads 메타(total/parts/filename)를 갱신하므로,
+이어서 `node scripts/version.mjs sync`로 _worker.js DOWNLOADS를 맞춘다.
 """
 import base64, hashlib, json, subprocess, urllib.request, pathlib, re, sys
 
@@ -21,10 +23,16 @@ MANIFEST_PATH = '/home/hatch/workspace/projects/morakmorak/windows-parts.json'
 PART_SIZE = 20 * 1024 * 1024
 
 PREFIXES = {'--exe': '/win-exe/exe-part-', '--mac-arm64': '/mac-arm64/part-',
-            '--mac-x64': '/mac-x64/part-'}
+            '--mac-x64': '/mac-x64/part-', '--win-zip': '/win/win-part-'}
+ROUTES = {'--exe': '/UnM-Setup.exe', '--mac-arm64': '/UnM-mac-arm64.zip',
+          '--mac-x64': '/UnM-mac-x64.zip', '--win-zip': '/morakmorak-windows.zip'}
+source_file = None
+source_route = None
 if len(sys.argv) >= 3 and sys.argv[1] in PREFIXES:
     prefix = PREFIXES[sys.argv[1]]
-    data = pathlib.Path(sys.argv[2]).read_bytes()
+    source_file = pathlib.Path(sys.argv[2])
+    source_route = ROUTES[sys.argv[1]]
+    data = source_file.read_bytes()
     parts = [(f'{prefix}{i:02d}', data[i * PART_SIZE:(i + 1) * PART_SIZE])
              for i in range((len(data) + PART_SIZE - 1) // PART_SIZE)]
     print(f'{sys.argv[1]} {len(data)} bytes -> {len(parts)} parts')
@@ -70,3 +78,16 @@ for name, data in parts:
     manifest[name] = h
 json.dump(manifest, open(MANIFEST_PATH, 'w'))
 print('manifest done', len(manifest), 'entries')
+# release.json downloads 메타를 실제 업로드 파일과 맞춘다.
+if source_file is not None and source_route is not None:
+    release_path = pathlib.Path(MANIFEST_PATH).with_name('release.json')
+    release = json.load(open(release_path, encoding='utf-8'))
+    entry = release.setdefault('downloads', {}).setdefault(source_route, {})
+    entry['prefix'] = prefix
+    entry['parts'] = len(parts)
+    entry['total'] = source_file.stat().st_size
+    entry['filename'] = source_file.name.replace('UnM Setup ', 'UnM-Setup-')
+    entry.setdefault('type', 'application/octet-stream' if source_route.endswith('.exe') else 'application/zip')
+    json.dump(release, open(release_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+    print('release.json downloads updated:', source_route, entry)
+    print('next: node scripts/version.mjs sync && node scripts/version.mjs check')

@@ -115,8 +115,7 @@ const classifyMigrationError = (text) => {
   return null;
 };
 {
-  const ledger = await d1Query('CREATE TABLE IF NOT EXISTS schema_migrations (
-    id TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL, note TEXT)');
+  const ledger = await d1Query('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL, note TEXT)');
   if (ledger.success === false) throw new Error('schema_migrations create failed: ' + d1ErrorText(ledger));
   const appliedRes = await d1Query('SELECT id, checksum FROM schema_migrations');
   if (appliedRes.success === false) throw new Error('schema_migrations read failed: ' + d1ErrorText(appliedRes));
@@ -195,7 +194,15 @@ try {
 } catch(e) { cron = 'ERR'; }
 return 'DEPLOYED ' + JSON.stringify({d1: d1.success, worker: up.success, subdomain: sub.success, cron});
 `;
-const out = execFileSync('/opt/hatch/bin/cloudflare',
-  ['execute', '--arguments-json', JSON.stringify({ code: 'async()=>{' + code + '}' })],
-  { encoding: 'utf8', timeout: 600_000 });
+let out;
+try {
+  out = execFileSync('/opt/hatch/bin/cloudflare',
+    ['execute', '--arguments-json', JSON.stringify({ code: 'async()=>{' + code + '}' })],
+    { encoding: 'utf8', timeout: 600_000, maxBuffer: 16 * 1024 * 1024 });
+} catch (e) {
+  // 명령행 전체(소스·시크릿 포함)를 오류로 찍지 않는다.
+  console.error('deploy failed:', String(e.stdout ?? '').slice(0, 2000), String(e.stderr ?? '').slice(0, 500));
+  process.exit(1);
+}
 console.log(out.slice(0, 2000));
+if (/isError|\"success\":false|Error:/.test(out)) process.exit(1);

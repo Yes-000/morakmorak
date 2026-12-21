@@ -77,6 +77,22 @@ const DEFS = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY (group_id, user_id)
   )`],
+  // 가입 필수 동의 기록 (schema.sql에도 같은 정의가 있어 신규 DB는 그쪽이 만든다).
+  // 기존 사용자는 행 없이 시작하며 소급 동의를 강제하지 않는다.
+  ['0038_user_consents_table', `CREATE TABLE IF NOT EXISTS user_consents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    terms_version TEXT NOT NULL,
+    privacy_version TEXT NOT NULL,
+    agreed_at INTEGER NOT NULL,
+    signup_source TEXT NOT NULL,
+    signup_platform TEXT,
+    UNIQUE (user_id, terms_version, privacy_version)
+  )`],
+  // 소셜 가입 동의는 OAuth 시작 화면 체크를 state에 실어 콜백까지 전파한다.
+  ['0039_oauth_states_consent_terms_version', 'ALTER TABLE oauth_states ADD COLUMN consent_terms_version TEXT'],
+  ['0040_oauth_states_consent_privacy_version', 'ALTER TABLE oauth_states ADD COLUMN consent_privacy_version TEXT'],
+  ['0041_oauth_states_signup_platform', 'ALTER TABLE oauth_states ADD COLUMN signup_platform TEXT'],
 ];
 
 export function migrationChecksum(sql) {

@@ -13,7 +13,7 @@ import { join } from 'node:path';
 // FK 안전 복원 순서(부모 → 자식). 여기 없는 새 테이블도 버리지 않고
 // 뒤에 이름순으로 붙이며, backup.mjs가 경고를 출력한다.
 export const TABLE_ORDER = [
-  'schema_migrations', 'users', 'identities', 'groups', 'group_members',
+  'schema_migrations', 'users', 'identities', 'user_consents', 'groups', 'group_members',
   'group_bans', 'friendships', 'share_grants', 'counts', 'blocks', 'reports',
   'shared_characters', 'my_custom_characters', 'shared_character_likes',
   'shared_character_favorites', 'shared_character_shares',

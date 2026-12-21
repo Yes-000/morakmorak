@@ -23,8 +23,8 @@ export class ErrorReporter {
     if (!this.isEnabled()) return;
     if (this.sentCount >= MAX_PER_SESSION) return;
     const at = this.now();
-    const last = this.lastSentAt.get(code) ?? 0;
-    if (at - last < MIN_INTERVAL_MS) return;
+    const last = this.lastSentAt.get(code);
+    if (last !== undefined && at - last < MIN_INTERVAL_MS) return;
     this.lastSentAt.set(code, at);
     this.sentCount += 1;
     // 보고 실패는 조용히 버린다(오류 보고가 또 오류를 만들지 않게).

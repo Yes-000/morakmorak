@@ -189,6 +189,13 @@ export function allowedRedirects(env) {
   if (localhostAllowed(env)) list.push('http://localhost:5173/auth-callback');
   return list;
 }
+// 가입 필수 동의 문서 버전. app/public/terms.html·privacy.html의 시행일과
+// 같아야 하고, 클라이언트(웹 api.ts/데스크톱 Account.tsx/Android
+// AccountLogic.kt) 상수도 함께 올려야 한다. 서버는 가입 시 이 버전과
+// 정확히 같은 동의를 보낸 경우에만 계정을 만들고 user_consents에 기록한다.
+export const TERMS_VERSION = '2026-12-21';
+export const PRIVACY_VERSION = '2026-12-21';
+
 // 세부 활동 고지 문구: 기본값은 사용자 지시로 켜짐을 유지하되, 상위 활동
 // 공유를 켜기 전에 클라이언트가 이 문구를 그대로 보여줄 수 있게 응답에 싣는다.
 export const ACTIVITY_DETAIL_NOTICE =
