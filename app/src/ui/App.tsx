@@ -47,6 +47,12 @@ import {
   type Prefs,
 } from './prefs';
 import { Friends } from './Friends';
+import {
+  loadDismissedNoticeId,
+  saveDismissedNoticeId,
+  shouldShowNotice,
+  type AppConfigNotice,
+} from '../application/appConfig';
 import { useEffectivePresence } from './presence';
 import {
   AUTH_CHANGED_EVENT,
@@ -163,7 +169,8 @@ export default function App() {
   const chatQueueRef = useRef(chatQueue);
   chatQueueRef.current = chatQueue;
   const chatFlushingRef = useRef(false);
-  const [notice, setNotice] = useState<{ title: string; body: string } | null>(null);
+  const [notice, setNotice] = useState<AppConfigNotice | null>(null);
+  const [maintenance, setMaintenance] = useState(false);
   const [pendingLink, setPendingLink] = useState<PendingLink>(parsePendingLink);
   const [reviewingOnboarding, setReviewingOnboarding] = useState(false);
   // 첫 화면에서 이메일 로그인을 고른 경우: 온보딩을 끝내지 않고 계정 탭만 연다.
@@ -419,7 +426,12 @@ export default function App() {
   // 소셜 로그인 복귀 처리.
   useEffect(() => {
     if (demo) return;
-    api.appConfig().then((cfg) => { if (cfg.notice) setNotice(cfg.notice); }).catch(() => {});
+    api.appConfig().then((cfg) => {
+      setMaintenance(cfg.maintenance === true);
+      if (shouldShowNotice(cfg, loadDismissedNoticeId(localStorage))) {
+        setNotice(cfg.notice);
+      }
+    }).catch(() => {});
     // 오류 수집(window_error/unhandledrejection/render_error)은 main.tsx가 맡는다.
     handleAuthCallback().then(({ user: u, resetPending, emailVerified }) => {
       if (u) setAuthUser(u);
@@ -1428,10 +1440,24 @@ export default function App() {
         <TabBar active={activeMainTab(screen, settingsTab)} onSelect={selectTab} />
       )}
 
-      {notice && (
+      {(notice || maintenance) && (
         <div className="toast" role="status">
-          <LineIcon name="megaphone" size={16} /> {notice.title} — {notice.body}{' '}
-          <button type="button" onClick={() => setNotice(null)}>닫기</button>
+          <LineIcon name="megaphone" size={16} />{' '}
+          {notice
+            ? `${notice.title} — ${notice.body}`
+            : '점검 중이에요. 잠시 뒤 다시 시도해 주세요. 로컬 기록은 그대로 쓸 수 있어요.'}{' '}
+          <button
+            type="button"
+            onClick={() => {
+              if (notice && !maintenance) {
+                saveDismissedNoticeId(localStorage, notice.id);
+              }
+              setNotice(null);
+              setMaintenance(false);
+            }}
+          >
+            닫기
+          </button>
         </div>
       )}
       {chatQueue.some((i) => i.status === 'failed') && (
@@ -1542,7 +1568,7 @@ function Home(props: {
         myLabel={state.profile.name.trim() || '나'}
         myColor={state.profile.cushionColor}
         myCustom={props.myCustom}
-        members={groupMembers(group.id)}
+        members={prefs.showResidents ? groupMembers(group.id) : []}
         realMembers={props.realMembers}
         onRealInteract={props.onRealInteract}
         onMyGrow={props.onMyGrow}

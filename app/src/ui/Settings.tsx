@@ -39,6 +39,8 @@ import {
   type SettingsTab,
 } from './mainFeel';
 import { copyText } from './links';
+import { CONTACT_EMAIL, contactMailto, webPlatformLabel } from './contact';
+import pkg from '../../package.json';
 import type { AppliedCustomCharacter } from '../domain/customCharacter';
 import {
   MODE_LABEL,
@@ -611,7 +613,7 @@ function ChatHistorySection(props: {
   );
 }
 
-/** 정보 카테고리: 버전·업데이트 확인·연결 상태·약관. 없는 경로는 만들지 않는다. */
+/** 정보 카테고리: 버전·업데이트 확인·연결 상태·문의하기·약관. 없는 경로는 만들지 않는다. */
 function InfoSection(props: { loggedIn: boolean }) {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [checking, setChecking] = useState(false);
@@ -673,6 +675,18 @@ function InfoSection(props: { loggedIn: boolean }) {
         label="연결 상태"
         desc={`${online ? '온라인' : '오프라인'} · ${props.loggedIn ? '로그인됨' : '로그인 안 됨'}`}
       />
+      <Block
+        icon="mail"
+        label="문의하기"
+        desc={`메일 앱으로 ${CONTACT_EMAIL}에 보내요. 앱 버전과 플랫폼이 제목에 자동으로 들어가고, 보내기 전에 지울 수 있어요.`}
+      >
+        <a
+          className="sub-btn wide info-link-btn"
+          href={contactMailto(pkg.version, webPlatformLabel(navigator))}
+        >
+          메일로 문의하기
+        </a>
+      </Block>
       <Block icon="file" label="약관" desc="개인정보와 이용 조건을 확인해요.">
         <div className="sub-row">
           <a className="sub-btn info-link-btn" href="/privacy.html" target="_blank" rel="noreferrer">
@@ -1140,7 +1154,7 @@ export function Settings(props: SettingsProps) {
                 <SliderControl
                   label="전체 캐릭터 크기"
                   value={prefs.characterScale}
-                  min={0.6}
+                  min={0.4}
                   max={1.6}
                   step={0.05}
                   format={pct}
@@ -1256,6 +1270,13 @@ export function Settings(props: SettingsProps) {
                   onChange={(darkMode) => onPrefs({ darkMode })}
                 />
               </Block>
+              <Toggle
+                icon="users"
+                label="주민 보이기"
+                desc="켜면 상주 주민도 함께 떠요. 처음에는 내 캐릭터만 보여요."
+                checked={prefs.showResidents}
+                onChange={() => onPrefs({ showResidents: !prefs.showResidents })}
+              />
               <Toggle
                 icon="volumeOff"
                 label="조용히 모드"

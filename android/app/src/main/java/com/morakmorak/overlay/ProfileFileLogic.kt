@@ -447,7 +447,7 @@ object ActivityLogic {
             .joinToString("/").takeIf { it.isNotBlank() }
         val head = when {
             share && !activity.isNullOrBlank() -> activity.trim()
-            share -> "활동 공유 중"
+            share -> "바탕화면"
             else -> "활동 비공개"
         }
         return listOfNotNull(head, groups, presenceLabel)

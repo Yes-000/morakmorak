@@ -135,13 +135,13 @@ describe('대화 기록 저장소 (morakmorak:chat:v1)', () => {
     expect(loadPrefs().throwSound).toBe(true);
   });
 
-  it('캐릭터 크기는 0.6~1.6 범위로 보정된다', () => {
+  it('캐릭터 크기는 0.4~1.6 범위로 보정된다', () => {
     store.set('morakmorak:prefs:v1', JSON.stringify({ characterScale: 9 }));
     expect(loadPrefs().characterScale).toBe(1.6);
     store.set('morakmorak:prefs:v1', JSON.stringify({ characterScale: 0.1 }));
-    expect(loadPrefs().characterScale).toBe(0.6);
+    expect(loadPrefs().characterScale).toBe(0.4);
     store.set('morakmorak:prefs:v1', JSON.stringify({ characterScale: '큼' }));
-    expect(loadPrefs().characterScale).toBe(1);
+    expect(loadPrefs().characterScale).toBe(0.6);
   });
 });
 

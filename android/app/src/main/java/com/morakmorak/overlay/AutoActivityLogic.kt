@@ -91,6 +91,10 @@ object AutoActivityLogic {
         "com.android.keyguard",
     )
 
+    /** 제외 앱일 때 보여줄 문구: 런처·시스템은 바탕화면, UnM은 앱 이름. */
+    fun excludedActivityText(packageName: String, ownPackage: String): String =
+        if (packageName == ownPackage) "UnM 하는 중" else "바탕화면"
+
     fun isExcluded(
         packageName: String,
         ownPackage: String,

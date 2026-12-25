@@ -1,7 +1,7 @@
 {
   "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
-  "notes": "보안과 안정성을 크게 다듬었어요. 채팅 재전송, 사진 위치정보 제거, 배터리 절약이 들어갔어요.",
-  "versionCode": 58,
-  "versionName": "0.14.30",
-  "sha256": "0a086d24b0d458618cbd17707848b9ab20b24ceeb7b1c27a01deafb08ca5eb80"
+  "notes": "처음에는 내 캐릭터만 떠요. 활동 공유 기본 켜짐, 지금 앱 이름 표시, 캐릭터 기본 크기 아주 작게.",
+  "versionCode": 59,
+  "versionName": "0.14.31",
+  "sha256": "6a794ed97a3857885fd7a5e2955f9fc411b3da54089174df242f78bf0945cc4c"
 }

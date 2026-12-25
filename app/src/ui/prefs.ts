@@ -56,6 +56,8 @@ export interface Prefs {
   stageOpacity: number; // 0.5..1
   awayMinutes: number; // 0 = 사용 안 함
   quietMode: boolean;
+  /** 상주 주민 표시. 처음에는 내 캐릭터만 보이도록 기본 꺼짐. */
+  showResidents: boolean;
   /** 앱 밖 알림: 탭이 뒤에 있을 때 채팅·파일·말랑공을 알린다(기본 꺼짐). */
   notifyOutside: boolean;
   /** 글자 크기 배율(설정·카드 화면). 1 / 1.125 / 1.25 중 하나. */
@@ -79,7 +81,7 @@ export const DEFAULT_PREFS: Prefs = {
   bubbleSound: true,
   throwSound: true,
   soundVolume: 0.6,
-  characterScale: 1,
+  characterScale: 0.6,
   showNameplate: true,
   bubbleDurationScale: 1,
   bubbleScale: 1,
@@ -90,6 +92,7 @@ export const DEFAULT_PREFS: Prefs = {
   stageOpacity: 1,
   awayMinutes: 5,
   quietMode: false,
+  showResidents: false,
   notifyOutside: false,
   textScale: 1,
   reduceMotion: false,
@@ -136,13 +139,14 @@ export function parsePrefs(raw: string | null): Prefs | null {
       merged.darkMode = DEFAULT_PREFS.darkMode;
     }
     merged.notifyOutside = merged.notifyOutside === true;
+    merged.showResidents = merged.showResidents === true;
     // 던지기 소리는 구버전(없음)이면 기존 소리 설정을 따라 켜짐으로 본다.
     merged.throwSound = merged.throwSound !== false;
     merged.reduceMotion = merged.reduceMotion === true;
     // 구버전/깨진 크기 값도 현재 범위(0.6~1.6)로 보정한다.
     merged.characterScale =
       typeof merged.characterScale === 'number' && Number.isFinite(merged.characterScale)
-        ? Math.min(1.6, Math.max(0.6, merged.characterScale))
+        ? Math.min(1.6, Math.max(0.4, merged.characterScale))
         : DEFAULT_PREFS.characterScale;
     return merged;
   } catch {

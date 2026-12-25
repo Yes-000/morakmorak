@@ -458,6 +458,17 @@ class MainActivity : Activity() {
         val updateBtn = Button(this).apply { text = "업데이트 확인" }
         stylePrimary(updateBtn)
         updateCard.addView(updateBtn)
+        // 문의하기: 메일 앱으로 열고 버전·플랫폼만 제목에 자동 포함한다.
+        val contactBtn = Button(this).apply {
+            text = "메일로 문의하기"
+            setOnClickListener {
+                if (!ContactLogic.openContactMail(this@MainActivity)) {
+                    toast("메일 앱을 열지 못했어요. ${ContactLogic.CONTACT_EMAIL}로 보내 주세요")
+                }
+            }
+        }
+        styleSoft(contactBtn)
+        updateCard.addView(contactBtn)
         root.addView(updateCard)
         var pendingUpdate: Updater.Info? = null
         fun startUpdate(info: Updater.Info) {
@@ -514,6 +525,54 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // 공지·점검·최소 버전(/app-config). 기존에는 Auth.appConfig가
+        // 정의만 있고 호출이 없어 강제 업데이트가 동작하지 않았다.
+        Thread {
+            val cfg = runCatching { Auth.appConfig(this@MainActivity) }.getOrNull()
+            if (cfg != null) runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                val decision = UpdatePolicy.decideUpdate(
+                    Updater.currentVersionCode(this@MainActivity),
+                    cfg.minVersionCode, cfg.latestVersionCode, cfg.latestKnown,
+                )
+                when {
+                    decision == UpdatePolicy.UpdateDecision.FORCED -> {
+                        android.app.AlertDialog.Builder(
+                            this@MainActivity, UiTheme.dialogThemeRes(),
+                        )
+                            .setTitle("업데이트가 필요해요")
+                            .setMessage(
+                                "이 버전은 더 이상 지원하지 않아요. " +
+                                    "업데이트하면 기록과 그룹은 그대로 이어져요.",
+                            )
+                            .setCancelable(false)
+                            .setPositiveButton("업데이트하기") { _, _ ->
+                                if (Updater.isStoreBuild(this@MainActivity)) {
+                                    if (!Updater.openStoreListing(this@MainActivity)) {
+                                        toast("스토어를 열지 못했어요")
+                                    }
+                                } else {
+                                    checkUpdate(auto = false)
+                                }
+                            }
+                            .show().also { wrapDialogTitle(it) }
+                    }
+                    cfg.maintenance || cfg.noticeTitle != null -> {
+                        android.app.AlertDialog.Builder(
+                            this@MainActivity, UiTheme.dialogThemeRes(),
+                        )
+                            .setTitle(cfg.noticeTitle ?: "점검 안내")
+                            .setMessage(
+                                cfg.noticeBody
+                                    ?: "점검 중이에요. 잠시 뒤 다시 시도해 주세요. " +
+                                        "로컬 기록은 그대로 쓸 수 있어요.",
+                            )
+                            .setPositiveButton("닫기", null)
+                            .show().also { wrapDialogTitle(it) }
+                    }
+                }
+            }
+        }.start()
         if (Updater.isStoreBuild(this)) {
             // 스토어 빌드: 자체 APK 업데이트 없음. 버튼은 Play 스토어로 안내한다.
             updateText.text =
@@ -1143,14 +1202,14 @@ class MainActivity : Activity() {
         root.addView(edgeRowMain)
         root.addView(mutedText("끌어서 이동 · 길게 누르면 내 화면에서만 고정", 12f))
 
-        val sizeNames = listOf("아주 작게", "작게", "보통", "크게", "아주 크게")
+        val sizeNames = listOf("가장 작게", "더 작게", "아주 작게", "작게", "보통", "크게", "아주 크게")
         val sizeLabel = TextView(this).apply {
             text = "캐릭터 크기 · ${sizeNames[Prefs.sizeLevel(this@MainActivity)]}"
             setPadding(0, dp(16), 0, 0)
         }
         root.addView(sizeLabel)
         root.addView(SeekBar(this).apply {
-            max = 4
+            max = 6
             progress = Prefs.sizeLevel(this@MainActivity)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {

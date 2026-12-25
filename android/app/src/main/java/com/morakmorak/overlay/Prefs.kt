@@ -56,9 +56,13 @@ object Prefs {
     fun opacity(ctx: Context): Int = sp(ctx).getInt("opacity", 100)
     fun setOpacity(ctx: Context, v: Int) = sp(ctx).edit().putInt("opacity", v).apply()
 
-    /** 숨긴 캐릭터 이름 집합. */
+    /** 숨긴 캐릭터 이름 집합. 처음에는 주민을 숨겨 내 캐릭터만 띄운다. */
     fun hiddenChars(ctx: Context): Set<String> =
-        sp(ctx).getStringSet("hiddenChars", emptySet()) ?: emptySet()
+        if (sp(ctx).contains("hiddenChars")) {
+            sp(ctx).getStringSet("hiddenChars", emptySet()) ?: emptySet()
+        } else {
+            NowPackage.residents.map { it.name }.toSet()
+        }
     fun setHiddenChars(ctx: Context, v: Set<String>) =
         sp(ctx).edit().putStringSet("hiddenChars", v).apply()
 
@@ -265,17 +269,24 @@ object Prefs {
      */
     fun sizeLevel(ctx: Context): Int {
         val s = sp(ctx)
-        return if (s.contains("sizeLevel")) s.getInt("sizeLevel", 2).coerceIn(0, 4)
-        else ((scale(ctx) - 2) * 2).coerceIn(0, 4)
+        if (!s.getBoolean("sizeLevelV2", false)) {
+            val old = if (s.contains("sizeLevel")) s.getInt("sizeLevel", 0).coerceIn(0, 4)
+                else if (s.contains("scale")) ((scale(ctx) - 2) * 2).coerceIn(0, 4)
+                else -2 // 신규 기본값: 예전 '아주 작게'(pixel 4)
+            val level = (old + 2).coerceIn(0, 6)
+            s.edit().putInt("sizeLevel", level).putBoolean("sizeLevelV2", true).apply()
+            return level
+        }
+        return s.getInt("sizeLevel", 2).coerceIn(0, 6)
     }
     fun setSizeLevel(ctx: Context, v: Int) {
-        val level = v.coerceIn(0, 4)
-        sp(ctx).edit().putInt("sizeLevel", level)
-            .putInt("scale", 2 + level / 2).apply()
+        val level = v.coerceIn(0, 6)
+        sp(ctx).edit().putInt("sizeLevel", level).putBoolean("sizeLevelV2", true)
+            .putInt("scale", 2 + (level - 2).coerceAtLeast(0) / 2).apply()
     }
 
-    /** 크기 단계 → 픽셀 1칸 px. 4/5/6/7/8 (예전 3단계는 4/6/8이었다). */
-    fun pixelForLevel(level: Int): Int = 4 + level.coerceIn(0, 4)
+    /** 크기 단계 → 픽셀 1칸 px. 2/3/4/5/6/7/8, 기본은 4(예전 아주 작게). */
+    fun pixelForLevel(level: Int): Int = 2 + level.coerceIn(0, 6)
 
     // ---------- 말풍선 ----------
 
@@ -344,10 +355,19 @@ object Prefs {
 
     // ---------- 활동 / 음악 공유 (상위 기본 OFF, 세부는 기본 켜짐) ----------
 
-    /** 상위 활동 공유(설정 탭 토글). 켜면 앱 이름이 기본으로 보인다. */
-    fun shareActivity(ctx: Context): Boolean = sp(ctx).getBoolean("shareActivity", false)
+    /** 상위 활동 공유. 기본 켜짐이며 기존 사용자도 한 번 켜짐으로 옮긴다. */
+    fun shareActivity(ctx: Context): Boolean {
+        val prefs = sp(ctx)
+        if (!prefs.getBoolean("shareActivityDefaultV2", false)) {
+            prefs.edit().putBoolean("shareActivity", true)
+                .putBoolean("shareActivityDefaultV2", true).apply()
+            return true
+        }
+        return prefs.getBoolean("shareActivity", true)
+    }
     fun setShareActivity(ctx: Context, v: Boolean) =
-        sp(ctx).edit().putBoolean("shareActivity", v).apply()
+        sp(ctx).edit().putBoolean("shareActivity", v)
+            .putBoolean("shareActivityDefaultV2", true).apply()
 
     /**
      * 세부 활동 보이기 눈 토글. 기본 켜짐(눈 뜸)이라 곡명 같은

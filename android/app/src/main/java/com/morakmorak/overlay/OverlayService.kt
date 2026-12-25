@@ -3278,7 +3278,7 @@ class OverlayService : Service() {
                 composed ?: if (!hasUsageAccess()) {
                     "사용정보 접근을 켜면 지금 쓰는 앱이 보여요"
                 } else {
-                    "활동 공유 중"
+                    "바탕화면"
                 },
             )
             if (!Prefs.shareActivityDetail(this) &&
@@ -5538,7 +5538,7 @@ class OverlayService : Service() {
             val activityPreview = if (Prefs.shareActivity(this@OverlayService)) {
                 AutoActivityLogic.composeActivity(
                     desiredActivityText(), desiredActivityDetail(),
-                ) ?: "활동 공유 중"
+                ) ?: "바탕화면"
             } else {
                 "활동 비공개"
             }
@@ -5612,7 +5612,7 @@ class OverlayService : Service() {
         box.addView(noteText("끌어서 이동 · 길게 누르면 내 화면에서만 고정"))
 
         // 크기 5단계 + 실제 크기 미리보기
-        val sizeNames = listOf("아주 작게", "작게", "보통", "크게", "아주 크게")
+        val sizeNames = listOf("가장 작게", "더 작게", "아주 작게", "작게", "보통", "크게", "아주 크게")
         val sizePreviewRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -5651,7 +5651,7 @@ class OverlayService : Service() {
         sizePreviewRow.addView(sizePreviewLabel)
         box.addView(
             sliderRow(
-                "캐릭터 크기", 0, 4, Prefs.sizeLevel(this),
+                "캐릭터 크기", 0, 6, Prefs.sizeLevel(this),
                 { sizeNames[it] },
             ) { v ->
                 Prefs.setSizeLevel(this, v)
@@ -6431,6 +6431,13 @@ class OverlayService : Service() {
             }
         }
         updateCard.addView(updateBtn)
+        // 문의하기: 앱 홈과 같은 자리. 메일 앱으로 열고 버전·플랫폼만
+        // 제목에 자동 포함한다.
+        updateCard.addView(overlayPillButton("메일로 문의하기", primary = false) {
+            if (!ContactLogic.openContactMail(this@OverlayService)) {
+                toastLong("메일 앱을 열지 못했어요. ${ContactLogic.CONTACT_EMAIL}로 보내 주세요")
+            }
+        })
         box.addView(updateCard)
         if (!storeBuild) checkUpdate(auto = true)
 
@@ -8221,10 +8228,14 @@ class OverlayService : Service() {
         now: Long,
     ) {
         if (AutoActivityLogic.isExcluded(latest.packageName, packageName, launcherPkgs)) {
-            if (autoActivityText != null && autoExcludedSinceAt == 0L) {
-                autoExcludedSinceAt = latest.timeMs.coerceAtMost(now)
+            autoExcludedSinceAt = 0L
+            val text = AutoActivityLogic.excludedActivityText(latest.packageName, packageName)
+            if (latest.packageName != autoActivityPkg || autoActivityText != text) {
+                autoActivityPkg = latest.packageName
+                autoActivityText = text
+                requestActivitySync()
+                activityUiRefresh?.invoke()
             }
-            expireAutoActivityIfNeeded(now)
             return
         }
         autoExcludedSinceAt = 0L
