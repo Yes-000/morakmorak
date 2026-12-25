@@ -12,6 +12,8 @@ import { copyText } from './links';
 import { validateNickname } from './stageRules';
 import { AuthProviderBadge, SocialLoginButtons } from './SocialButtons';
 import { RequiredConsent } from './RequiredConsent';
+import { Character } from './Character';
+import type { AdminSharedCharacter } from '../application/api';
 
 export type AccountAuthMode = 'login' | 'register';
 
@@ -51,7 +53,6 @@ export function AccountSection(props: Props) {
   const [resetOpen, setResetOpen] = useState(() => pendingResetToken() !== null);
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [isAdmin, setIsAdmin] = useState(false);
 
   const refreshFriends = useCallback(async () => {
     try {
@@ -63,7 +64,7 @@ export function AccountSection(props: Props) {
   // 설정 화면 상단에서 로그아웃하면 이 화면도 즉시 비로그인으로 맞춘다.
   useEffect(() => {
     const onAuthChanged = () => {
-      if (!loadToken()) { setUser(null); setIsAdmin(false); }
+      if (!loadToken()) { setUser(null); }
     };
     window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
     return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
@@ -74,7 +75,6 @@ export function AccountSection(props: Props) {
     if (loadToken()) {
       api.me().then((r) => setUser(r.user)).catch(() => setUser(null));
       refreshFriends();
-      api.adminStats().then(() => setIsAdmin(true)).catch(() => setIsAdmin(false));
     }
   }, [refreshFriends]);
 
@@ -114,7 +114,6 @@ export function AccountSection(props: Props) {
       setPassword('');
       props.showToast(isRegister ? '가입했어요. 그룹을 만들어 그룹코드를 공유해 보세요.' : '로그인했어요.');
       refreshFriends();
-      api.adminStats().then(() => setIsAdmin(true)).catch(() => setIsAdmin(false));
     } catch (e) {
       props.showToast(errorMessage(e));
     } finally {
@@ -130,7 +129,6 @@ export function AccountSection(props: Props) {
     await api.logout();
     window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
     setUser(null);
-    setIsAdmin(false);
     props.showToast('로그아웃했어요.');
   };
 
@@ -144,8 +142,7 @@ export function AccountSection(props: Props) {
       clearPendingResetToken();
       clearAuth();
       setUser(null);
-      setIsAdmin(false);
-      setNewPassword('');
+        setNewPassword('');
       setRecoveryCode(r.recoveryCode);
       setResetOpen(false);
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
@@ -474,12 +471,12 @@ export function AccountSection(props: Props) {
           <a href="/terms.html" target="_blank" rel="noreferrer">이용약관</a>
         </p>
       </div>
-      {isAdmin && <AdminSection showToast={props.showToast} />}
+      {/* 관리자 화면은 앱 안에 표시하지 않는다. 권한 있는 계정만 /admin으로 본다. */}
       {/* 계정 삭제는 계정 화면 맨 아래에 둔다. */}
       <div className="card settings-card account-delete-card">
         <span className="cell-label">계정 삭제</span>
         <DeleteAccount user={user} showToast={props.showToast}
-          onDeleted={() => { setUser(null); setIsAdmin(false); }} />
+          onDeleted={() => { setUser(null); }} />
       </div>
     </>
   );
@@ -530,11 +527,12 @@ function DeleteAccount(props: {
   );
 }
 
-function AdminSection(props: { showToast: (msg: string) => void }) {
+export function AdminSection(props: { showToast: (msg: string) => void }) {
   const [stats, setStats] = useState<Record<string, unknown> | null>(null);
   const [users, setUsers] = useState<Record<string, unknown>[]>([]);
   const [reports, setReports] = useState<Record<string, unknown>[]>([]);
   const [audit, setAudit] = useState<Record<string, unknown>[]>([]);
+  const [pending, setPending] = useState<AdminSharedCharacter[]>([]);
 
   const refresh = useCallback(async () => {
     try {
@@ -542,6 +540,8 @@ function AdminSection(props: { showToast: (msg: string) => void }) {
         api.adminStats(), api.adminUsers(), api.adminReports(), api.adminAudit(),
       ]);
       setStats(s); setUsers(u.users ?? []); setReports(r.reports ?? []); setAudit(a.audit ?? []);
+      const q = await api.adminSharedCharacters('pending_review');
+      setPending(q.characters ?? []);
     } catch (e) { props.showToast(errorMessage(e)); }
   }, [props]);
 
@@ -576,6 +576,30 @@ function AdminSection(props: { showToast: (msg: string) => void }) {
           <p className="hint block">{String(stats.note ?? '')}</p>
         </div>
       )}
+      <h4>캐릭터 심사 대기 ({pending.length})</h4>
+      {pending.length === 0 && <p className="hint block">심사 대기 중인 캐릭터가 없어요.</p>}
+      {pending.map((c) => (
+        <div key={c.id} className="friend-row">
+          <Character label={c.name} size={56} custom={{name:c.name,size:c.size,palette:c.palette,pixels:c.pixels}} bare swirl={false} />
+          <span>
+            {c.name} · 만든 사람 {c.author?.name ?? '-'} ·{' '}
+            {new Date(c.createdAt).toLocaleString()}
+            {c.aiVerdict ? ` · AI ${c.aiVerdict}${c.aiReason ? `: ${c.aiReason}` : ''}` : ''}
+            {Number(c.openReportCount) > 0 ? ` · 신고 ${c.openReportCount}건` : ''}
+          </span>
+          <button type="button" className="sub-btn"
+            onClick={async () => {
+              try { await api.adminCharacterAction(c.id, 'approve'); props.showToast('승인했어요. 공유 탭에 공개돼요.'); refresh(); }
+              catch (e) { props.showToast(errorMessage(e)); }
+            }}>승인</button>
+          <button type="button" className="sub-btn danger"
+            onClick={async () => {
+              if (!window.confirm(`'${c.name}' 캐릭터를 거절할까요?`)) return;
+              try { await api.adminCharacterAction(c.id, 'reject'); props.showToast('거절했어요.'); refresh(); }
+              catch (e) { props.showToast(errorMessage(e)); }
+            }}>거절</button>
+        </div>
+      ))}
       <NoticeForm showToast={props.showToast} />
       <h4>회원</h4>
       {users.map((u) => (

@@ -89,6 +89,10 @@ export default {
       })();
       return new Response(readable, { headers: downloadHeaders(dl) });
     }
+    // 별도 관리자 화면: SPA 셸을 주고 클라이언트가 /admin을 렌더링한다.
+    if (url.pathname === '/admin') {
+      return env.ASSETS.fetch(new URL('/', url.origin));
+    }
     return env.ASSETS.fetch(request);
   },
 };

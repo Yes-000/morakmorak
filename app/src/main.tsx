@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './ui/App';
+import AdminPage from './ui/AdminPage';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 import { api, loadToken } from './application/api';
 import { ErrorReporter, installErrorReporting } from './application/errorReport';
@@ -16,7 +17,7 @@ installErrorReporting(errorReporter);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary onError={() => errorReporter.send('render_error')}>
-      <App />
+      {window.location.pathname === '/admin' ? <AdminPage /> : <App />}
     </ErrorBoundary>
   </StrictMode>,
 );

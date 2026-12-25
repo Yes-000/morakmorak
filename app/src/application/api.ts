@@ -22,6 +22,12 @@ export type {
   SharedCharacter,
 };
 
+export interface AdminSharedCharacter extends SharedCharacter {
+  openReportCount?: number;
+  aiVerdict?: string | null;
+  aiReason?: string | null;
+}
+
 const BASE = '/api';
 const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';
 const TOKEN_KEY = 'morakmorak:auth-token'; // 구버전 마이그레이션 전용
@@ -55,7 +61,7 @@ export type AuthProvider = 'kakao' | 'google' | 'email';
  * 선택 동의(통계/공유)와는 분리한다.
  */
 export const TERMS_VERSION = '2026-12-21';
-export const PRIVACY_VERSION = '2026-12-21';
+export const PRIVACY_VERSION = '2026-12-22';
 export interface RequiredConsent {
   termsAgreed: boolean;
   privacyAgreed: boolean;
@@ -444,6 +450,7 @@ export const api = {
     }),
   appConfig: () => call<{
     minVersionCode: number; latestVersionCode: number;
+    latestVersionKnown?: boolean; maintenance?: boolean;
     notice: { id: number; title: string; body: string } | null;
   }>('/app-config'),
   block: (targetId: string) => call('/blocks', { method: 'POST', body: { targetId } }),
@@ -762,6 +769,12 @@ export const api = {
   adminAction: (id: string, action: 'suspend' | 'unsuspend' | 'delete') =>
     call(`/admin/users/${id}/${action}`, { method: 'POST', body: {} }),
   adminResolveReport: (id: number) => call(`/admin/reports/${id}/resolve`, { method: 'POST', body: {} }),
+  adminSharedCharacters: (status = 'pending_review') =>
+    call<{ characters: AdminSharedCharacter[]; total: number }>(
+      `/admin/shared-characters?status=${encodeURIComponent(status)}&limit=50`),
+  adminCharacterAction: (id: string, action: 'approve' | 'reject' | 'hide' | 'unhide') =>
+    call(`/admin/shared-characters/${encodeURIComponent(id)}/${action}`,
+      { method: 'POST', body: {} }),
 };
 
 /**
