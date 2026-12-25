@@ -1,5 +1,5 @@
 // 계정 탭: 로그인/회원가입/소셜 로그인, 기존 친구 관리, 개수 공유 동의,
-// 통계 동의, 내보내기/삭제, 관리자 섹션(관리자 계정일 때만 표시).
+// 통계 동의, 내보내기/삭제. 관리자 화면은 앱 안에 두지 않고 /admin에서만 본다.
 // 로그인 없이도 앱은 쓸 수 있고, 친구 동기화만 로그인이 필요하다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -12,8 +12,6 @@ import { copyText } from './links';
 import { validateNickname } from './stageRules';
 import { AuthProviderBadge, SocialLoginButtons } from './SocialButtons';
 import { RequiredConsent } from './RequiredConsent';
-import { Character } from './Character';
-import type { AdminSharedCharacter } from '../application/api';
 
 export type AccountAuthMode = 'login' | 'register';
 
@@ -527,153 +525,3 @@ function DeleteAccount(props: {
   );
 }
 
-export function AdminSection(props: { showToast: (msg: string) => void }) {
-  const [stats, setStats] = useState<Record<string, unknown> | null>(null);
-  const [users, setUsers] = useState<Record<string, unknown>[]>([]);
-  const [reports, setReports] = useState<Record<string, unknown>[]>([]);
-  const [audit, setAudit] = useState<Record<string, unknown>[]>([]);
-  const [pending, setPending] = useState<AdminSharedCharacter[]>([]);
-
-  const refresh = useCallback(async () => {
-    try {
-      const [s, u, r, a] = await Promise.all([
-        api.adminStats(), api.adminUsers(), api.adminReports(), api.adminAudit(),
-      ]);
-      setStats(s); setUsers(u.users ?? []); setReports(r.reports ?? []); setAudit(a.audit ?? []);
-      const q = await api.adminSharedCharacters('pending_review');
-      setPending(q.characters ?? []);
-    } catch (e) { props.showToast(errorMessage(e)); }
-  }, [props]);
-
-  useEffect(() => { refresh(); }, [refresh]);
-
-  const fmt = (v: unknown) => (v === null || v === undefined ? '숨김(5명 미만)' : String(v));
-  const list = (v: unknown, key: string) =>
-    Array.isArray(v)
-      ? v.map((r) => `${(r as Record<string, unknown>)[key]}: ${fmt((r as Record<string, unknown>).count ?? (r as Record<string, unknown>).total)}`).join(' · ') || '없음'
-      : '없음';
-
-  return (
-    <div className="card settings-card">
-      <h3>관리자</h3>
-      <p className="hint block">
-        집계 통계와 최소 메타데이터만 보여요. 회원의 개수 기록·채팅 내용은
-        관리자도 볼 수 없어요.
-      </p>
-      {stats && (
-        <div className="admin-stats">
-          <p><strong>핵심 지표</strong> 기록 지속: {stats.recordStreak
-            ? `평균 ${String((stats.recordStreak as Record<string, unknown>).avgRecordedDays)}일`
-            : '숨김(5명 미만)'} · 페이스메이커 OFF 비율: {stats.paceToggle
-            ? String((stats.paceToggle as Record<string, unknown>).offRatio)
-            : '숨김(5명 미만)'}</p>
-          <p>전체 가입자 {fmt(stats.totalUsers)} · DAU {fmt(stats.dau)} · WAU {fmt(stats.wau)} · MAU {fmt(stats.mau)}</p>
-          <p>재방문율 D1 {fmt(stats.retentionD1)} · D7 {fmt(stats.retentionD7)} · D14 {fmt(stats.retentionD14)}</p>
-          <p>모드 분포: {list(stats.modeDistribution, 'mode')}</p>
-          <p>플랫폼: {list(stats.platformDistribution, 'platform')}</p>
-          <p>버전: {list(stats.versionDistribution, 'version')}</p>
-          <p>기능 사용(7일): {list(stats.featureUsage7d, 'name')}</p>
-          <p className="hint block">{String(stats.note ?? '')}</p>
-        </div>
-      )}
-      <h4>캐릭터 심사 대기 ({pending.length})</h4>
-      {pending.length === 0 && <p className="hint block">심사 대기 중인 캐릭터가 없어요.</p>}
-      {pending.map((c) => (
-        <div key={c.id} className="friend-row">
-          <Character label={c.name} size={56} custom={{name:c.name,size:c.size,palette:c.palette,pixels:c.pixels}} bare swirl={false} />
-          <span>
-            {c.name} · 만든 사람 {c.author?.name ?? '-'} ·{' '}
-            {new Date(c.createdAt).toLocaleString()}
-            {c.aiVerdict ? ` · AI ${c.aiVerdict}${c.aiReason ? `: ${c.aiReason}` : ''}` : ''}
-            {Number(c.openReportCount) > 0 ? ` · 신고 ${c.openReportCount}건` : ''}
-          </span>
-          <button type="button" className="sub-btn"
-            onClick={async () => {
-              try { await api.adminCharacterAction(c.id, 'approve'); props.showToast('승인했어요. 공유 탭에 공개돼요.'); refresh(); }
-              catch (e) { props.showToast(errorMessage(e)); }
-            }}>승인</button>
-          <button type="button" className="sub-btn danger"
-            onClick={async () => {
-              if (!window.confirm(`'${c.name}' 캐릭터를 거절할까요?`)) return;
-              try { await api.adminCharacterAction(c.id, 'reject'); props.showToast('거절했어요.'); refresh(); }
-              catch (e) { props.showToast(errorMessage(e)); }
-            }}>거절</button>
-        </div>
-      ))}
-      <NoticeForm showToast={props.showToast} />
-      <h4>회원</h4>
-      {users.map((u) => (
-        <div key={String(u.id)} className="friend-row">
-          <span>
-            {String(u.display_name)} · {String(u.email ?? u.providers ?? '소셜')} ·{' '}
-            {new Date(Number(u.created_at)).toLocaleDateString()} · {String(u.status)}
-            {Number(u.open_reports) > 0 ? ` · 신고 ${String(u.open_reports)}건` : ''}
-          </span>
-          {u.status === 'suspended' ? (
-            <button type="button" className="sub-btn"
-              onClick={async () => { await api.adminAction(String(u.id), 'unsuspend'); refresh(); }}>
-              정지 해제
-            </button>
-          ) : (
-            <button type="button" className="sub-btn"
-              onClick={async () => { await api.adminAction(String(u.id), 'suspend'); refresh(); }}>
-              정지
-            </button>
-          )}
-          <button type="button" className="sub-btn"
-            onClick={async () => {
-              if (window.confirm('이 계정을 삭제할까요?')) {
-                await api.adminAction(String(u.id), 'delete'); refresh();
-              }
-            }}>
-            삭제
-          </button>
-        </div>
-      ))}
-      <h4>신고</h4>
-      {reports.length === 0 && <p className="hint block">신고가 없어요.</p>}
-      {reports.map((r) => (
-        <div key={String(r.id)} className="friend-row">
-          <span>{String(r.reporter_name)} → {String(r.target_name)}: {String(r.reason)} ({String(r.status)})</span>
-          {r.status === 'open' && (
-            <button type="button" className="sub-btn"
-              onClick={async () => { await api.adminResolveReport(Number(r.id)); refresh(); }}>
-              처리 완료
-            </button>
-          )}
-        </div>
-      ))}
-      <h4>감사 로그</h4>
-      {audit.slice(0, 20).map((a) => (
-        <p key={String(a.id)} className="hint block">
-          {new Date(Number(a.created_at)).toLocaleString()} · {String(a.action)} · 대상 {String(a.target_id ?? '-')}
-        </p>
-      ))}
-    </div>
-  );
-}
-
-
-function NoticeForm(props: { showToast: (msg: string) => void }) {
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  return (
-    <div>
-      <h4>공지 등록</h4>
-      <input className="text-input" placeholder="공지 제목" value={title} maxLength={100}
-        onChange={(e) => setTitle(e.target.value)} />
-      <input className="text-input" placeholder="공지 내용" value={body} maxLength={1000}
-        onChange={(e) => setBody(e.target.value)} />
-      <button type="button" className="sub-btn"
-        onClick={async () => {
-          try {
-            await api.adminCreateNotice(title.trim(), body.trim());
-            props.showToast('공지를 등록했어요.');
-            setTitle(''); setBody('');
-          } catch (e) { props.showToast(errorMessage(e)); }
-        }}>
-        공지 등록
-      </button>
-    </div>
-  );
-}

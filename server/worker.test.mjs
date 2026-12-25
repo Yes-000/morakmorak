@@ -115,10 +115,10 @@ const WEBM_SIZED_BYTES = new Uint8Array([
 const MATROSKA_BYTES = new Uint8Array([...webmHead('matroska'), ...WEBM_BYTES.slice(webmHead('webm').length)]);
 const CONSENT = {
   termsAgreed: true, privacyAgreed: true,
-  termsVersion: '2026-12-21', privacyVersion: '2026-12-21',
+  termsVersion: '2026-12-21', privacyVersion: '2026-12-22',
 };
 const CONSENT_QUERY =
-  'consent_terms_version=2026-12-21&consent_privacy_version=2026-12-21&platform=web';
+  'consent_terms_version=2026-12-21&consent_privacy_version=2026-12-22&platform=web';
 async function register(env, email, name = '테스터', ip) {
   const res = await handle(req('/auth/register', {
     method: 'POST', ip, headers: { 'X-Platform': 'web' },
@@ -177,7 +177,7 @@ test('가입 필수 동의: 체크·현재 버전 없으면 가입 불가, 동�
   const row = env._sqlite.prepare('SELECT * FROM user_consents').get();
   assert.equal(row.user_id, json.user.id);
   assert.equal(row.terms_version, '2026-12-21');
-  assert.equal(row.privacy_version, '2026-12-21');
+  assert.equal(row.privacy_version, '2026-12-22');
   assert.ok(row.agreed_at >= before && row.agreed_at <= Date.now());
   assert.equal(row.signup_source, 'email');
   assert.equal(row.signup_platform, 'web');
@@ -215,7 +215,7 @@ test('소셜 가입 필수 동의: 신규는 체크 필요·기록, 기존 로�
     assert.ok(cb.headers.get('Location').includes('code='));
     const row = env._sqlite.prepare('SELECT * FROM user_consents').get();
     assert.equal(row.terms_version, '2026-12-21');
-    assert.equal(row.privacy_version, '2026-12-21');
+    assert.equal(row.privacy_version, '2026-12-22');
     assert.ok(row.agreed_at > 0);
     assert.equal(row.signup_source, 'kakao');
     assert.equal(row.signup_platform, 'android');
@@ -2192,6 +2192,9 @@ test('신고 누적 5명 자동 숨김, 관리자 해제 시 카운트 리셋', 
   for (let i = 0; i < 5; i++) {
     reporters.push((await register(env, `r${i}@example.com`)).json);
   }
+  // 자동 숨김은 가입 24시간 지난 신고자만 센다(담합 방지). 기존 계정으로 만든다.
+  env._sqlite.prepare('UPDATE users SET created_at = ? WHERE email LIKE ?')
+    .run(Date.now() - 48 * 3600_000, 'r%@example.com');
   for (let i = 0; i < 4; i++) {
     res = await handle(req(`/shared-characters/${id}/report`, {
       method: 'POST', token: reporters[i].token, body: { reason: '부적절해요' },
@@ -2917,7 +2920,7 @@ test('감사3 딥링크 교환코드 기기 바인딩: verifier 맞는 기기만
     const verifier = 'device-verifier-' + 'a'.repeat(40);
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const start = await handle(req(
-      `/auth/oauth/kakao/start?redirect=morakmorak://auth&code_challenge=${challenge}&code_challenge_method=S256&consent_terms_version=2026-12-21&consent_privacy_version=2026-12-21&platform=android`), env);
+      `/auth/oauth/kakao/start?redirect=morakmorak://auth&code_challenge=${challenge}&code_challenge_method=S256&consent_terms_version=2026-12-21&consent_privacy_version=2026-12-22&platform=android`), env);
     assert.equal(start.status, 302);
     const state = new URL(start.headers.get('Location')).searchParams.get('state');
     const cb = await handle(req(`/auth/oauth/kakao/callback?code=auth-code&state=${state}`), env);
@@ -3356,4 +3359,403 @@ test('감사15 LATEST_VERSION_CODE 없으면 0+known false', async () => {
   assert.equal(cfg.latestVersionCode, 52);
   assert.equal(cfg.latestVersionKnown, true);
   assert.equal(cfg.minVersionCode, 40);
+});
+
+
+test('담합 방지: 본인 좋아요 차단·랭킹 제외, 신규 계정 신고만으로는 자동 숨김 없음', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const author = (await register(env, 'author2@example.com', '작가둘')).json;
+  const shared = await shareCharacter(env, author, pixelCharacter('담합대상', 10));
+  const id = shared.json.character.id;
+  await approveCharacter(env, admin, id);
+  // 본인 좋아요는 400
+  let res = await handle(req(`/shared-characters/${id}/like`, {
+    method: 'POST', token: author.token, body: {},
+  }), env);
+  assert.equal(res.status, 400);
+  // 과거에 쌓인 본인 좋아요 행이 있어도 랭킹 카운트에서 제외
+  env._sqlite.prepare(
+    'INSERT INTO shared_character_likes (character_id, user_id, created_at) VALUES (?, ?, ?)')
+    .run(id, author.user.id, Date.now());
+  res = await handle(req('/shared-characters?sort=likes', { token: author.token }), env);
+  assert.equal((await res.json()).characters[0].likeCount, 0);
+  // 갓 만든 계정 5개 신고: 기록은 되지만 자동 숨김은 안 된다
+  for (let i = 0; i < 5; i++) {
+    const r = (await register(env, `brigade${i}@example.com`)).json;
+    res = await handle(req(`/shared-characters/${id}/report`, {
+      method: 'POST', token: r.token, body: { reason: '신고' },
+    }), env);
+    assert.deepEqual(await res.json(), { ok: true, hidden: false });
+  }
+  res = await handle(req('/shared-characters', { token: author.token }), env);
+  assert.equal((await res.json()).characters.length, 1);
+  // 관리자 큐에는 신고 수가 보인다
+  res = await handle(req('/me/shared-characters', { token: author.token }), env);
+  assert.equal((await res.json()).characters[0].openReportCount, 5);
+});
+
+test('app-config 점검 모드 플래그', async () => {
+  const env = makeEnv({ MAINTENANCE_MODE: '1', MIN_VERSION_CODE: '58', LATEST_VERSION_CODE: '58' });
+  const res = await handle(req('/app-config'), env);
+  const cfg = await res.json();
+  assert.equal(cfg.maintenance, true);
+  assert.equal(cfg.minVersionCode, 58);
+  const env2 = makeEnv();
+  const cfg2 = await (await handle(req('/app-config'), env2)).json();
+  assert.equal(cfg2.maintenance, false);
+});
+
+test('어드민 확장: overview/사용자 검색·상세/신고 필터/감사 검색/usage/stats 기간', async () => {
+  const env = makeEnv({ MAINTENANCE_MODE: '1', MIN_VERSION_CODE: '58', LATEST_VERSION_CODE: '60' });
+  const admin = await makeAdmin(env);
+  const target = (await register(env, 'target@example.com', '대상유저')).json;
+  const reporter = (await register(env, 'reporter@example.com', '신고자')).json;
+  const created = (await createGroup(env, target, '운영그룹')).json;
+  const groupId = created.group.id;
+  assert.equal((await joinGroup(env, reporter, created.inviteCode)).res.status, 201);
+  const shared = await shareCharacter(env, target, pixelCharacter('대상캐릭', 10));
+  assert.equal(shared.res.status, 201);
+  let res = await handle(req('/reports', {
+    method: 'POST', token: reporter.token, body: { targetId: target.user.id, reason: '욕설' },
+  }), env);
+  assert.equal(res.status, 201);
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const oldDate = new Date(now - 20 * 86400_000).toISOString().slice(0, 10);
+  const ins = (sql, ...p) => env._sqlite.prepare(sql).run(...p);
+  ins("INSERT INTO reports (reporter_id, target_id, reason, status, created_at) VALUES (?, ?, '과거 신고', 'resolved', ?)",
+    admin.user.id, target.user.id, now - 1000);
+  // 채팅 본문/감연 개수는 관리자 응답 어디에도 나오면 안 된다
+  ins("INSERT INTO events (from_id, to_id, type, body, group_id, created_at) VALUES (?, ?, 'chat', '비밀채팅', ?, ?)",
+    target.user.id, reporter.user.id, groupId, now);
+  ins('INSERT INTO counts (owner_id, date, count, updated_at) VALUES (?, ?, 42, ?)', target.user.id, today, now);
+  ins('INSERT INTO error_daily (date, code, total) VALUES (?, ?, 3)', today, 'boom');
+  ins('INSERT INTO error_daily (date, code, total) VALUES (?, ?, 9)', oldDate, 'old_err');
+  ins('INSERT INTO feature_daily (date, name, total) VALUES (?, ?, 10)', today, 'chat_send');
+  ins('INSERT INTO feature_daily (date, name, total) VALUES (?, ?, 99)', today, 'plus_record');
+  ins('INSERT INTO feature_daily (date, name, total) VALUES (?, ?, 50)', today, 'pace_on');
+  ins('INSERT INTO feature_daily (date, name, total) VALUES (?, ?, 7)', oldDate, 'chat_send');
+  const backupAt = now - 5000;
+  ins('INSERT INTO backups (user_id, data, updated_at) VALUES (?, ?, ?)', target.user.id, 'enc', backupAt);
+  ins('INSERT OR REPLACE INTO activity_days (user_id, date, platform, app_version) VALUES (?, ?, ?, ?)',
+    target.user.id, today, 'web', '0.14.30');
+  ins('INSERT INTO audit_log (admin_id, action, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+    admin.user.id, 'suspend', target.user.id, '사유테스트', now);
+  ins('INSERT INTO audit_log (admin_id, action, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+    'ghost-admin', 'delete', target.user.id, null, now);
+
+  // 관리자 아닌 계정은 새 엔드포인트 전부 403
+  for (const path of ['/admin/overview', `/admin/users/${target.user.id}`, '/admin/groups',
+    `/admin/groups/${groupId}`, '/admin/notices', '/admin/reports?status=open',
+    '/admin/audit?q=x', '/admin/stats?days=30', '/admin/usage']) {
+    res = await handle(req(path, { token: reporter.token }), env);
+    assert.equal(res.status, 403, path);
+  }
+
+  res = await handle(req('/admin/overview', { token: admin.token }), env);
+  assert.equal(res.status, 200);
+  const overview = await res.json();
+  assert.equal(overview.openReports, 1);
+  assert.equal(overview.pendingCharacters, 1);
+  assert.equal(overview.signupsToday, 3);
+  assert.equal(overview.activeToday, 3);
+  assert.equal(overview.totalUsers, 3);
+  assert.equal(overview.totalGroups, 1);
+  assert.equal(overview.activeGroups7d, 1);
+  assert.equal(overview.errorsToday, 3);
+  assert.equal(overview.lastUserBackupAt, backupAt);
+  assert.equal(overview.signupsByDay.length, 7);
+  assert.equal(overview.signupsByDay.reduce((s, d) => s + d.count, 0), 3);
+  assert.equal(overview.signupsByDay[6].date, today);
+  assert.ok(overview.versionDistribution.some((v) => v.version === '0.14.30' && v.count === 1));
+  assert.ok(overview.recentAudit.length >= 2 && overview.recentAudit.length <= 5);
+  assert.ok(!JSON.stringify(overview).includes('비밀채팅'));
+
+  // 사용자 검색/필터 + 추가 카운트
+  const usersOf = async (path) => {
+    const r = await handle(req(path, { token: admin.token }), env);
+    assert.equal(r.status, 200, path);
+    return (await r.json()).users;
+  };
+  let users = await usersOf(`/admin/users?q=${encodeURIComponent('대상')}`);
+  assert.equal(users.length, 1);
+  assert.equal(users[0].id, target.user.id);
+  assert.equal(users[0].group_count, 1);
+  assert.equal(users[0].total_reports, 2);
+  assert.equal(users[0].character_count, 1);
+  assert.equal(users[0].open_reports, 1);
+  users = await usersOf('/admin/users?q=target%40example');
+  assert.equal(users.length, 1);
+  users = await usersOf(`/admin/users?q=${encodeURIComponent(users[0].friend_code)}`);
+  assert.equal(users.length, 1);
+  users = await usersOf(`/admin/users?q=${encodeURIComponent('%')}`); // LIKE 와일드카드 이스케이프
+  assert.equal(users.length, 0);
+  users = await usersOf('/admin/users?filter=reported');
+  assert.deepEqual(users.map((u) => u.id), [target.user.id]);
+  users = await usersOf('/admin/users?filter=suspended');
+  assert.equal(users.length, 0);
+  users = await usersOf('/admin/users?filter=recent');
+  assert.equal(users.length, 3);
+  res = await handle(req('/admin/users?filter=bogus', { token: admin.token }), env);
+  assert.equal(res.status, 400);
+
+  // 사용자 상세: 그룹/캐릭터/받은 신고/감사 이력, 채팅·개수 없음
+  res = await handle(req(`/admin/users/${target.user.id}`, { token: admin.token }), env);
+  assert.equal(res.status, 200);
+  const detail = await res.json();
+  assert.equal(detail.user.group_count, 1);
+  assert.equal(detail.groups[0].name, '운영그룹');
+  assert.equal(detail.groups[0].role, 'owner');
+  assert.equal(detail.groups[0].member_count, 2);
+  assert.equal(detail.characters[0].name, '대상캐릭');
+  assert.equal(detail.characters[0].status, 'pending_review');
+  assert.equal(detail.characters[0].like_count, 0);
+  assert.equal(detail.reportsReceived.length, 2);
+  assert.ok(detail.reportsReceived.some((r) => r.reporter_name === '신고자' && r.status === 'open'));
+  assert.equal(detail.auditTrail.length, 2);
+  assert.ok(!('count' in detail.user) && !('body' in detail.user));
+  assert.ok(!JSON.stringify(detail).includes('비밀채팅'));
+  assert.ok(!JSON.stringify(detail).includes(created.inviteCode));
+  res = await handle(req('/admin/users/no-such-user', { token: admin.token }), env);
+  assert.equal(res.status, 404);
+
+  // 신고 상태 필터 + 누적 열린 신고/신고자 id
+  const reportsOf = async (path) => (await (await handle(req(path, { token: admin.token }), env)).json()).reports;
+  let reports = await reportsOf('/admin/reports?status=open');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].reporter_id, reporter.user.id);
+  assert.equal(reports[0].target_open_reports, 1);
+  reports = await reportsOf('/admin/reports?status=resolved');
+  assert.equal(reports.length, 1);
+  reports = await reportsOf('/admin/reports?status=all');
+  assert.equal(reports.length, 2);
+  reports = await reportsOf('/admin/reports'); // 기본값 기존 동작(전체)
+  assert.equal(reports.length, 2);
+  res = await handle(req('/admin/reports?status=bogus', { token: admin.token }), env);
+  assert.equal(res.status, 400);
+
+  // 감사 로그 검색/액션 필터/관리자 이름 조인
+  const auditOf = async (path) => (await (await handle(req(path, { token: admin.token }), env)).json()).audit;
+  let audit = await auditOf(`/admin/audit?q=${encodeURIComponent('사유테스트')}`);
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].admin_name, '관리자');
+  audit = await auditOf('/admin/audit?action=delete');
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].admin_name, null); // 없는 관리자 계정
+  audit = await auditOf(`/admin/audit?q=${encodeURIComponent(target.user.id.slice(0, 8))}`);
+  assert.equal(audit.length, 2);
+
+  // usage 확장
+  res = await handle(req('/admin/usage', { token: admin.token }), env);
+  const usage = await res.json();
+  assert.equal(usage.errorsToday, 3);
+  assert.equal(usage.lastUserBackupAt, backupAt);
+  assert.deepEqual(usage.appConfig, { maintenance: true, minVersionCode: 58, latestVersionCode: 60 });
+
+  // stats: 감연 필드 제거, 기간 반영, 기본 동작 유지
+  ins('INSERT INTO users (id, display_name, friend_code, created_at) VALUES (?, ?, ?, ?)',
+    'olduser-1234', '옛유저', 'OLDCODE1', now - 20 * 86400_000);
+  const statsOf = async (path) => {
+    const r = await handle(req(path, { token: admin.token }), env);
+    assert.equal(r.status, 200, path);
+    return r.json();
+  };
+  let stats = await statsOf('/admin/stats');
+  assert.equal(stats.days, null);
+  assert.ok(!('avgCountByDay' in stats) && !('recordStreak' in stats) && !('paceToggle' in stats));
+  assert.equal(stats.featureUsage.find((f) => f.name === 'chat_send').total, 10);
+  assert.deepEqual(stats.featureUsage7d, stats.featureUsage);
+  assert.ok(!stats.featureUsage.some((f) => f.name === 'plus_record' || f.name === 'pace_on'));
+  assert.ok(stats.errors.some((e) => e.code === 'boom'));
+  assert.ok(!stats.errors.some((e) => e.code === 'old_err'));
+  assert.ok(stats.signupsByDay.some((d) => d.date === oldDate)); // 기본 가입 30일
+  stats = await statsOf('/admin/stats?days=30');
+  assert.equal(stats.days, 30);
+  assert.equal(stats.featureUsage.find((f) => f.name === 'chat_send').total, 17);
+  assert.deepEqual(stats.featureUsage30d, stats.featureUsage);
+  assert.ok(stats.errors.some((e) => e.code === 'old_err'));
+  stats = await statsOf('/admin/stats?days=7');
+  assert.equal(stats.featureUsage.find((f) => f.name === 'chat_send').total, 10);
+  assert.ok(!stats.signupsByDay.some((d) => d.date === oldDate));
+  res = await handle(req('/admin/stats?days=14', { token: admin.token }), env);
+  assert.equal(res.status, 400);
+});
+
+test('어드민 확장: 정지/삭제 사유 감사 기록, 공지 조회·수정·재게시', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const user = (await register(env, 'user@example.com', '일반')).json;
+  const victim = (await register(env, 'victim@example.com', '삭제대상')).json;
+
+  // 사유 길이 검증
+  let res = await handle(req(`/admin/users/${user.user.id}/suspend`, {
+    method: 'POST', token: admin.token, body: { reason: 'x'.repeat(501) },
+  }), env);
+  assert.equal(res.status, 400);
+  res = await handle(req(`/admin/users/${user.user.id}/suspend`, {
+    method: 'POST', token: admin.token, body: { reason: '반복 도배' },
+  }), env);
+  assert.equal(res.status, 200);
+  let audit = (await (await handle(req('/admin/audit?action=suspend', { token: admin.token }), env)).json()).audit;
+  assert.equal(audit[0].detail, '반복 도배');
+  assert.equal(audit[0].target_id, user.user.id);
+  let users = (await (await handle(req('/admin/users?filter=suspended', { token: admin.token }), env)).json()).users;
+  assert.deepEqual(users.map((u) => u.id), [user.user.id]);
+  res = await handle(req(`/admin/users/${user.user.id}/unsuspend`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+
+  // 공지 전체 조회/수정/비활성/재게시 + 감사 로그
+  res = await handle(req('/admin/notices', {
+    method: 'POST', token: admin.token, body: { title: '점검 안내', body: '오늘 밤 점검' },
+  }), env);
+  assert.equal(res.status, 201);
+  const noticeId = (await res.json()).id;
+  // 관리자 아닌 계정은 수정/재게시 불가
+  res = await handle(req(`/admin/notices/${noticeId}`, {
+    method: 'PUT', token: victim.token, body: { title: '해킹', body: 'x' },
+  }), env);
+  assert.equal(res.status, 403);
+  res = await handle(req(`/admin/notices/${noticeId}/activate`, {
+    method: 'POST', token: victim.token, body: {},
+  }), env);
+  assert.equal(res.status, 403);
+
+  let notices = (await (await handle(req('/admin/notices', { token: admin.token }), env)).json()).notices;
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].active, true);
+  res = await handle(req(`/admin/notices/${noticeId}`, {
+    method: 'PUT', token: admin.token, body: { title: '점검 연기', body: '내일 밤 점검' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).notice.title, '점검 연기');
+  res = await handle(req(`/admin/notices/${noticeId}/deactivate`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+  notices = (await (await handle(req('/admin/notices', { token: admin.token }), env)).json()).notices;
+  assert.equal(notices[0].active, false);
+  assert.equal(notices[0].body, '내일 밤 점검');
+  res = await handle(req(`/admin/notices/${noticeId}/activate`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 200);
+  notices = (await (await handle(req('/admin/notices', { token: admin.token }), env)).json()).notices;
+  assert.equal(notices[0].active, true);
+  for (const [method, path, body] of [
+    ['PUT', '/admin/notices/99999', { title: 'x', body: 'y' }],
+    ['POST', '/admin/notices/99999/activate', {}],
+    ['POST', '/admin/notices/99999/deactivate', {}],
+  ]) {
+    res = await handle(req(path, { method, token: admin.token, body }), env);
+    assert.equal(res.status, 404, path);
+  }
+  audit = (await (await handle(req('/admin/audit', { token: admin.token }), env)).json()).audit;
+  for (const action of ['create_notice', 'update_notice', 'deactivate_notice', 'activate_notice']) {
+    assert.ok(audit.some((a) => a.action === action), action);
+  }
+
+  // 삭제 사유도 감사 로그에
+  res = await handle(req(`/admin/users/${victim.user.id}/delete`, {
+    method: 'POST', token: admin.token, body: { reason: '사칭 계정' },
+  }), env);
+  assert.equal(res.status, 200);
+  audit = (await (await handle(req('/admin/audit?action=delete', { token: admin.token }), env)).json()).audit;
+  assert.equal(audit[0].detail, '사칭 계정');
+  res = await handle(req(`/admin/users/${victim.user.id}`, { token: admin.token }), env);
+  assert.equal(res.status, 404);
+});
+
+test('어드민 확장: 그룹 조회·상세·강퇴(차단 등록)·해산', async () => {
+  const env = makeEnv();
+  const admin = await makeAdmin(env);
+  const owner = (await register(env, 'owner@example.com', '방장님')).json;
+  const member = (await register(env, 'member@example.com', '멤버님')).json;
+  const created = (await createGroup(env, owner, '운영대상그룹')).json;
+  const groupId = created.group.id;
+  assert.equal((await joinGroup(env, member, created.inviteCode)).res.status, 201);
+
+  // 관리자 아닌 계정은 해산/강퇴 불가
+  for (const [path, body] of [
+    [`/admin/groups/${groupId}/dissolve`, {}],
+    [`/admin/groups/${groupId}/kick`, { userId: member.user.id }],
+  ]) {
+    const r = await handle(req(path, { method: 'POST', token: member.token, body }), env);
+    assert.equal(r.status, 403, path);
+  }
+
+  const groupsOf = async (path) => (await (await handle(req(path, { token: admin.token }), env)).json()).groups;
+  let groups = await groupsOf(`/admin/groups?q=${encodeURIComponent('운영대상')}`);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].owner_id, owner.user.id);
+  assert.equal(groups[0].owner_name, '방장님');
+  assert.equal(groups[0].member_count, 2);
+  assert.ok('last_event_at' in groups[0] && 'created_at' in groups[0] && 'updated_at' in groups[0]);
+  assert.ok(!JSON.stringify(groups).includes(created.inviteCode));
+  assert.ok(!('invite_code_plain' in groups[0]) && !('invite_code_hash' in groups[0]));
+  groups = await groupsOf(`/admin/groups?q=${encodeURIComponent('방장님')}`);
+  assert.equal(groups.length, 1);
+
+  let res = await handle(req(`/admin/groups/${groupId}`, { token: admin.token }), env);
+  assert.equal(res.status, 200);
+  let detail = await res.json();
+  assert.equal(detail.group.id, groupId);
+  assert.equal(detail.members.length, 2);
+  assert.equal(detail.members[0].role, 'owner');
+  assert.equal(detail.members[0].display_name, '방장님');
+  assert.equal(detail.members[0].status, 'active');
+  assert.deepEqual(detail.bans, []);
+  res = await handle(req('/admin/groups/no-such-group', { token: admin.token }), env);
+  assert.equal(res.status, 404);
+
+  // 방장 강퇴 불가, 없는 멤버 404, 잘못된 본문 400
+  res = await handle(req(`/admin/groups/${groupId}/kick`, {
+    method: 'POST', token: admin.token, body: { userId: owner.user.id },
+  }), env);
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, 'owner_cannot_kick');
+  res = await handle(req(`/admin/groups/${groupId}/kick`, {
+    method: 'POST', token: admin.token, body: { userId: admin.user.id },
+  }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req(`/admin/groups/${groupId}/kick`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 400);
+
+  // 강퇴: 멤버 제거 + group_bans 등록 + 재가입 차단 + 감사 로그
+  res = await handle(req(`/admin/groups/${groupId}/kick`, {
+    method: 'POST', token: admin.token, body: { userId: member.user.id, reason: '도배' },
+  }), env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).banned, true);
+  detail = await (await handle(req(`/admin/groups/${groupId}`, { token: admin.token }), env)).json();
+  assert.equal(detail.members.length, 1);
+  assert.equal(detail.bans.length, 1);
+  assert.equal(detail.bans[0].user_id, member.user.id);
+  assert.equal(detail.bans[0].display_name, '멤버님');
+  const rejoin = await joinGroup(env, member, created.inviteCode);
+  assert.equal(rejoin.res.status, 403);
+  let audit = (await (await handle(req('/admin/audit?action=kick_group_member', { token: admin.token }), env)).json()).audit;
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].target_id, member.user.id);
+  assert.ok(audit[0].detail.includes(groupId) && audit[0].detail.includes('도배'));
+
+  // 해산: 그룹 삭제 + 감사 로그, 재해산 404
+  res = await handle(req(`/admin/groups/${groupId}/dissolve`, {
+    method: 'POST', token: admin.token, body: { reason: '운영 종료' },
+  }), env);
+  assert.equal(res.status, 200);
+  res = await handle(req(`/admin/groups/${groupId}`, { token: admin.token }), env);
+  assert.equal(res.status, 404);
+  res = await handle(req(`/admin/groups/${groupId}/dissolve`, {
+    method: 'POST', token: admin.token, body: {},
+  }), env);
+  assert.equal(res.status, 404);
+  audit = (await (await handle(req('/admin/audit?action=dissolve_group', { token: admin.token }), env)).json()).audit;
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].target_id, groupId);
+  assert.equal(audit[0].detail, '운영 종료');
 });

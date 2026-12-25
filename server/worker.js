@@ -138,6 +138,9 @@ import {
   MY_CUSTOM_CHARACTER_LIMIT,
   CHARACTER_FAVORITE_LIMIT,
   CHARACTER_REPORT_AUTO_HIDE,
+  CHARACTER_LIKES_PER_DAY_MAX,
+  CHARACTER_REPORTS_PER_DAY_MAX,
+  CHARACTER_REPORT_AUTO_HIDE_MIN_ACCOUNT_AGE_MS,
   CHARACTER_LIST_MAX_LIMIT,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_USER_MAX_BYTES,
@@ -989,13 +992,18 @@ const SHARED_CHARACTER_SELECT = `
   SELECT sc.id, sc.owner_id, sc.name, sc.size, sc.palette, sc.pixels, sc.status,
     sc.ai_verdict, sc.ai_reason, sc.moderation_note, sc.reviewed_at,
     sc.created_at, sc.updated_at, u.display_name AS author_name,
-    (SELECT COUNT(*) FROM shared_character_likes l WHERE l.character_id = sc.id) AS like_count,
-    (SELECT COUNT(*) FROM shared_character_favorites f WHERE f.character_id = sc.id) AS favorite_count,
-    (SELECT COUNT(*) FROM shared_character_shares s WHERE s.character_id = sc.id) AS share_count,
+    (SELECT COUNT(*) FROM shared_character_likes l
+      WHERE l.character_id = sc.id AND l.user_id <> sc.owner_id) AS like_count,
+    (SELECT COUNT(*) FROM shared_character_favorites f
+      WHERE f.character_id = sc.id AND f.user_id <> sc.owner_id) AS favorite_count,
+    (SELECT COUNT(*) FROM shared_character_shares s
+      WHERE s.character_id = sc.id AND s.user_id <> sc.owner_id) AS share_count,
     COALESCE((SELECT MAX(created_at) FROM (
-        SELECT created_at FROM shared_character_likes WHERE character_id = sc.id
+        SELECT created_at FROM shared_character_likes
+          WHERE character_id = sc.id AND user_id <> sc.owner_id
         UNION ALL
-        SELECT created_at FROM shared_character_shares WHERE character_id = sc.id
+        SELECT created_at FROM shared_character_shares
+          WHERE character_id = sc.id AND user_id <> sc.owner_id
       )), sc.created_at) AS achieved_at,
     (SELECT COUNT(*) FROM shared_character_reports r
       WHERE r.character_id = sc.id AND r.status = 'open') AS open_report_count,
@@ -1468,6 +1476,9 @@ export async function handle(request, env) {
         minVersionCode,
         latestVersionCode: latestKnown ? Math.max(latestRaw, minVersionCode) : 0,
         latestVersionKnown: latestKnown,
+        // 장애·점검 모드: env MAINTENANCE_MODE=1 일 때만 true. 클라이언트는
+        // 공지와 함께 점검 배너를 띄우고, 로컬 기능은 막지 않는다.
+        maintenance: env.MAINTENANCE_MODE === '1',
         notice: notice ?? null,
       }, origin, {
         // 공지/버전은 공개 정보. 짧게 캐시해 폴링·재실행 시 요청과
@@ -2993,11 +3004,21 @@ export async function handle(request, env) {
       const row = await publicSharedCharacterRow(db, characterId, me.id);
       if (!row) return fail(404, 'not_found', origin);
       if (action === 'like') {
+        // 본인 좋아요는 랭킹 조작이라 막는다(기존 행도 위 SELECT에서 제외).
+        if (row.owner_id === me.id) return fail(400, 'self', origin);
         const removed = await db.prepare(
           'DELETE FROM shared_character_likes WHERE character_id = ? AND user_id = ?')
           .bind(characterId, me.id).run();
         let liked = false;
         if (!removed.meta || removed.meta.changes === 0) {
+          const todayLikes = await db.prepare(
+            `SELECT COUNT(*) c FROM shared_character_likes
+             WHERE user_id = ? AND created_at >= ?`)
+            .bind(me.id, Date.now() - 86400_000).first();
+          if (todayLikes.c >= CHARACTER_LIKES_PER_DAY_MAX) {
+            return fail429(origin, 'rate_limited', null,
+              '하루 좋아요 상한에 닿았어요. 내일 다시 눌러 주세요.');
+          }
           await db.prepare(
             `INSERT INTO shared_character_likes (character_id, user_id, created_at)
              VALUES (?, ?, ?) ON CONFLICT DO NOTHING`)
@@ -3044,16 +3065,30 @@ export async function handle(request, env) {
          WHERE character_id = ? AND reporter_id = ? AND status = 'open'`)
         .bind(characterId, me.id).first();
       if (existing) return json(200, { ok: true, alreadyReported: true, hidden: false }, origin);
+      const todayReports = await db.prepare(
+        `SELECT COUNT(*) c FROM shared_character_reports
+         WHERE reporter_id = ? AND created_at >= ?`)
+        .bind(me.id, Date.now() - 86400_000).first();
+      if (todayReports.c >= CHARACTER_REPORTS_PER_DAY_MAX) {
+        return fail429(origin, 'rate_limited', null,
+          '하루 신고 상한에 닿았어요. 내일 다시 신고해 주세요.');
+      }
       await db.prepare(
         `INSERT INTO shared_character_reports (character_id, reporter_id, reason, created_at)
          VALUES (?, ?, ?, ?)`)
         .bind(characterId, me.id,
           typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null,
           Date.now()).run();
+      // 자동 숨김은 가입 후 일정 시간이 지난 신고자만 센다. 갓 만든
+      // 다계정 5개로 남의 캐릭터를 숨기는 담합을 막기 위해서다.
+      // 신규 계정 신고도 기록되어 관리자 큐(open_report_count)에 보인다.
       const open = await db.prepare(
-        `SELECT COUNT(DISTINCT reporter_id) c FROM shared_character_reports
-         WHERE character_id = ? AND status = 'open'`)
-        .bind(characterId).first();
+        `SELECT COUNT(DISTINCT r.reporter_id) c
+         FROM shared_character_reports r JOIN users ru ON ru.id = r.reporter_id
+         WHERE r.character_id = ? AND r.status = 'open'
+           AND ru.created_at <= ?`)
+        .bind(characterId,
+          Date.now() - CHARACTER_REPORT_AUTO_HIDE_MIN_ACCOUNT_AGE_MS).first();
       let hidden = false;
       if (open.c >= CHARACTER_REPORT_AUTO_HIDE) {
         const res = await db.prepare(
@@ -3366,16 +3401,168 @@ export async function handle(request, env) {
           reauth: { method: 'POST', path: '/admin/reauth' },
         }, origin);
       }
+      // ---- 관리자 공통 헬퍼 ----
+      // 운영 카운트/메타데이터만 다룬다: 채팅 본문·감연 개수는 어떤
+      // 관리자 응답에도 넣지 않는다(그룹 이벤트는 개수/시각만).
+      const oneCount = async (sql, ...binds) =>
+        (await db.prepare(sql).bind(...binds).first())?.c ?? 0;
+      const likePattern = (raw) => {
+        const q = typeof raw === 'string' ? raw.trim().slice(0, 100) : '';
+        return q ? `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%` : null;
+      };
+      // 변경 사유(선택): 문자열 500자 이하만. 없으면 null.
+      const parseAdminReason = (body) => {
+        const v = body?.reason;
+        if (v === undefined || v === null || v === '') return { ok: true, reason: null };
+        if (typeof v !== 'string' || v.length > 500) return { ok: false, reason: null };
+        return { ok: true, reason: v.trim() || null };
+      };
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const todayStartUtc = Date.parse(`${todayUtc}T00:00:00Z`);
+      const errorsTodayCount = () => oneCount(
+        'SELECT COALESCE(SUM(total),0) c FROM error_daily WHERE date = ?', todayUtc);
+      const lastUserBackupAtValue = async () =>
+        (await db.prepare('SELECT MAX(updated_at) c FROM backups').first())?.c ?? null;
+      // /app-config와 같은 env 해석(읽기 전용). 미설정 latest는 0.
+      const adminAppConfig = () => {
+        const minRaw = Number(env.MIN_VERSION_CODE);
+        const minVersionCode = Number.isInteger(minRaw) && minRaw > 0 ? minRaw : 0;
+        const latestRaw = Number(env.LATEST_VERSION_CODE);
+        const latestKnown = Number.isInteger(latestRaw) && latestRaw > 0;
+        return {
+          maintenance: env.MAINTENANCE_MODE === '1',
+          minVersionCode,
+          latestVersionCode: latestKnown ? Math.max(latestRaw, minVersionCode) : 0,
+        };
+      };
+      const ADMIN_USER_SELECT =
+        `SELECT u.id, u.email, u.display_name, u.friend_code, u.status, u.created_at, u.last_active_at,
+           (SELECT GROUP_CONCAT(provider) FROM identities i WHERE i.user_id = u.id) AS providers,
+           (SELECT COUNT(*) FROM friendships f WHERE f.status = 'accepted'
+              AND (f.requester_id = u.id OR f.addressee_id = u.id)) AS friend_count,
+           (SELECT COUNT(*) FROM reports r WHERE r.target_id = u.id AND r.status = 'open') AS open_reports,
+           (SELECT COUNT(*) FROM group_members gm WHERE gm.user_id = u.id) AS group_count,
+           (SELECT COUNT(*) FROM reports r WHERE r.target_id = u.id) AS total_reports,
+           (SELECT COUNT(*) FROM shared_characters sc WHERE sc.owner_id = u.id) AS character_count
+         FROM users u`;
+      const ADMIN_AUDIT_SELECT =
+        `SELECT a.id, a.admin_id, au.display_name AS admin_name, a.action, a.target_id,
+           a.detail, a.created_at
+         FROM audit_log a LEFT JOIN users au ON au.id = a.admin_id`;
+      const ADMIN_GROUP_SELECT =
+        `SELECT g.id, g.name, g.owner_id, ou.display_name AS owner_name,
+           (SELECT COUNT(*) FROM group_members gm WHERE gm.group_id = g.id) AS member_count,
+           g.created_at, g.updated_at,
+           (SELECT MAX(e.created_at) FROM events e WHERE e.group_id = g.id) AS last_event_at
+         FROM groups g LEFT JOIN users ou ON ou.id = g.owner_id`;
+
+      if (method === 'GET' && path === '/admin/overview') {
+        // 운영 카운트는 소수 집단 숨김 없이 실수를 준다(통계 화면과 다름).
+        const nowMs = Date.now();
+        const [openReports, pendingCharacters, signupsToday, activeToday,
+          totalUsers, totalGroups, activeGroups7d, errorsToday, lastUserBackupAt,
+          recentAudit, signups, versions] = await Promise.all([
+          oneCount("SELECT COUNT(*) c FROM reports WHERE status = 'open'"),
+          oneCount("SELECT COUNT(*) c FROM shared_characters WHERE status = 'pending_review'"),
+          oneCount('SELECT COUNT(*) c FROM users WHERE created_at >= ?', todayStartUtc),
+          oneCount('SELECT COUNT(*) c FROM users WHERE last_active_at >= ?', todayStartUtc),
+          oneCount('SELECT COUNT(*) c FROM users'),
+          oneCount('SELECT COUNT(*) c FROM groups'),
+          // 최근 7일 이벤트가 있는 그룹 수만 센다(내용 조회 금지).
+          oneCount(
+            'SELECT COUNT(DISTINCT group_id) c FROM events WHERE group_id IS NOT NULL AND created_at >= ?',
+            nowMs - 7 * 86400_000),
+          errorsTodayCount(),
+          lastUserBackupAtValue(),
+          db.prepare(`${ADMIN_AUDIT_SELECT} ORDER BY a.id DESC LIMIT 5`).all(),
+          db.prepare(
+            `SELECT date(created_at/1000, 'unixepoch') d, COUNT(*) c FROM users
+             WHERE created_at >= ? GROUP BY d ORDER BY d`)
+            .bind(todayStartUtc - 6 * 86400_000).all(),
+          db.prepare(
+            `SELECT app_version, COUNT(DISTINCT user_id) c FROM activity_days
+             WHERE date >= date('now','-30 days') AND app_version IS NOT NULL
+             GROUP BY app_version ORDER BY c DESC`).all(),
+        ]);
+        const signupMap = new Map(signups.results.map((r) => [r.d, r.c]));
+        const signupsByDay = Array.from({ length: 7 }, (_, i) => {
+          const date = new Date(todayStartUtc - (6 - i) * 86400_000).toISOString().slice(0, 10);
+          return { date, count: signupMap.get(date) ?? 0 };
+        });
+        return json(200, {
+          openReports, pendingCharacters, signupsToday, activeToday,
+          totalUsers, totalGroups, activeGroups7d, errorsToday, lastUserBackupAt,
+          recentAudit: recentAudit.results,
+          signupsByDay,
+          versionDistribution: versions.results.map((r) => ({ version: r.app_version, count: r.c })),
+        }, origin);
+      }
       if (method === 'GET' && path === '/admin/users') {
         // 최소 메타데이터만: 개수 기록·채팅 내용은 조회하지 않는다
+        const filter = url.searchParams.get('filter') ?? 'all';
+        if (!['all', 'suspended', 'reported', 'recent'].includes(filter)) {
+          return fail(400, 'invalid_input', origin);
+        }
+        const where = [];
+        const binds = [];
+        const pattern = likePattern(url.searchParams.get('q'));
+        if (pattern) {
+          where.push(`(u.display_name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\'
+            OR u.friend_code LIKE ? ESCAPE '\\')`);
+          binds.push(pattern, pattern, pattern);
+        }
+        if (filter === 'suspended') where.push("u.status = 'suspended'");
+        if (filter === 'reported') {
+          where.push(`EXISTS (SELECT 1 FROM reports r
+            WHERE r.target_id = u.id AND r.status = 'open')`);
+        }
+        if (filter === 'recent') {
+          where.push('u.created_at >= ?');
+          binds.push(Date.now() - 7 * 86400_000);
+        }
         const rows = await db.prepare(
-          `SELECT u.id, u.email, u.display_name, u.friend_code, u.status, u.created_at, u.last_active_at,
-             (SELECT GROUP_CONCAT(provider) FROM identities i WHERE i.user_id = u.id) AS providers,
-             (SELECT COUNT(*) FROM friendships f WHERE f.status = 'accepted'
-                AND (f.requester_id = u.id OR f.addressee_id = u.id)) AS friend_count,
-             (SELECT COUNT(*) FROM reports r WHERE r.target_id = u.id AND r.status = 'open') AS open_reports
-           FROM users u ORDER BY u.created_at DESC LIMIT 200`).all();
+          `${ADMIN_USER_SELECT}
+           ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+           ORDER BY u.created_at DESC LIMIT 200`).bind(...binds).all();
         return json(200, { users: rows.results }, origin);
+      }
+      const adminUserDetail = path.match(/^\/admin\/users\/([A-Za-z0-9-]{8,64})$/);
+      if (method === 'GET' && adminUserDetail) {
+        const targetId = adminUserDetail[1];
+        const user = await db.prepare(`${ADMIN_USER_SELECT} WHERE u.id = ?`)
+          .bind(targetId).first();
+        if (!user) return fail(404, 'not_found', origin);
+        const [groups, characters, reportsReceived, auditTrail] = await Promise.all([
+          db.prepare(
+            `SELECT g.id, g.name, gm.role,
+               (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count,
+               gm.joined_at
+             FROM group_members gm JOIN groups g ON g.id = gm.group_id
+             WHERE gm.user_id = ? ORDER BY gm.joined_at DESC LIMIT 100`)
+            .bind(targetId).all(),
+          db.prepare(
+            `SELECT sc.id, sc.name, sc.status, sc.created_at,
+               (SELECT COUNT(*) FROM shared_character_likes l
+                  WHERE l.character_id = sc.id AND l.user_id <> sc.owner_id) AS like_count
+             FROM shared_characters sc WHERE sc.owner_id = ?
+             ORDER BY sc.created_at DESC LIMIT 100`).bind(targetId).all(),
+          db.prepare(
+            `SELECT r.id, r.reason, r.status, r.created_at, ru.display_name AS reporter_name
+             FROM reports r LEFT JOIN users ru ON ru.id = r.reporter_id
+             WHERE r.target_id = ? ORDER BY r.created_at DESC LIMIT 100`)
+            .bind(targetId).all(),
+          db.prepare(
+            `SELECT a.id, a.admin_id, au.display_name AS admin_name, a.action, a.detail, a.created_at
+             FROM audit_log a LEFT JOIN users au ON au.id = a.admin_id
+             WHERE a.target_id = ? ORDER BY a.id DESC LIMIT 100`).bind(targetId).all(),
+        ]);
+        return json(200, {
+          user,
+          groups: groups.results,
+          characters: characters.results,
+          reportsReceived: reportsReceived.results,
+          auditTrail: auditTrail.results,
+        }, origin);
       }
       const adminAction = path.match(/^\/admin\/users\/([A-Za-z0-9-]{8,64})\/(suspend|unsuspend|delete)$/);
       if (method === 'POST' && adminAction) {
@@ -3383,7 +3570,9 @@ export async function handle(request, env) {
         if (targetId === me.id) return fail(400, 'self', origin);
         const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(targetId).first();
         if (!target) return fail(404, 'not_found', origin);
-        await audit(action, targetId, null); // 작업 전 기록
+        const { ok: reasonOk, reason } = parseAdminReason(adminBody);
+        if (!reasonOk) return fail(400, 'invalid_input', origin);
+        await audit(action, targetId, reason); // 작업 전 기록
         if (action === 'delete') {
           await deleteUserExplicit(db, targetId);
         } else {
@@ -3396,11 +3585,20 @@ export async function handle(request, env) {
         return json(200, { ok: true, action }, origin);
       }
       if (method === 'GET' && path === '/admin/reports') {
+        const status = url.searchParams.get('status') ?? 'all';
+        if (!['open', 'resolved', 'all'].includes(status)) {
+          return fail(400, 'invalid_input', origin);
+        }
         const rows = await db.prepare(
           `SELECT r.id, r.reason, r.status, r.created_at,
-             ru.display_name AS reporter_name, tu.id AS target_id, tu.display_name AS target_name
+             r.reporter_id, ru.display_name AS reporter_name,
+             tu.id AS target_id, tu.display_name AS target_name,
+             (SELECT COUNT(*) FROM reports o
+                WHERE o.target_id = r.target_id AND o.status = 'open') AS target_open_reports
            FROM reports r JOIN users ru ON ru.id = r.reporter_id JOIN users tu ON tu.id = r.target_id
-           ORDER BY r.created_at DESC LIMIT 100`).all();
+           ${status === 'all' ? '' : 'WHERE r.status = ?'}
+           ORDER BY r.created_at DESC LIMIT 100`)
+          .bind(...(status === 'all' ? [] : [status])).all();
         return json(200, { reports: rows.results }, origin);
       }
       const reportResolve = path.match(/^\/admin\/reports\/(\d+)\/resolve$/);
@@ -3414,9 +3612,31 @@ export async function handle(request, env) {
         return json(200, { ok: true }, origin);
       }
       if (method === 'GET' && path === '/admin/audit') {
+        const where = [];
+        const binds = [];
+        const pattern = likePattern(url.searchParams.get('q'));
+        if (pattern) {
+          where.push(`(a.action LIKE ? ESCAPE '\\' OR a.detail LIKE ? ESCAPE '\\'
+            OR a.target_id LIKE ? ESCAPE '\\')`);
+          binds.push(pattern, pattern, pattern);
+        }
+        const actionFilter = url.searchParams.get('action')?.trim().slice(0, 100);
+        if (actionFilter) {
+          where.push('a.action = ?');
+          binds.push(actionFilter);
+        }
         const rows = await db.prepare(
-          'SELECT id, admin_id, action, target_id, detail, created_at FROM audit_log ORDER BY id DESC LIMIT 100').all();
+          `${ADMIN_AUDIT_SELECT}
+           ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+           ORDER BY a.id DESC LIMIT 200`).bind(...binds).all();
         return json(200, { audit: rows.results }, origin);
+      }
+      if (method === 'GET' && path === '/admin/notices') {
+        const rows = await db.prepare(
+          'SELECT id, title, body, created_at, active FROM notices ORDER BY id DESC LIMIT 200').all();
+        return json(200, {
+          notices: rows.results.map((r) => ({ ...r, active: r.active === 1 })),
+        }, origin);
       }
       if (method === 'POST' && path === '/admin/notices') {
         const body = adminBody;
@@ -3427,11 +3647,108 @@ export async function handle(request, env) {
           .bind(body.title.trim(), body.body, Date.now()).run();
         return json(201, { ok: true, id: res.meta?.last_row_id ?? null }, origin);
       }
+      const noticeEdit = path.match(/^\/admin\/notices\/(\d+)$/);
+      if (method === 'PUT' && noticeEdit) {
+        const body = adminBody;
+        if (!body || typeof body.title !== 'string' || body.title.trim().length === 0 || body.title.length > 100 ||
+            typeof body.body !== 'string' || body.body.length > 1000) return fail(400, 'invalid_input', origin);
+        const existing = await db.prepare('SELECT id FROM notices WHERE id = ?')
+          .bind(Number(noticeEdit[1])).first();
+        if (!existing) return fail(404, 'not_found', origin);
+        await audit('update_notice', null, `${noticeEdit[1]}: ${body.title.trim()}`); // 작업 전 기록
+        await db.prepare('UPDATE notices SET title = ?, body = ? WHERE id = ?')
+          .bind(body.title.trim(), body.body, Number(noticeEdit[1])).run();
+        const notice = await db.prepare(
+          'SELECT id, title, body, created_at, active FROM notices WHERE id = ?')
+          .bind(Number(noticeEdit[1])).first();
+        return json(200, { ok: true, notice: { ...notice, active: notice.active === 1 } }, origin);
+      }
+      const noticeOn = path.match(/^\/admin\/notices\/(\d+)\/activate$/);
+      if (method === 'POST' && noticeOn) {
+        const existing = await db.prepare('SELECT id FROM notices WHERE id = ?')
+          .bind(Number(noticeOn[1])).first();
+        if (!existing) return fail(404, 'not_found', origin);
+        await audit('activate_notice', null, noticeOn[1]); // 작업 전 기록
+        await db.prepare('UPDATE notices SET active = 1 WHERE id = ?').bind(Number(noticeOn[1])).run();
+        return json(200, { ok: true }, origin);
+      }
       const noticeOff = path.match(/^\/admin\/notices\/(\d+)\/deactivate$/);
       if (method === 'POST' && noticeOff) {
+        const existing = await db.prepare('SELECT id FROM notices WHERE id = ?')
+          .bind(Number(noticeOff[1])).first();
+        if (!existing) return fail(404, 'not_found', origin);
         await audit('deactivate_notice', null, noticeOff[1]); // 작업 전 기록
         await db.prepare('UPDATE notices SET active = 0 WHERE id = ?').bind(Number(noticeOff[1])).run();
         return json(200, { ok: true }, origin);
+      }
+      // 그룹 운영 조회/조치: 그룹코드·채팅 내용은 주지 않는다.
+      if (method === 'GET' && path === '/admin/groups') {
+        const pattern = likePattern(url.searchParams.get('q'));
+        const rows = await db.prepare(
+          `${ADMIN_GROUP_SELECT}
+           ${pattern ? `WHERE g.name LIKE ? ESCAPE '\\' OR ou.display_name LIKE ? ESCAPE '\\'
+             OR g.id LIKE ? ESCAPE '\\'` : ''}
+           ORDER BY (last_event_at IS NULL), last_event_at DESC, g.created_at DESC LIMIT 200`)
+          .bind(...(pattern ? [pattern, pattern, pattern] : [])).all();
+        return json(200, { groups: rows.results }, origin);
+      }
+      const adminGroupDetail = path.match(/^\/admin\/groups\/([A-Za-z0-9-]{8,64})$/);
+      if (method === 'GET' && adminGroupDetail) {
+        const group = await db.prepare(`${ADMIN_GROUP_SELECT} WHERE g.id = ?`)
+          .bind(adminGroupDetail[1]).first();
+        if (!group) return fail(404, 'not_found', origin);
+        const [members, bans] = await Promise.all([
+          db.prepare(
+            `SELECT gm.user_id, u.display_name, gm.role, gm.joined_at, u.status
+             FROM group_members gm JOIN users u ON u.id = gm.user_id
+             WHERE gm.group_id = ?
+             ORDER BY (gm.role = 'owner') DESC, gm.joined_at ASC`).bind(group.id).all(),
+          db.prepare(
+            `SELECT b.user_id, u.display_name, b.created_at
+             FROM group_bans b JOIN users u ON u.id = b.user_id
+             WHERE b.group_id = ? ORDER BY b.created_at ASC`).bind(group.id).all(),
+        ]);
+        return json(200, { group, members: members.results, bans: bans.results }, origin);
+      }
+      const adminGroupDissolve = path.match(/^\/admin\/groups\/([A-Za-z0-9-]{8,64})\/dissolve$/);
+      if (method === 'POST' && adminGroupDissolve) {
+        const group = await db.prepare('SELECT id FROM groups WHERE id = ?')
+          .bind(adminGroupDissolve[1]).first();
+        if (!group) return fail(404, 'not_found', origin);
+        const { ok: reasonOk, reason } = parseAdminReason(adminBody);
+        if (!reasonOk) return fail(400, 'invalid_input', origin);
+        await audit('dissolve_group', group.id, reason); // 작업 전 기록
+        await deleteGroup(db, group.id);
+        return json(200, { ok: true }, origin);
+      }
+      const adminGroupKick = path.match(/^\/admin\/groups\/([A-Za-z0-9-]{8,64})\/kick$/);
+      if (method === 'POST' && adminGroupKick) {
+        const userId = adminBody?.userId;
+        if (typeof userId !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(userId)) {
+          return fail(400, 'invalid_input', origin);
+        }
+        const { ok: reasonOk, reason } = parseAdminReason(adminBody);
+        if (!reasonOk) return fail(400, 'invalid_input', origin);
+        const group = await db.prepare('SELECT id, owner_id FROM groups WHERE id = ?')
+          .bind(adminGroupKick[1]).first();
+        if (!group) return fail(404, 'not_found', origin);
+        // 방장은 강퇴 불가(그룹 해산으로 처리).
+        if (group.owner_id === userId) return fail(400, 'owner_cannot_kick', origin);
+        const member = await db.prepare(
+          "SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ? AND role <> 'owner'")
+          .bind(group.id, userId).first();
+        if (!member) return fail(404, 'not_found', origin);
+        await audit('kick_group_member', userId,
+          reason ? `group:${group.id} ${reason}` : `group:${group.id}`); // 작업 전 기록
+        await db.prepare(
+          `INSERT INTO group_bans (group_id, user_id, banned_by, created_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(group_id, user_id) DO UPDATE SET banned_by = excluded.banned_by,
+             created_at = excluded.created_at`)
+          .bind(group.id, userId, me.id, Date.now()).run();
+        await db.prepare(
+          "DELETE FROM group_members WHERE group_id = ? AND user_id = ? AND role <> 'owner'")
+          .bind(group.id, userId).run();
+        return json(200, { ok: true, banned: true }, origin);
       }
       // 자체 캐릭터 심사 큐/모더레이션. 승인 전(pending_review)에는 공유판 비노출.
       const shapeAdminCharacter = (row) => ({
@@ -3535,7 +3852,8 @@ export async function handle(request, env) {
         const dayAgo = nowMs - 86400_000;
         const one = async (sql, ...binds) =>
           (await db.prepare(sql).bind(...binds).first())?.c ?? 0;
-        const [users, events24h, attachments, attachmentBytes, backups, groups] =
+        const [users, events24h, attachments, attachmentBytes, backups, groups,
+          errorsToday, lastUserBackupAt] =
           await Promise.all([
             one('SELECT COUNT(*) c FROM users'),
             one('SELECT COUNT(*) c FROM events WHERE created_at >= ?', dayAgo),
@@ -3543,9 +3861,12 @@ export async function handle(request, env) {
             one('SELECT COALESCE(SUM(size),0) c FROM attachments WHERE expires_at > ?', nowMs),
             one('SELECT COUNT(*) c FROM backups'),
             one('SELECT COUNT(*) c FROM groups'),
+            errorsTodayCount(),
+            lastUserBackupAtValue(),
           ]);
         return json(200, {
           users, events24h, attachments, attachmentBytes, backups, groups,
+          errorsToday, lastUserBackupAt, appConfig: adminAppConfig(),
           limits: {
             workersRequestsPerDay: CONFIG.freeTier.workersRequestsPerDay,
             d1RowsReadPerDay: CONFIG.freeTier.d1RowsReadPerDay,
@@ -3561,6 +3882,16 @@ export async function handle(request, env) {
       }
       if (method === 'GET' && path === '/admin/stats') {
         // 익명 집계만. 소수 집단(<5)은 재식별 방지를 위해 숨긴다.
+        // 감연 개수 관련 집계(평균 개수/기록 지속/페이스 토글 등)는
+        // 관리자 열람 금지라 필드와 쿼리를 모두 두지 않는다.
+        const daysParam = url.searchParams.get('days');
+        if (daysParam !== null && !['7', '30'].includes(daysParam)) {
+          return fail(400, 'invalid_input', origin);
+        }
+        // 기본(미지정)은 기존 동작: 기능/오류 7일, 가입 30일.
+        const periodDays = daysParam === null ? null : Number(daysParam);
+        const featureDays = periodDays ?? 7;
+        const signupDays = periodDays ?? 30;
         const K = 5;
         const suppress = (n) => (n < K ? null : n);
         const now = Date.now();
@@ -3568,7 +3899,7 @@ export async function handle(request, env) {
         const total = await db.prepare('SELECT COUNT(*) c FROM users').first();
         const signups = await db.prepare(
           `SELECT date(created_at/1000, 'unixepoch') d, COUNT(*) c FROM users
-           WHERE created_at >= ? GROUP BY d ORDER BY d`).bind(now - 30 * day).all();
+           WHERE created_at >= ? GROUP BY d ORDER BY d`).bind(now - signupDays * day).all();
         const active = async (days) => {
           const r = await db.prepare('SELECT COUNT(*) c FROM users WHERE last_active_at >= ?')
             .bind(now - days * day).first();
@@ -3581,9 +3912,6 @@ export async function handle(request, env) {
         const retained = await db.prepare(
           'SELECT COUNT(*) c FROM users WHERE created_at <= ? AND last_active_at >= ?')
           .bind(now - 7 * day, now - 7 * day).first();
-        const avgCounts = await db.prepare(
-          `SELECT date, AVG(count) avg, COUNT(DISTINCT owner_id) owners FROM counts
-           WHERE date >= date('now', '-30 days') GROUP BY date ORDER BY date`).all();
         const eventTypes = await db.prepare(
           `SELECT type, COUNT(*) c FROM events WHERE created_at >= ? GROUP BY type`)
           .bind(now - 7 * day).all();
@@ -3603,42 +3931,36 @@ export async function handle(request, env) {
         const versions = await db.prepare(
           `SELECT app_version, COUNT(DISTINCT user_id) c FROM activity_days
            WHERE date >= date('now','-30 days') AND app_version IS NOT NULL GROUP BY app_version`).all();
+        // 감연 개수와 직접 닿는 기능 이름(+1 기록/페이스 토글)은 제외한다.
         const features = await db.prepare(
           `SELECT name, SUM(total) total FROM feature_daily
-           WHERE date >= date('now','-7 days') GROUP BY name`).all();
-        const streaks = await db.prepare(
-          `SELECT COUNT(*) users_with_counts, AVG(days) avg_days FROM (
-             SELECT owner_id, COUNT(DISTINCT date) days FROM counts GROUP BY owner_id)`).first();
+           WHERE date >= date('now', ?) AND name NOT IN ('plus_record', 'pace_on', 'pace_off')
+           GROUP BY name`).bind(`-${featureDays} days`).all();
+        const featureUsage = features.results.map((r) => ({
+          name: r.name, total: r.total < K ? null : r.total,
+        }));
+        const errors = (await db.prepare(
+          `SELECT code, SUM(total) total FROM error_daily
+           WHERE date >= date('now', ?) GROUP BY code`).bind(`-${featureDays} days`).all())
+          .results.map((r) => ({ code: r.code, total: r.total < K ? null : r.total }));
         return json(200, {
+          days: periodDays,
           totalUsers: suppress(total.c),
           retentionD1: await retention(1),
           retentionD7: await retention(7),
           retentionD14: await retention(14),
           platformDistribution: platforms.results.map((r) => ({ platform: r.platform, count: suppress(r.c) })),
           versionDistribution: versions.results.map((r) => ({ version: r.app_version, count: suppress(r.c) })),
-          featureUsage7d: features.results.map((r) => ({ name: r.name, total: r.total < K ? null : r.total })),
-          recordStreak: streaks.users_with_counts < K ? null
-            : { users: streaks.users_with_counts, avgRecordedDays: Math.round(streaks.avg_days * 10) / 10 },
+          featureUsage,
+          [`featureUsage${featureDays}d`]: featureUsage,
           signupsByDay: signups.results.map((r) => ({ date: r.d, count: suppress(r.c) })),
           dau: await active(1), wau: await active(7), mau: await active(30),
           modeDistribution: modes.results.map((r) => ({ mode: r.mode, count: suppress(r.c) })),
           retention7d: cohort.c < K ? null : Math.round((retained.c / cohort.c) * 1000) / 1000,
-          avgCountByDay: avgCounts.results.map((r) => ({
-            date: r.date, avg: r.owners < K ? null : Math.round(r.avg * 100) / 100,
-          })),
           events7d: eventTypes.results.map((r) => ({ type: r.type, count: suppress(r.c) })),
-          errors7d: (await db.prepare(
-            `SELECT code, SUM(total) total FROM error_daily WHERE date >= date('now','-7 days') GROUP BY code`).all())
-            .results.map((r) => ({ code: r.code, total: r.total < K ? null : r.total })),
-          paceToggle: await (async () => {
-            const rows = await db.prepare(
-              `SELECT name, SUM(total) total FROM feature_daily
-               WHERE name IN ('pace_on','pace_off') AND date >= date('now','-14 days') GROUP BY name`).all();
-            const on = rows.results.find((r) => r.name === 'pace_on')?.total ?? 0;
-            const off = rows.results.find((r) => r.name === 'pace_off')?.total ?? 0;
-            return on + off < K ? null : { on, off, offRatio: Math.round((off / (on + off)) * 1000) / 1000 };
-          })(),
-          note: '5명 미만 집단은 재식별 방지를 위해 숨김(null). 평균 개수는 공유 동의자 기준이라 전체 평균이 아님.',
+          errors,
+          [`errors${featureDays}d`]: errors,
+          note: '5명 미만 집단은 재식별 방지를 위해 숨김(null). 감연 개수 관련 집계는 관리자 화면에 표시하지 않음.',
         }, origin);
       }
       return fail(404, 'not_found', origin);

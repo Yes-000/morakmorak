@@ -26,6 +26,157 @@ export interface AdminSharedCharacter extends SharedCharacter {
   openReportCount?: number;
   aiVerdict?: string | null;
   aiReason?: string | null;
+  // status·moderationNote·author는 SharedCharacter에 이미 있다.
+}
+
+// ── 관리자(/admin 전용) 타입. 채팅 내용·감연 개수는 계약에 없다. ──
+export type AdminTimestamp = number | string | null;
+
+export interface AdminAuditEntry {
+  id: number | string;
+  admin_id?: string | null;
+  admin_name?: string | null;
+  action: string;
+  target_id?: string | null;
+  detail?: string | null;
+  created_at: AdminTimestamp;
+}
+
+export interface AdminOverview {
+  openReports: number;
+  pendingCharacters: number;
+  signupsToday: number;
+  activeToday: number;
+  totalUsers: number;
+  totalGroups: number;
+  activeGroups7d: number;
+  errorsToday: number;
+  lastUserBackupAt: AdminTimestamp;
+  recentAudit: AdminAuditEntry[];
+  signupsByDay: { date: string; count: number | null }[];
+  versionDistribution: { version: string; count: number | null }[];
+}
+
+export type AdminUserFilter = 'all' | 'suspended' | 'reported' | 'recent';
+export interface AdminUser {
+  id: string;
+  email: string | null;
+  display_name: string;
+  friend_code: string | null;
+  status: string;
+  created_at: AdminTimestamp;
+  last_active_at: AdminTimestamp;
+  providers: string | string[] | null;
+  friend_count: number;
+  open_reports: number;
+  group_count: number;
+  total_reports: number;
+  character_count: number;
+}
+
+export interface AdminUserDetail {
+  user: AdminUser;
+  groups: {
+    id: string; name: string; role: string;
+    member_count: number; joined_at: AdminTimestamp;
+  }[];
+  characters: {
+    id: string; name: string; status: string;
+    created_at: AdminTimestamp; like_count: number;
+  }[];
+  reportsReceived: {
+    id: number | string; reason: string; status: string;
+    created_at: AdminTimestamp; reporter_name: string | null;
+  }[];
+  auditTrail: {
+    id: number | string; action: string;
+    detail: string | null; created_at: AdminTimestamp;
+  }[];
+}
+
+export interface AdminReport {
+  id: number | string;
+  reason: string;
+  status: string;
+  created_at: AdminTimestamp;
+  reporter_name: string | null;
+  reporter_id: string | null;
+  target_id: string | null;
+  target_name: string | null;
+  target_open_reports: number;
+}
+
+export interface AdminGroup {
+  id: string;
+  name: string;
+  owner_id: string | null;
+  owner_name: string | null;
+  member_count: number;
+  created_at: AdminTimestamp;
+  updated_at: AdminTimestamp;
+  last_event_at: AdminTimestamp;
+}
+
+export interface AdminGroupDetail {
+  group: AdminGroup;
+  members: {
+    user_id: string; display_name: string; role: string;
+    joined_at: AdminTimestamp; status: string;
+  }[];
+  bans: { user_id: string; display_name: string; created_at: AdminTimestamp }[];
+}
+
+export interface AdminNotice {
+  id: number | string;
+  title: string;
+  body: string;
+  created_at: AdminTimestamp;
+  active: boolean | number;
+}
+
+/** 분포 항목. 키 이름(platform/version/mode/name/date)은 항목마다 다르다. */
+export interface AdminDistributionItem {
+  count: number | null;
+  [key: string]: unknown;
+}
+
+export interface AdminStats {
+  totalUsers: number | null;
+  dau: number | null;
+  wau: number | null;
+  mau: number | null;
+  retentionD1: number | null;
+  retentionD7: number | null;
+  retentionD14: number | null;
+  platformDistribution: AdminDistributionItem[] | null;
+  versionDistribution: AdminDistributionItem[] | null;
+  featureUsage7d: AdminDistributionItem[] | null;
+  signupsByDay: { date: string; count: number | null }[] | null;
+  modeDistribution: AdminDistributionItem[] | null;
+  events7d: number | AdminDistributionItem[] | null;
+  errors7d: number | AdminDistributionItem[] | null;
+  note?: string | null;
+  [key: string]: unknown;
+}
+
+export interface AdminUsage {
+  users: number;
+  events24h: number;
+  attachments: number;
+  attachmentBytes: number;
+  backups: number;
+  groups: number;
+  errorsToday: number;
+  lastUserBackupAt: AdminTimestamp;
+  appConfig: {
+    maintenance: boolean;
+    minVersionCode: number;
+    latestVersionCode: number;
+  } | null;
+  limits: Record<string, unknown> | null;
+  thresholds: Record<string, unknown> | null;
+  note?: string | null;
+  [key: string]: unknown;
 }
 
 const BASE = '/api';
@@ -460,8 +611,6 @@ export const api = {
   getBackup: () => call<{ data: string | null; updatedAt?: number }>('/me/backup'),
   deleteBackup: () => call('/me/backup', { method: 'DELETE' }),
   reportError: (code: string) => call('/errors', { method: 'POST', body: { code } }),
-  adminCreateNotice: (title: string, body: string) =>
-    call('/admin/notices', { method: 'POST', body: { title, body } }),
   async login(email: string, password: string) {
     const r = await call<{ token?: string; user: AuthUser }>('/auth/login', {
       method: 'POST', body: { email, password },
@@ -761,20 +910,73 @@ export const api = {
     call('/me/stats-consent', { method: 'PUT', body: { enabled, mode } }),
   sendAnalytics: (events: { name: string; count: number }[]) =>
     call('/analytics', { method: 'POST', body: { events } }),
-  // 어드민
-  adminUsers: () => call<{ users: Record<string, unknown>[] }>('/admin/users'),
-  adminStats: () => call<Record<string, unknown>>('/admin/stats'),
-  adminReports: () => call<{ reports: Record<string, unknown>[] }>('/admin/reports'),
-  adminAudit: () => call<{ audit: Record<string, unknown>[] }>('/admin/audit'),
-  adminAction: (id: string, action: 'suspend' | 'unsuspend' | 'delete') =>
-    call(`/admin/users/${id}/${action}`, { method: 'POST', body: {} }),
-  adminResolveReport: (id: number) => call(`/admin/reports/${id}/resolve`, { method: 'POST', body: {} }),
-  adminSharedCharacters: (status = 'pending_review') =>
-    call<{ characters: AdminSharedCharacter[]; total: number }>(
-      `/admin/shared-characters?status=${encodeURIComponent(status)}&limit=50`),
-  adminCharacterAction: (id: string, action: 'approve' | 'reject' | 'hide' | 'unhide') =>
-    call(`/admin/shared-characters/${encodeURIComponent(id)}/${action}`,
+  // ── 어드민(/admin 전용 화면에서만 호출한다. 앱 안에는 표시하지 않는다) ──
+  adminOverview: () => call<AdminOverview>('/admin/overview'),
+  adminUsers: (q = '', filter: AdminUserFilter = 'all') =>
+    call<{ users: AdminUser[] }>(
+      `/admin/users?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}`),
+  adminUser: (id: string) =>
+    call<AdminUserDetail>(`/admin/users/${encodeURIComponent(id)}`),
+  adminUserAction: (
+    id: string,
+    action: 'suspend' | 'unsuspend' | 'delete',
+    reason?: string,
+  ) => call(`/admin/users/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST', body: reason ? { reason } : {},
+  }),
+  /** 구 이름 호환. 새 코드는 adminUserAction을 쓴다. */
+  adminAction: (
+    id: string,
+    action: 'suspend' | 'unsuspend' | 'delete',
+    reason?: string,
+  ) => call(`/admin/users/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST', body: reason ? { reason } : {},
+  }),
+  adminReports: (status: 'open' | 'resolved' | 'all' = 'open') =>
+    call<{ reports: AdminReport[] }>(
+      `/admin/reports?status=${encodeURIComponent(status)}`),
+  adminResolveReport: (id: number | string) =>
+    call(`/admin/reports/${encodeURIComponent(String(id))}/resolve`,
       { method: 'POST', body: {} }),
+  adminGroups: (q = '') =>
+    call<{ groups: AdminGroup[] }>(`/admin/groups?q=${encodeURIComponent(q)}`),
+  adminGroup: (id: string) =>
+    call<AdminGroupDetail>(`/admin/groups/${encodeURIComponent(id)}`),
+  adminDissolveGroup: (id: string, reason?: string) =>
+    call(`/admin/groups/${encodeURIComponent(id)}/dissolve`, {
+      method: 'POST', body: reason ? { reason } : {},
+    }),
+  adminKickGroupMember: (id: string, userId: string, reason?: string) =>
+    call(`/admin/groups/${encodeURIComponent(id)}/kick`, {
+      method: 'POST', body: { userId, ...(reason ? { reason } : {}) },
+    }),
+  adminNotices: () => call<{ notices: AdminNotice[] }>('/admin/notices'),
+  adminCreateNotice: (title: string, body: string) =>
+    call('/admin/notices', { method: 'POST', body: { title, body } }),
+  adminUpdateNotice: (id: number | string, title: string, body: string) =>
+    call(`/admin/notices/${encodeURIComponent(String(id))}`, {
+      method: 'PUT', body: { title, body },
+    }),
+  adminNoticeAction: (id: number | string, action: 'activate' | 'deactivate') =>
+    call(`/admin/notices/${encodeURIComponent(String(id))}/${action}`,
+      { method: 'POST', body: {} }),
+  adminSharedCharacters: (status = 'pending_review', limit = 50) =>
+    call<{ characters: AdminSharedCharacter[]; total: number }>(
+      `/admin/shared-characters?status=${encodeURIComponent(status)}&limit=${limit}`),
+  adminCharacterAction: (
+    id: string,
+    action: 'approve' | 'reject' | 'hide' | 'unhide',
+    reason?: string,
+  ) => call(`/admin/shared-characters/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST', body: reason ? { reason } : {},
+  }),
+  adminDeleteCharacter: (id: string) =>
+    call(`/admin/shared-characters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminStats: (days: 7 | 30 = 7) =>
+    call<AdminStats>(`/admin/stats?days=${days}`),
+  adminUsage: () => call<AdminUsage>('/admin/usage'),
+  adminAudit: (q = '') =>
+    call<{ audit: AdminAuditEntry[] }>(`/admin/audit?q=${encodeURIComponent(q)}`),
 };
 
 /**
@@ -900,6 +1102,16 @@ export const ERROR_MESSAGES: Record<string, string> = {
   favorite_limit: '즐겨찾기는 100개까지예요. 안 쓰는 즐겨찾기를 먼저 풀어 주세요.',
   source_not_found: '원본 캐릭터를 찾을 수 없어요. 숨김·삭제됐을 수 있어요.',
   self: '내 캐릭터에는 할 수 없어요.',
+  reauth_required: '보안을 위해 다시 로그인한 뒤 시도해 주세요. 앱으로 가서 로그아웃 후 다시 로그인하면 돼요.',
+  recent_login_required: '보안을 위해 다시 로그인한 뒤 시도해 주세요. 앱으로 가서 로그아웃 후 다시 로그인하면 돼요.',
+  reauthentication_required: '보안을 위해 다시 로그인한 뒤 시도해 주세요. 앱으로 가서 로그아웃 후 다시 로그인하면 돼요.',
+  admin_forbidden: '관리자 권한이 없어요.',
+  character_not_found: '캐릭터를 찾을 수 없어요. 이미 삭제됐을 수 있어요.',
+  group_not_found: '그룹을 찾을 수 없어요. 이미 해산됐을 수 있어요.',
+  user_not_found: '회원을 찾을 수 없어요. 이미 삭제됐을 수 있어요.',
+  report_not_found: '신고를 찾을 수 없어요. 이미 처리됐을 수 있어요.',
+  notice_not_found: '공지를 찾을 수 없어요.',
+  already_resolved: '이미 처리된 신고예요.',
 };
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) {
