@@ -721,35 +721,6 @@ class MainActivity : Activity() {
                 }
             }, 3500)
         }
-        NowPackage.residents.forEach { resident ->
-            stageCharacter(
-                resident.name, resident.variant, 0,
-                NowPackage.routinePose(
-                    NowPackage.timeBand(java.time.LocalTime.now().hour), resident,
-                ),
-            ) { view ->
-                val line = NowPackage.dailyLineAt(
-                    LocalDate.now(), java.time.LocalTime.now(), resident,
-                )
-                view.bubble = line
-                view.playAction(
-                    when (resident.signature) {
-                        NowPackage.SignatureAction.FLOP -> BodyAction.FLOP
-                        NowPackage.SignatureAction.SPIN -> BodyAction.SPIN
-                        NowPackage.SignatureAction.STRETCH -> BodyAction.STRETCH
-                        NowPackage.SignatureAction.PEEP -> BodyAction.PEEP
-                    },
-                    1100,
-                )
-                view.invalidate()
-                view.postDelayed({
-                    if (view.bubble == line) {
-                        view.bubble = null
-                        view.invalidate()
-                    }
-                }, 3500)
-            }
-        }
         inAppStageNote = stageNote
 
         val launchBtn = Button(this).apply {
@@ -1486,6 +1457,10 @@ class MainActivity : Activity() {
         section.addView(mutedText(
             "앞뒤 순서와 특정 앱에서 숨기기는 오버레이 패널 캐릭터 탭 고급에서 바꿔요.", 12f,
         ))
+        section.addView(Button(this).apply {
+            text = "설명서"
+            setOnClickListener { showGuide() }
+        }.also { styleSoft(it) })
         section.addView(TextView(this).apply {
             text = "사용법: 내 캐릭터 탭=채팅, 상대 탭=말랑공, 내 캐릭터 더블탭=커지기, 길게 누르기=고정. 하단 탭(홈·그룹·캐릭터·기록·프로필)에서 설정을 바꿔요. 첨부 버튼으로 사진·영상·파일(2MB)을 보낼 수 있어요."
             textSize = 13f
@@ -1598,6 +1573,7 @@ class MainActivity : Activity() {
         // 첫 진입 탭 표시. 그룹 목록은 buildGroupUi가 이미 불러오므로
         // 여기서 다시 부르지 않는다.
         selectTab(currentTab, refreshGroup = false)
+        if (!Prefs.guideSeen(this)) showGuide()
         intent?.getStringExtra(EXTRA_ACCOUNT_FOCUS)?.let { focus ->
             accountStatusText?.post { scrollToAccount(focus == "signup") }
         }
@@ -1610,6 +1586,44 @@ class MainActivity : Activity() {
      * 앱 화면을 보고 있는 동안은 상호작용으로 쳐서, 오버레이를 한 번도
      * 안 띄운 기기에서 오프라인으로 잘못 보이지 않게 한다(표시 전용).
      */
+
+    /** 시안대로 6단계 사용법. 처음 실행 시 한 번, 프로필에서 다시 보기. */
+    private fun showGuide() {
+        val steps = listOf(
+            "1  캐릭터 띄우기" to "홈에서 '캐릭터 띄우기'를 켜고 '다른 앱 위에 표시'를 허용해 주세요. 내 캐릭터가 화면 가장자리에 앉아요.",
+            "2  친구랑 그룹 만들기" to "그룹 탭에서 새 그룹을 만들고 그룹코드를 복사해 친구에게 보내세요. 친구는 그 코드로 가입해요. (최대 5명)",
+            "3  내 캐릭터 눌러 채팅하기" to "내 캐릭터를 누르면 입력창이 열려요. 쓴 말은 말풍선으로 친구에게 바로 보여요.",
+            "4  친구 캐릭터 눌러 공 던지기" to "친구 캐릭터를 누르면 공을 던져요. 내 캐릭터를 두 번 누르면 커졌다 작아져요.",
+            "5  지금 뭐 하는지 보기" to "친구 캐릭터를 누르면 지금 쓰는 앱이 보여요. 보여주기 싫으면 설정에서 꺼요.",
+            "6  크기 · 모양 바꾸기" to "캐릭터 탭에서 모양과 크기를 바꾸고, 프로필에서 테마·알림을 설정할 수 있어요.",
+        )
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+            addView(TextView(this@MainActivity).apply {
+                text = "UnM 처음이세요?"; textSize = 24f
+                setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(UiTheme.TEXT)
+            })
+            addView(mutedText("혼자가 아니라, 옆자리에서 함께. 1분만 보면 바로 쓸 수 있어요.", 14f))
+            steps.forEach { (title, desc) ->
+                addView(TextView(this@MainActivity).apply {
+                    text = title; textSize = 17f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(UiTheme.TEXT)
+                    setPadding(0, dp(16), 0, dp(2))
+                })
+                addView(mutedText(desc, 14f))
+            }
+            addView(mutedText("나중에 프로필에서 다시 볼 수 있어요", 12f).apply {
+                setPadding(0, dp(16), 0, 0); gravity = Gravity.CENTER
+            })
+        }
+        android.app.AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("시작하기") { _, _ -> Prefs.setGuideSeen(this) }
+            .setOnCancelListener { Prefs.setGuideSeen(this) }
+            .show()
+    }
+
     private fun effectivePresenceMain(): String {
         if (Prefs.presenceMode(this) == "manual") return Prefs.presence(this)
         val screenOn = runCatching {

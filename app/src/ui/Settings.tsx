@@ -1303,9 +1303,9 @@ export function Settings(props: SettingsProps) {
                 checked={prefs.reduceMotion}
                 onChange={() => onPrefs({ reduceMotion: !prefs.reduceMotion })}
               />
-              <Block icon="sparkles" label="처음 안내" desc="처음 화면의 안내를 다시 봐요.">
+              <Block icon="sparkles" label="설명서" desc="사용법을 다시 봐요.">
                 <button type="button" className="sub-btn wide" onClick={props.onReviewOnboarding}>
-                  처음 안내 다시 보기
+                  설명서 보기
                 </button>
               </Block>
             </>

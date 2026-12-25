@@ -1,7 +1,7 @@
 {
   "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
-  "notes": "처음에는 내 캐릭터만 떠요. 활동 공유 기본 켜짐, 지금 앱 이름 표시, 캐릭터 기본 크기 아주 작게.",
+  "notes": "처음에는 내 캐릭터만 떠요. 사용법 설명서, 활동 공유 기본 켜짐·앱 이름 표시, 기본 크기 아주 작게.",
   "versionCode": 59,
   "versionName": "0.14.31",
-  "sha256": "6a794ed97a3857885fd7a5e2955f9fc411b3da54089174df242f78bf0945cc4c"
+  "sha256": "8c36a04e3f9a7deead33905dc6c4c13b92ee3d428a3c6a4026004a1ef5e062f2"
 }

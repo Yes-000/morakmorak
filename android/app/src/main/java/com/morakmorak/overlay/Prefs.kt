@@ -39,6 +39,9 @@ object Prefs {
     fun scale(ctx: Context): Int = sp(ctx).getInt("scale", 3)
     fun setScale(ctx: Context, v: Int) = sp(ctx).edit().putInt("scale", v).apply()
 
+    fun guideSeen(ctx: Context): Boolean = sp(ctx).getBoolean("guideSeenV1", false)
+    fun setGuideSeen(ctx: Context) = sp(ctx).edit().putBoolean("guideSeenV1", true).apply()
+
     fun nameplate(ctx: Context): Boolean = sp(ctx).getBoolean("nameplate", true)
     fun setNameplate(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("nameplate", v).apply()
 

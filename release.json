@@ -2,7 +2,7 @@
   "_comment": "버전 단일 원본. 버전 올릴 때 여기만 고치고 node scripts/version.mjs sync 실행. downloads는 실제 업로드된 조각 메타와 일치해야 하며, 새 설치 파일을 올릴 때 total/parts/filename을 함께 갱신한다.",
   "versionName": "0.14.31",
   "versionCode": 59,
-  "notes": "처음에는 내 캐릭터만 떠요. 활동 공유 기본 켜짐, 지금 앱 이름 표시, 캐릭터 기본 크기 아주 작게.",
+  "notes": "처음에는 내 캐릭터만 떠요. 사용법 설명서, 활동 공유 기본 켜짐·앱 이름 표시, 기본 크기 아주 작게.",
   "downloads": {
     "/morakmorak-windows.zip": {
       "prefix": "/win/win-part-",

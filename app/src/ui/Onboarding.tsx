@@ -32,6 +32,7 @@ export function Onboarding(props: {
   onEmailLogin?: () => void;
 }) {
   const [step, setStep] = useState(0);
+  const [pendingMode, setPendingMode] = useState<QuitMode>('messenger');
   const [termsAgreed, setTermsAgreed] = useState(false);
   const [privacyAgreed, setPrivacyAgreed] = useState(false);
   const [consentHint, setConsentHint] = useState(false);
@@ -45,8 +46,8 @@ export function Onboarding(props: {
           <Character bare label="" size={30} bodyColor={color} variant={variant} swirl={false} />
         </span>
         <span className="brand-name">UnM</span>
-        <span className="step-dots" aria-label={`${step + 1}단계 / 2단계`}>
-          {[0, 1].map((i) => (
+        <span className="step-dots" aria-label={`${step + 1}단계 / 3단계`}>
+          {[0, 1, 2].map((i) => (
             <span key={i} className={i === step ? 'dot active' : 'dot'} />
           ))}
         </span>
@@ -158,9 +159,7 @@ export function Onboarding(props: {
               role="radio"
               aria-checked={false}
               className="mode-choice mode-choice-primary"
-              onClick={() =>
-                props.onComplete({ variant, cushionColor: color, mode: 'messenger' })
-              }
+              onClick={() => { setPendingMode('messenger'); setStep(2); }}
             >
               <span className="mode-preview" aria-hidden="true">
                 <Character bare label="나" size={52} bodyColor={color} variant={variant} swirl={false} pose="walk" />
@@ -196,9 +195,7 @@ export function Onboarding(props: {
                 role="radio"
                 aria-checked={false}
                 className="mode-choice mode-choice-minor"
-                onClick={() =>
-                  props.onComplete({ variant, cushionColor: color, mode })
-                }
+                onClick={() => { setPendingMode(mode); setStep(2); }}
               >
                 <span className="mode-text">
                   <span className="mode-choice-label">
@@ -215,6 +212,35 @@ export function Onboarding(props: {
           <button className="text-btn onboarding-back" onClick={() => setStep(0)}>
             <LineIcon name="arrowLeft" size={15} /> 캐릭터 다시 고르기
           </button>
+        </>
+      )}
+
+
+      {step === 2 && (
+        <>
+          <div className="onboarding-copy">
+            <h1>UnM 처음이세요?</h1>
+            <p className="entrusted">혼자가 아니라, 옆자리에서 함께. 1분만 보면 바로 쓸 수 있어요.</p>
+          </div>
+          <ol className="guide-steps">
+            {[
+              ['캐릭터 띄우기', "홈에서 '캐릭터 띄우기'를 켜고 '다른 앱 위에 표시'를 허용해 주세요. 내 캐릭터가 화면 가장자리에 앉아요."],
+              ['친구랑 그룹 만들기', '그룹 탭에서 새 그룹을 만들고 그룹코드를 복사해 친구에게 보내세요. 친구는 그 코드로 가입해요. (최대 5명)'],
+              ['내 캐릭터 눌러 채팅하기', '내 캐릭터를 누르면 입력창이 열려요. 쓴 말은 말풍선으로 친구에게 바로 보여요.'],
+              ['친구 캐릭터 눌러 공 던지기', '친구 캐릭터를 누르면 공을 던져요. 내 캐릭터를 두 번 누르면 커졌다 작아져요.'],
+              ['지금 뭐 하는지 보기', '친구 캐릭터를 누르면 지금 쓰는 앱이 보여요. 보여주기 싫으면 설정에서 꺼요.'],
+              ['크기 · 모양 바꾸기', '캐릭터 탭에서 모양과 크기를 바꾸고, 프로필에서 테마·알림을 설정할 수 있어요.'],
+            ].map(([title, desc], i) => (
+              <li key={title} className="guide-step">
+                <span className="guide-num">{i + 1}</span>
+                <span><strong>{title}</strong><span className="hint block">{desc}</span></span>
+              </li>
+            ))}
+          </ol>
+          <button className="primary onboarding-cta" onClick={() => props.onComplete({ variant, cushionColor: color, mode: pendingMode })}>
+            시작하기
+          </button>
+          <p className="hint">나중에 프로필에서 다시 볼 수 있어요</p>
         </>
       )}
 
