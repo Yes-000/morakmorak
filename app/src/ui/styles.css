@@ -441,6 +441,10 @@ textarea.code-input { resize: vertical; line-height: 1.45; }
 @keyframes menu-in { from { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.94); } }
 
 /* 채팅 바 / 기록 / 스티커 */
+.chat-group-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 2px; }
+.chat-group-label { font-size: 0.8125rem; color: var(--muted); }
+.chat-group-chip { min-height: 44px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--card-border); background: var(--unselected); color: var(--text); font: inherit; cursor: pointer; }
+.chat-group-chip.selected { background: var(--primary); border-color: var(--primary); color: var(--on-selected); font-weight: 700; }
 .chat-bar {
   display: flex; align-items: center; gap: 4px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 999px;

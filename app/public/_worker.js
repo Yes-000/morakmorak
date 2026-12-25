@@ -4,31 +4,31 @@
 const DOWNLOADS = {
   '/morakmorak-windows.zip': {
     prefix: '/win/win-part-',
-    parts: 6,
-    total: 125378997,
+    parts: 7,
+    total: 142143779,
     type: 'application/zip',
-    filename: 'UnM-0.14.30-win.zip',
+    filename: 'UnM-0.14.32-win.zip',
   },
   '/UnM-Setup.exe': {
     prefix: '/win-exe/exe-part-',
-    parts: 5,
-    total: 91563418,
+    parts: 6,
+    total: 108395891,
     type: 'application/octet-stream',
-    filename: 'UnM-Setup-0.14.30.exe',
+    filename: 'UnM-Setup-0.14.32.exe',
   },
   '/UnM-mac-arm64.zip': {
     prefix: '/mac-arm64/part-',
-    parts: 5,
-    total: 97250758,
+    parts: 6,
+    total: 115248535,
     type: 'application/zip',
-    filename: 'UnM-0.14.30-arm64-mac.zip',
+    filename: 'UnM-0.14.32-arm64-mac.zip',
   },
   '/UnM-mac-x64.zip': {
     prefix: '/mac-x64/part-',
-    parts: 5,
-    total: 102724435,
+    parts: 6,
+    total: 119400635,
     type: 'application/zip',
-    filename: 'UnM-0.14.30-mac.zip',
+    filename: 'UnM-0.14.32-mac.zip',
   },
 };
 const API_ORIGIN = 'https://morakmorak-api.minminy1346.workers.dev';

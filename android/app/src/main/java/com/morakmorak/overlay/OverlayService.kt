@@ -88,6 +88,8 @@ class OverlayService : Service() {
     // 그룹: 표시 그룹 멤버(내부 키 -> 멤버·소속 그룹), 표시 그룹 id, 폴링 상태
     private val groupMembers = mutableMapOf<String, DisplayGroupMember>()
     @Volatile private var visibleGroupIds: List<String> = emptyList()
+    @Volatile private var visibleChatGroups: List<Pair<String, String>> = emptyList()
+    private var chatGroupRow: ChipFlowLayout? = null
     private var groupPollScheduled = false
     @Volatile private var groupPollInFlight = false
     /** 적응형 폴링: 마지막 신호(변화 수신·내 활동) 시각과 연속 실패 수. */
@@ -614,9 +616,11 @@ class OverlayService : Service() {
         fromServer: Boolean = false,
     ) {
         // 생성 중 임시 그룹은 채팅 전송 대상이 아니다(서버 id가 아직 없음).
-        visibleGroupIds = GroupLogic.visibleGroups(groups)
+        val shown = GroupLogic.visibleGroups(groups)
             .filterNot { it.id.startsWith(PENDING_GROUP_PREFIX) }
-            .map { it.id }
+        visibleGroupIds = shown.map { it.id }
+        visibleChatGroups = shown.map { it.id to it.name }
+        refreshChatGroupRow()
         if (fromServer && myId != null) {
             // 서버가 내려준 내 닉네임·활동 공유를 로컬에 맞춘다.
             // 아직 못 보낸 로컬 변경(dirty)이 있으면 덮지 않는다.
@@ -1035,7 +1039,7 @@ class OverlayService : Service() {
         }
     }
 
-    /** 파일 선택 액티비티가 건넨 첨부를 표시 그룹 전부에 보낸다. */
+    /** 파일 선택 액티비티가 건넨 첨부를 선택한 그룹 하나에만 보낸다. */
     private fun handlePickedFile(intent: Intent) {
         val token = intent.getStringExtra(EXTRA_ATTACHMENT_TOKEN) ?: return
         val picked = PendingAttachment.take(this, token)
@@ -1044,7 +1048,7 @@ class OverlayService : Service() {
             return
         }
         val (fileName, mimeType, bytes) = picked
-        val groupIds = visibleGroupIds
+        val groupIds = listOfNotNull(selectedChatGroupId())
         if (Auth.loadUser(this) == null) {
             toastLong("로그인해야 파일을 보낼 수 있어요")
             return
@@ -1125,32 +1129,78 @@ class OverlayService : Service() {
         }.start()
     }
 
+    /** 채팅 보낼 그룹 하나: 선택한 표시 그룹, 없으면 첫 표시 그룹. */
+    private fun selectedChatGroupId(): String? {
+        val selected = Prefs.selectedChatGroupId(this)
+        return visibleGroupIds.firstOrNull { it == selected }
+            ?: visibleGroupIds.firstOrNull()
+    }
+
     /**
-     * 표시 그룹 전부에 채팅을 보낸다. 그룹마다 멱등키를 붙여
-     * 로컬 큐에 먼저 적재한 뒤 전송하므로, 실패하거나 앱이
-     * 죽어도 같은 키로 재전송되어 중복 없이 도착한다.
+     * 선택한 그룹 하나에만 채팅을 보낸다. 멱등키를 붙여 로컬 큐에
+     * 먼저 적재한 뒤 전송하므로, 실패하거나 앱이 죽어도 같은 키로
+     * 재전송되어 중복 없이 도착한다.
      */
     private fun sendChatToVisibleGroups(text: String) {
+        val groupId = selectedChatGroupId() ?: return
         val now = System.currentTimeMillis()
         lastPollSignalAt = now
         synchronized(chatOutboxLock) {
-            var queue = Prefs.pendingChats(this)
-            visibleGroupIds.forEach { groupId ->
-                queue = ChatOutboxLogic.enqueue(
-                    queue,
-                    PendingChat(
-                        groupId = groupId,
-                        body = text,
-                        clientRequestId =
-                            java.util.UUID.randomUUID().toString(),
-                        createdAtMs = now,
-                    ),
-                    now,
-                )
-            }
+            val queue = ChatOutboxLogic.enqueue(
+                Prefs.pendingChats(this),
+                PendingChat(
+                    groupId = groupId,
+                    body = text,
+                    clientRequestId = java.util.UUID.randomUUID().toString(),
+                    createdAtMs = now,
+                ),
+                now,
+            )
             Prefs.setPendingChats(this, queue)
         }
         flushChatOutbox()
+    }
+
+    /** 입력창 위 보낼 그룹 선택 칩(표시 그룹 2개일 때만). */
+    private fun refreshChatGroupRow() {
+        val row = chatGroupRow ?: return
+        handler.post {
+            row.removeAllViews()
+            val groups = visibleChatGroups
+            row.visibility = if (groups.size > 1) View.VISIBLE else View.GONE
+            if (groups.size <= 1) return@post
+            val selected = selectedChatGroupId()
+            row.addView(TextView(this).apply {
+                text = "보낼 그룹"
+                textSize = 13f
+                setTextColor(UiTheme.MUTED)
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+            })
+            groups.forEach { (id, name) ->
+                val isSelected = id == selected
+                row.addView(Button(this).apply {
+                    text = name
+                    textSize = 14f
+                    isAllCaps = false
+                    minWidth = 0; minimumWidth = 0
+                    minHeight = dp(48); minimumHeight = dp(48)
+                    setPadding(dp(16), dp(3), dp(16), dp(3))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(999).toFloat()
+                        setColor(if (isSelected) UiTheme.PRIMARY else UiTheme.UNSELECTED)
+                        setStroke(dp(1), if (isSelected) UiTheme.PRIMARY else UiTheme.CARD_BORDER)
+                    }
+                    setTextColor(if (isSelected) UiTheme.ON_SELECTED else UiTheme.TEXT)
+                    contentDescription = "$name 그룹에 채팅 보내기"
+                    setOnClickListener {
+                        Prefs.setSelectedChatGroupId(this@OverlayService, id)
+                        refreshChatGroupRow()
+                        editText?.hint = "${name}에 말하기"
+                    }
+                })
+            }
+            editText?.hint = "${groups.firstOrNull { it.first == selected }?.second ?: groups[0].second}에 말하기"
+        }
     }
 
     private val chatRetry = object : Runnable {
@@ -3607,7 +3657,14 @@ class OverlayService : Service() {
             "세부 활동 보이기/숨기기",
         ) { toggleActivityDetailFromInput() }
         refreshActivityEyeButton()
+        val groupRow = ChipFlowLayout(this).apply {
+            gapPx = dp(8)
+            visibility = View.GONE
+        }
+        chatGroupRow = groupRow
+        chatArea.addView(groupRow)
         chatArea.addView(emojiRow)
+        refreshChatGroupRow()
 
         // 첨부 메뉴: + 버튼을 누르면 입력칸 위에 사진/영상/파일 행이 먼저 뜬다.
         // 고른 뒤에야 모드에 맞는 선택창(사진·영상=Photo Picker/갤러리,
@@ -3799,7 +3856,7 @@ class OverlayService : Service() {
     }
 
     /**
-     * 첨부: 사진/영상/PDF/txt, 2MB까지. 표시 중인 그룹 전부에 보낸다.
+     * 첨부: 사진/영상/PDF/txt, 2MB까지. 선택한 그룹 하나에만 보낸다.
      * 로그인·표시 그룹이 없으면 선택창을 열기 전에 안내한다.
      * 고른 모드를 선택 액티비티에 건네 사진/파일 선택창을 나눈다.
      */
@@ -3891,6 +3948,7 @@ class OverlayService : Service() {
         }
         refreshQuitPanel()
         refreshActivityEyeButton()
+        refreshChatGroupRow()
         if (!inputShown) {
             runCatching { wm.addView(row, params) }
             inputShown = true
@@ -3957,7 +4015,7 @@ class OverlayService : Service() {
         playSound(SoundKind.SEND)
         showBubble(me, text, 4500)
         record(displayNameFor("나"), true, text, "chat")
-        // 표시 중인 그룹 전부로 보낸다. 실제 답장은 이벤트 폴링으로만 온다.
+        // 선택한 그룹 하나에만 보낸다. 실제 답장은 이벤트 폴링으로만 온다.
         sendChatToVisibleGroups(text)
         if (!Prefs.quiet(this)) {
             handler.postDelayed({

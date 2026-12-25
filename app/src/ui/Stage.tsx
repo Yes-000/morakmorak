@@ -2761,6 +2761,23 @@ export function Stage(props: StageProps) {
             </div>
           )}
 
+          {(props.chatGroups?.length ?? 0) > 1 && (
+            <div className="chat-group-row" role="radiogroup" aria-label="채팅 보낼 그룹">
+              <span className="chat-group-label">보낼 그룹</span>
+              {props.chatGroups!.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={props.selectedChatGroupId === g.id}
+                  className={`chat-group-chip${props.selectedChatGroupId === g.id ? ' selected' : ''}`}
+                  onClick={() => props.onSelectChatGroup?.(g.id)}
+                >
+                  {g.name}
+                </button>
+              ))}
+            </div>
+          )}
           <form className="chat-bar" onSubmit={sendText}>
             <button
               ref={attachButtonRef}
@@ -2816,7 +2833,7 @@ export function Stage(props: StageProps) {
               maxLength={80}
               placeholder={
                 props.groupChatEnabled
-                  ? '표시 중인 그룹에 말하기'
+                  ? `${props.chatGroups?.find((g) => g.id === props.selectedChatGroupId)?.name ?? props.chatGroups?.[0]?.name ?? '그룹'}에 말하기`
                   : props.effectivePresence === 'offline'
                     ? '오프라인이에요. 말풍선만 이 기기에 남아요'
                     : '주민에게 짧게 말하기 (짧은 반응만 와요)'

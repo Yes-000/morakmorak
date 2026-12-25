@@ -83,6 +83,7 @@ import {
 import {
   mergeServerGroups,
   visibleGroups,
+  selectedChatGroup,
   visibleRealMembers,
   type IncomingStageEvent,
   type RealStageMember,
@@ -838,6 +839,17 @@ export default function App() {
     [groups, authUser],
   );
   const shownGroups = useMemo(() => visibleGroups(groups), [groups]);
+  // 채팅 보낼 그룹 하나만 고른다(표시 2개여도 둘 다에게 가지 않는다).
+  const [selectedChatGroupId, setSelectedChatGroupId] = useState<string | null>(
+    () => localStorage.getItem('morakmorak:selectedChatGroup'),
+  );
+  const chatTargetGroup = selectedChatGroup(groups, selectedChatGroupId);
+  const chatTargetRef = useRef<ServerGroup | null>(null);
+  chatTargetRef.current = chatTargetGroup;
+  const selectChatGroup = (groupId: string) => {
+    setSelectedChatGroupId(groupId);
+    localStorage.setItem('morakmorak:selectedChatGroup', groupId);
+  };
 
   function handleRealInteract(member: RealStageMember, type: 'ball') {
     if (!member.groupId) return;
@@ -871,15 +883,11 @@ export default function App() {
    * 표시 그룹이 없으면 수락된 친구마다 업로드(x-recipient-id)+file 이벤트.
    */
   async function handleSendFile(file: File, mimeType: string): Promise<AttachmentMeta> {
-    const targets = visibleGroups(groupsRef.current);
-    if (targets.length > 0) {
-      let first: AttachmentMeta | null = null;
-      for (const group of targets) {
-        const meta = await api.uploadAttachment(file, mimeType, { groupId: group.id });
-        await api.sendGroupEvent(group.id, 'file', undefined, meta.id);
-        first ??= meta;
-      }
-      return first!;
+    const group = selectedChatGroup(groupsRef.current, selectedChatGroupId);
+    if (group) {
+      const meta = await api.uploadAttachment(file, mimeType, { groupId: group.id });
+      await api.sendGroupEvent(group.id, 'file', undefined, meta.id);
+      return meta;
     }
     if (acceptedFriends.length > 0) {
       let first: AttachmentMeta | null = null;
@@ -979,17 +987,14 @@ export default function App() {
   }
 
   function handleGroupChat(text: string) {
-    const targets = visibleGroups(groupsRef.current);
-    if (targets.length === 0) return;
-    let items = chatQueueRef.current;
-    for (const group of targets) {
-      items = enqueueChat(items, {
-        clientRequestId: newClientRequestId(),
-        targetKind: 'group',
-        targetId: group.id,
-        text,
-      });
-    }
+    const group = chatTargetRef.current;
+    if (!group) return;
+    const items = enqueueChat(chatQueueRef.current, {
+      clientRequestId: newClientRequestId(),
+      targetKind: 'group',
+      targetId: group.id,
+      text,
+    });
     setChatQueue(items);
     saveChatQueue(localStorage, items);
     void flushChat(items);
@@ -1177,6 +1182,9 @@ export default function App() {
           guideSignal={guideSignal}
           realMembers={realMembers}
           shownGroupNames={shownGroups.map((g) => g.name)}
+          chatGroups={shownGroups.map((g) => ({ id: g.id, name: g.name }))}
+          selectedChatGroupId={chatTargetGroup?.id ?? null}
+          onSelectChatGroup={selectChatGroup}
           onRealInteract={handleRealInteract}
           onMyGrow={handleMyGrow}
           onSendFile={handleSendFile}
@@ -1374,6 +1382,9 @@ export default function App() {
           onReviewOnboarding={() => setReviewingOnboarding(true)}
           onSendChat={handleRecordChat}
           groupChatEnabled={shownGroups.length > 0}
+          chatGroups={shownGroups.map((g) => ({ id: g.id, name: g.name }))}
+          selectedChatGroupId={chatTargetGroup?.id ?? null}
+          onSelectChatGroup={selectChatGroup}
           quit={{
             state,
             now,
@@ -1512,6 +1523,9 @@ function Home(props: {
   guideSignal: GuideSignal | null;
   realMembers: RealStageMember[];
   shownGroupNames: string[];
+  chatGroups: { id: string; name: string }[];
+  selectedChatGroupId: string | null;
+  onSelectChatGroup: (groupId: string) => void;
   onRealInteract: (member: RealStageMember, type: 'ball') => void;
   onMyGrow: () => void;
   onSendFile: (file: File, mimeType: string) => Promise<AttachmentMeta>;
@@ -1577,6 +1591,9 @@ function Home(props: {
         loggedIn={props.loggedIn}
         onNotice={props.onNotice}
         groupChatEnabled={props.shownGroupNames.length > 0}
+        chatGroups={props.chatGroups}
+        selectedChatGroupId={props.selectedChatGroupId}
+        onSelectChatGroup={props.onSelectChatGroup}
         onGroupChat={props.onGroupChat}
         pendingBubble={props.pendingBubble}
         onPendingBubbleConsumed={props.onPendingBubbleConsumed}

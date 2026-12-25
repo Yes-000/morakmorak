@@ -144,8 +144,11 @@ export interface SettingsProps {
   onReviewOnboarding: () => void;
   /** 기록 탭에서 바로 채팅 보내기. 기록에 쌓인 전체 목록을 돌려준다. */
   onSendChat?: (text: string) => ChatEntry[];
-  /** 표시 중인 그룹이 있으면 그룹 채팅으로 나간다(placeholder 안내용). */
+  /** 표시 중인 그룹이 있으면 선택한 그룹으로만 채팅이 나간다. */
   groupChatEnabled?: boolean;
+  chatGroups?: { id: string; name: string }[];
+  selectedChatGroupId?: string | null;
+  onSelectChatGroup?: (groupId: string) => void;
 }
 
 export type { SettingsTab };
@@ -473,6 +476,9 @@ function SizePreview(props: {
 function ChatHistorySection(props: {
   onSendChat?: (text: string) => ChatEntry[];
   groupChatEnabled?: boolean;
+  chatGroups?: { id: string; name: string }[];
+  selectedChatGroupId?: string | null;
+  onSelectChatGroup?: (groupId: string) => void;
 }) {
   const [history, setHistory] = useState<ChatEntry[]>(() => loadChat());
   const [draft, setDraft] = useState('');
@@ -583,6 +589,16 @@ function ChatHistorySection(props: {
         )}
       </div>
       <p className="hint">최근 3일만 이 기기에 남아요.</p>
+      {(props.chatGroups?.length ?? 0) > 1 && (
+        <div className="chat-group-row" role="radiogroup" aria-label="채팅 보낼 그룹">
+          <span className="chat-group-label">보낼 그룹</span>
+          {props.chatGroups!.map((g) => (
+            <button key={g.id} type="button" role="radio" aria-checked={props.selectedChatGroupId === g.id}
+              className={`chat-group-chip${props.selectedChatGroupId === g.id ? ' selected' : ''}`}
+              onClick={() => props.onSelectChatGroup?.(g.id)}>{g.name}</button>
+          ))}
+        </div>
+      )}
       <form className="chat-bar record-chat-bar" onSubmit={send}>
         <input
           ref={inputRef}
@@ -591,7 +607,7 @@ function ChatHistorySection(props: {
           maxLength={80}
           placeholder={
             props.groupChatEnabled
-              ? '표시 중인 그룹에 말하기'
+              ? `${props.chatGroups?.find((g) => g.id === props.selectedChatGroupId)?.name ?? props.chatGroups?.[0]?.name ?? '그룹'}에 말하기`
               : '여기서 바로 말하기'
           }
           aria-label="메시지 입력"
@@ -1244,13 +1260,13 @@ export function Settings(props: SettingsProps) {
             <>
               {!quitCampaign ? (
                 <>
-                  <ChatHistorySection onSendChat={props.onSendChat} groupChatEnabled={props.groupChatEnabled} />
+                  <ChatHistorySection onSendChat={props.onSendChat} groupChatEnabled={props.groupChatEnabled} chatGroups={props.chatGroups} selectedChatGroupId={props.selectedChatGroupId} onSelectChatGroup={props.onSelectChatGroup} />
                   <RecordTab quit={props.quit} hide={props.hide} onToggleHide={props.onToggleHide} />
                 </>
               ) : (
                 <>
                   <RecordTab quit={props.quit} hide={props.hide} onToggleHide={props.onToggleHide} />
-                  <ChatHistorySection onSendChat={props.onSendChat} groupChatEnabled={props.groupChatEnabled} />
+                  <ChatHistorySection onSendChat={props.onSendChat} groupChatEnabled={props.groupChatEnabled} chatGroups={props.chatGroups} selectedChatGroupId={props.selectedChatGroupId} onSelectChatGroup={props.onSelectChatGroup} />
                 </>
               )}
             </>

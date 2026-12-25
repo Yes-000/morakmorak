@@ -168,8 +168,12 @@ export interface StageProps {
   loggedIn?: boolean;
   /** 토스트 안내(파일 검증·전송 실패 등). */
   onNotice?: (msg: string) => void;
-  /** 표시 그룹이 하나라도 켜져 있으면 채팅을 그 그룹들에 보낸다. */
+  /** 표시 그룹이 하나라도 켜져 있으면 선택한 그룹 하나에만 채팅을 보낸다. */
   groupChatEnabled?: boolean;
+  /** 표시 중인 그룹(최대 2개). 2개면 입력창 위에 선택 칩을 보여준다. */
+  chatGroups?: { id: string; name: string }[];
+  selectedChatGroupId?: string | null;
+  onSelectChatGroup?: (groupId: string) => void;
   onGroupChat?: (text: string) => void;
   /** 기록 탭에서 보낸 말풍선. 무대가 뜨면 내 캐릭터 위에 보여준다. */
   pendingBubble?: { text: string; at: number } | null;

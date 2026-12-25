@@ -8,6 +8,7 @@ import {
   normalizeVariant,
   remainingInviteSlots,
   visibleGroupCount,
+  selectedChatGroup,
   memberActivity,
   memberActivityLink,
   visibleRealMembers,
@@ -70,6 +71,16 @@ describe('표시 그룹 2개 제한', () => {
     const two = [group('a', { visible: true }), group('b', { visible: true })];
     expect(canEnableVisible(two, 'a')).toBe(true);
     expect(canEnableVisible(two, '없는그룹')).toBe(false);
+  });
+});
+
+describe('채팅 보낼 그룹 선택', () => {
+  it('표시 2개여도 선택한 그룹 하나만 고른다', () => {
+    const two = [group('a', { visible: true }), group('b', { visible: true })];
+    expect(selectedChatGroup(two, 'b')?.id).toBe('b');
+    expect(selectedChatGroup(two, null)?.id).toBe('a');
+    expect(selectedChatGroup(two, '없는그룹')?.id).toBe('a');
+    expect(selectedChatGroup([group('a')], 'a')).toBeNull();
   });
 });
 

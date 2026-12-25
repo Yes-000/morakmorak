@@ -78,6 +78,12 @@ fun main() {
         listOf("a", "b"),
     )
 
+    // 채팅은 표시 2개여도 선택한 그룹 하나에만 간다.
+    checkEq("선택한 그룹만", GroupLogic.selectedChatGroup(two, "b")?.id, "b")
+    checkEq("선택 없으면 첫 그룹", GroupLogic.selectedChatGroup(two, null)?.id, "a")
+    checkEq("없는 선택이면 첫 그룹", GroupLogic.selectedChatGroup(two, "zzz")?.id, "a")
+    checkEq("표시 없으면 없음", GroupLogic.selectedChatGroup(none, "a")?.id, null)
+
     // --- 중복 제거 · 본인 제외 ---
     val g1 = group(
         "g1", true, name = "회사",

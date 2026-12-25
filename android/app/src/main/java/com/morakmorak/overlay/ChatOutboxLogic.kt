@@ -5,7 +5,7 @@ import java.util.Base64
 /**
  * 채팅 재전송 큐 한 건. [clientRequestId]는 멱등키라 같은 건을
  * 몇 번 다시 보내도 서버에 한 번만 기록된다(서버 계약).
- * 그룹마다 한 건씩 쌓인다(표시 그룹 전부로 보내는 기존 동작 유지).
+ * 선택한 그룹 한 건씩 쌓인다.
  */
 data class PendingChat(
     val groupId: String,

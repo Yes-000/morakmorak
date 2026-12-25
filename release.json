@@ -1,36 +1,36 @@
 {
   "_comment": "버전 단일 원본. 버전 올릴 때 여기만 고치고 node scripts/version.mjs sync 실행. downloads는 실제 업로드된 조각 메타와 일치해야 하며, 새 설치 파일을 올릴 때 total/parts/filename을 함께 갱신한다.",
-  "versionName": "0.14.31",
-  "versionCode": 59,
-  "notes": "처음에는 내 캐릭터만 떠요. 사용법 설명서, 활동 공유 기본 켜짐·앱 이름 표시, 기본 크기 아주 작게.",
+  "versionName": "0.14.32",
+  "versionCode": 60,
+  "notes": "그룹이 2개면 보낼 그룹을 골라서 채팅해요. 설명서에 감연 캠페인과 꾹 눌러 고정하기 안내를 넣었어요.",
   "downloads": {
     "/morakmorak-windows.zip": {
       "prefix": "/win/win-part-",
-      "parts": 6,
-      "total": 125378997,
+      "parts": 7,
+      "total": 142143779,
       "type": "application/zip",
-      "filename": "UnM-0.14.31-win.zip"
+      "filename": "UnM-0.14.32-win.zip"
     },
     "/UnM-Setup.exe": {
       "prefix": "/win-exe/exe-part-",
-      "parts": 5,
-      "total": 91563418,
+      "parts": 6,
+      "total": 108395891,
       "type": "application/octet-stream",
-      "filename": "UnM-Setup-0.14.31.exe"
+      "filename": "UnM-Setup-0.14.32.exe"
     },
     "/UnM-mac-arm64.zip": {
       "prefix": "/mac-arm64/part-",
-      "parts": 5,
-      "total": 97250758,
+      "parts": 6,
+      "total": 115248535,
       "type": "application/zip",
-      "filename": "UnM-0.14.31-arm64-mac.zip"
+      "filename": "UnM-0.14.32-arm64-mac.zip"
     },
     "/UnM-mac-x64.zip": {
       "prefix": "/mac-x64/part-",
-      "parts": 5,
-      "total": 102724435,
+      "parts": 6,
+      "total": 119400635,
       "type": "application/zip",
-      "filename": "UnM-0.14.31-mac.zip"
+      "filename": "UnM-0.14.32-mac.zip"
     }
   }
 }

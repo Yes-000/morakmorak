@@ -1,7 +1,7 @@
 {
   "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
-  "notes": "처음에는 내 캐릭터만 떠요. 사용법 설명서, 활동 공유 기본 켜짐·앱 이름 표시, 기본 크기 아주 작게.",
-  "versionCode": 59,
-  "versionName": "0.14.31",
-  "sha256": "8c36a04e3f9a7deead33905dc6c4c13b92ee3d428a3c6a4026004a1ef5e062f2"
+  "notes": "그룹이 2개면 보낼 그룹을 골라서 채팅해요. 설명서에 감연 캠페인과 꾹 눌러 고정하기 안내를 넣었어요.",
+  "versionCode": 60,
+  "versionName": "0.14.32",
+  "sha256": "e7cf8912aea5cf35a16614db15220e2d27a015a2b7ca87e1c8c8150bcdc9783a"
 }

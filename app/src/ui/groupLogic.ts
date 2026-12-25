@@ -83,6 +83,15 @@ export function visibleGroups(groups: readonly ServerGroup[]): ServerGroup[] {
   return groups.filter(isGroupVisible);
 }
 
+/** 채팅 보낼 그룹 하나: 선택한 표시 그룹, 없으면 첫 표시 그룹. */
+export function selectedChatGroup(
+  groups: readonly ServerGroup[],
+  selectedId: string | null,
+): ServerGroup | null {
+  const shown = visibleGroups(groups);
+  return shown.find((g) => g.id === selectedId) ?? shown[0] ?? null;
+}
+
 export function visibleGroupCount(groups: readonly ServerGroup[]): number {
   return visibleGroups(groups).length;
 }

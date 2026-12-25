@@ -49,6 +49,12 @@ object GroupLogic {
     fun visibleGroups(groups: List<MorakGroup>): List<MorakGroup> =
         groups.filter { it.visible }.take(MAX_VISIBLE_GROUPS)
 
+    /** 채팅 보낼 그룹 하나: 선택한 표시 그룹, 없으면 첫 표시 그룹. */
+    fun selectedChatGroup(groups: List<MorakGroup>, selectedId: String?): MorakGroup? {
+        val shown = visibleGroups(groups)
+        return shown.firstOrNull { it.id == selectedId } ?: shown.firstOrNull()
+    }
+
     /**
      * 오버레이에 띄울 그룹 멤버 목록.
      * 표시 그룹(최대 2개)의 멤버 중 본인을 빼고, 같은 사람이 두 그룹에

@@ -723,6 +723,14 @@ object Prefs {
     /** 캐시를 받은 시각(ms). 없으면 0. */
     fun groupCacheAt(ctx: Context): Long = sp(ctx).getLong("groupCacheAt", 0L)
 
+    /** 채팅 보낼 그룹 하나(표시 2개여도 선택한 그룹에만 보낸다). */
+    fun selectedChatGroupId(ctx: Context): String? =
+        sp(ctx).getString("selectedChatGroupId", null)?.takeIf { it.isNotBlank() }
+
+    fun setSelectedChatGroupId(ctx: Context, groupId: String) {
+        sp(ctx).edit().putString("selectedChatGroupId", groupId).apply()
+    }
+
     // ---------- 채팅 재전송 큐 (서버 파생, 로그아웃 시 삭제) ----------
 
     /** 전송 실패해 재시도를 기다리는 채팅. 앱을 껐다 켜도 남는다. */
