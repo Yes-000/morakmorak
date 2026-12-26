@@ -31,6 +31,18 @@ export function loadRelease(root = ROOT) {
   if (!Number.isInteger(release.versionCode) || release.versionCode <= 0) {
     throw new Error(`release.json versionCode 형식 오류: ${release.versionCode}`);
   }
+  if (release.storeVersionCode !== undefined &&
+      (!Number.isInteger(release.storeVersionCode) || release.storeVersionCode <= 0 ||
+       release.storeVersionCode > release.versionCode)) {
+    throw new Error(
+      `release.json storeVersionCode 형식 오류: ${release.storeVersionCode} ` +
+      '(Play 게시 버전은 versionCode 이하여야 함)');
+  }
+  if (release.storeVersionCode !== undefined &&
+      !/^\d+\.\d+\.\d+$/.test(release.storeVersionName ?? '')) {
+    throw new Error(
+      `release.json storeVersionName 형식 오류: ${release.storeVersionName}`);
+  }
   return release;
 }
 
@@ -98,6 +110,19 @@ export function collectMismatches(root = ROOT, release = loadRelease(root)) {
   }
   if (notes && versionJson.notes !== notes) {
     add('app/public/version.json', 'notes가 release.json과 다름');
+  }
+  if (release.storeVersionCode !== undefined &&
+      versionJson.storeVersionCode !== release.storeVersionCode) {
+    add('app/public/version.json',
+      `storeVersionCode ${versionJson.storeVersionCode} != ${release.storeVersionCode}`);
+  }
+  if (release.storeVersionName &&
+      versionJson.storeVersionName !== release.storeVersionName) {
+    add('app/public/version.json',
+      `storeVersionName ${versionJson.storeVersionName} != ${release.storeVersionName}`);
+  }
+  if (release.storeNotes && versionJson.storeNotes !== release.storeNotes) {
+    add('app/public/version.json', 'storeNotes가 release.json과 다름');
   }
   if (!/^[0-9a-f]{64}$/.test(versionJson.sha256 ?? '')) {
     add('app/public/version.json', 'sha256 형식 오류 (APK 해시 재계산 필요)', false);
@@ -211,6 +236,11 @@ export function sync(root = ROOT, options = {}) {
   versionJson.versionName = versionName;
   versionJson.versionCode = versionCode;
   if (notes) versionJson.notes = notes;
+  if (release.storeVersionCode !== undefined) {
+    versionJson.storeVersionCode = release.storeVersionCode;
+  }
+  if (release.storeVersionName) versionJson.storeVersionName = release.storeVersionName;
+  if (release.storeNotes) versionJson.storeNotes = release.storeNotes;
   if (options.apkSha256) versionJson.sha256 = options.apkSha256;
   writeJson(root, 'app/public/version.json', versionJson);
 

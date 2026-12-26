@@ -28,8 +28,8 @@ node server/admin.mjs set <내 사용자 ID> --deploy
 ## 카카오 로그인 등록 (사용자 계정으로 직접)
 
 1. https://developers.kakao.com 에서 애플리케이션 추가
-   (이미 등록된 앱 이름은 "모락모락"이다. 콘솔 표시명은 UnM(유엔엠)으로
-   추후 변경 필요하며, 변경 전까지 로그인 화면에는 옛 이름이 표시된다)
+   (기존 앱 콘솔 표시명은 2026-12-22에 UnM으로 변경 완료, 실제 로그인
+   확인 완료. 새 앱을 만들면 기존 사용자 연결이 끊기므로 기존 앱을 쓴다)
 2. 앱 설정 > 플랫폼 > Web 플랫폼 등록: `https://morakmorak.pages.dev`
 3. 제품 설정 > 카카오 로그인 활성화
 4. Redirect URI 등록 (정확히 이 값):
@@ -54,9 +54,11 @@ KAKAO_CLIENT_SECRET=<값> node server/deploy.mjs   # 1) 서버 먼저
 ## 구글 로그인 등록 (사용자 계정으로 직접)
 
 1. https://console.cloud.google.com 에서 프로젝트 생성
-2. API 및 서비스 > OAuth 동의 화면: 외부, 앱 이름은 등록 당시
-   "모락모락"(콘솔 표시명은 UnM(유엔엠)으로 추후 변경 필요),
-   범위(scope)는 openid와 profile만 (이메일 범위 추가하지 않음)
+2. API 및 서비스 > OAuth 동의 화면: 외부, 앱 이름 UnM(유엔엠)
+   (2026-12-22 콘솔 표시명 변경·실제 로그인 확인 완료),
+   범위(scope)는 openid와 profile만 (이메일 범위 추가하지 않음).
+   게시 상태(테스트/프로덕션) 확정 기록은 없으니 공개 전 확인
+   (`server/OPS.md` §7)
 3. 사용자 인증 정보 > OAuth 클라이언트 ID 만들기 > 웹 애플리케이션
 4. 승인된 리디렉션 URI (정확히 이 값):
    `https://morakmorak-api.minminy1346.workers.dev/auth/oauth/google/callback`
@@ -89,9 +91,9 @@ GOOGLE_CLIENT_ID=<클라이언트 ID> GOOGLE_CLIENT_SECRET=<시크릿> node serv
 - PBKDF2 100,000회는 OWASP 권장(600,000회)보다 낮다. Workers WebCrypto
   상한 때문이며, PEPPER로 보완한다. 유료 전환 시 반복 횟수를 올릴 수 있다.
 - 속도 제한은 isolate 단위 완화책이라 분산 공격을 완전히 막지는 못한다.
-- 이메일 인증/비밀번호 재설정 메일은 선택 연동이다(Resend 무료 티어).
-  미연동 상태에서는 가입 시 발급하는 복구 코드가 재설정의 본선이다.
-  켜는 절차는 OPS.md 5-1(발신 도메인 인증이 사용자 선행 조건).
+- 이메일 인증/비밀번호 재설정 메일은 Brevo로 연동·실발송 확인 완료
+  (2026-12-20). 복구 코드도 그대로 유효하다. Brevo 보관 기간 설정
+  확인 사항은 OPS.md 5-1.
 - 웹 토큰은 httpOnly 쿠키(같은 출처 /api 프록시), 데스크톱 토큰은
   safeStorage 암호화 보관이라 XSS/평문 파일로 원문이 새지 않는다.
   다만 XSS 자체는 로그인된 화면을 조작할 수 있어 CSP 제한은 그대로 둔다.

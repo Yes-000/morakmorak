@@ -81,7 +81,7 @@ export function decryptBackupText(fileText, passphrase) {
   }
 }
 
-// 패스프레이즈 출처: env BACKUP_PASSPHRASE → ~/.morakmorak-backup-passphrase(600).
+// 패스프레이즈 출처: env BACKUP_PASSPHRASE → BACKUP_PASSPHRASE_FILE → 로컬 기본 보관 파일.
 // 값 자체는 어디에도 출력하지 않는다.
 export function loadBackupPassphrase(env = process.env) {
   if (env.BACKUP_PASSPHRASE) return env.BACKUP_PASSPHRASE;

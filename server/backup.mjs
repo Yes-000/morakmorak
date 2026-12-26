@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // D1 백업: 전 테이블(sqlite_master 동적 발견)을 덤프한다.
 // 기본은 AES-256-GCM 암호화 파일(.json.enc)이다. 패스프레이즈는
-// env BACKUP_PASSPHRASE 또는 ~/.morakmorak-backup-passphrase(600)에서 읽고,
+// 환경변수 또는 로컬 보관 파일에서 읽고(위치는 문서·로그에 적지 않는다),
 // 없으면 평문으로 조용히 떨어지지 않고 중단한다(--plain 명시 시에만 평문).
 //
 // 사용법:
@@ -36,8 +36,8 @@ if (!Number.isInteger(keep) || keep < 0) {
 const passphrase = plain ? null : loadBackupPassphrase();
 if (!plain && !passphrase) {
   console.error(
-    'backup passphrase not found: set BACKUP_PASSPHRASE or create ' +
-    '~/.morakmorak-backup-passphrase (chmod 600, at least 12 chars). ' +
+    'backup passphrase not found: set BACKUP_PASSPHRASE (or BACKUP_PASSPHRASE_FILE) ' +
+    'to a passphrase of at least 12 chars kept outside the repo. ' +
     'Use --plain only if you intentionally want an unencrypted dump.');
   process.exit(1);
 }

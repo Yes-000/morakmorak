@@ -3,11 +3,13 @@
 
 export interface ActivitySettings {
   /**
-   * 상위 활동 공유 기본 OFF(설정 탭 토글). 켜면 지금 쓰는 앱 이름이
+   * 상위 활동 공유 기본 켜짐(설정 탭 토글). 켜면 지금 쓰는 앱 이름이
    * '카카오톡 하는 중'처럼 호버할 때만 기본으로 보이고, 로그인한 경우
    * 서버와 동기화된다. 끄면 서버 문구도 삭제된다.
    */
   sharing: boolean;
+  /** 상위 기본값 켜짐 마이그레이션 완료 표시(없으면 한 번 켜짐으로 옮긴다). */
+  sharingDefaultV2: boolean;
   /**
    * 세부 활동 보이기 눈 토글. 기본 켜짐(눈 뜸): 곡명·영상 제목 같은
    * 세부는 감으면 보이지도, 서버로 보내지지도 않는다.
@@ -20,7 +22,8 @@ export interface ActivitySettings {
 }
 
 export const DEFAULT_SETTINGS: ActivitySettings = {
-  sharing: false,
+  sharing: true,
+  sharingDefaultV2: true,
   detailSharing: true,
   detailDefaultV2: true,
   manualStatus: null,
@@ -50,7 +53,7 @@ export interface DisplayInfo {
  * 서버 lib/config.js와 같아야 하며, 선택 동의(통계/공유)와 분리한다.
  */
 export const TERMS_VERSION = '2026-12-21';
-export const PRIVACY_VERSION = '2026-12-21';
+export const PRIVACY_VERSION = '2026-12-22';
 export interface RequiredConsent {
   termsAgreed: boolean;
   privacyAgreed: boolean;

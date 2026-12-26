@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 // 매일 자동 백업 래퍼 (Muse cron `unm-daily-backup`이 실행).
 // 1) server/backup.mjs로 AES-256-GCM 암호화 덤프를 ~/morakmorak-backups/에 만든다
-//    (패스프레이즈는 ~/.morakmorak-backup-passphrase 600, 값은 출력하지 않는다).
+//    (패스프레이즈 값·보관 위치는 출력·기록하지 않는다).
 // 2) 방금 만든 파일을 restore.mjs --dry-run으로 복호화해 테이블/행 수만 검증한다
 //    (평문은 파일로 쓰지 않고 출력도 하지 않는다).
 // 3) 결과를 ~/morakmorak-backups/backup.log(600)에 남기고, 실패하면
 //    scripts/alert.mjs 채널(설정된 경우)로 알리고 종료 코드 2를 낸다.
 // 컴퓨터 밖 사본: env UNM_BACKUP_OFFSITE_DIR가 있으면 암호화 파일을 그곳에도
-// 복사한다(예: 동기화 폴더/마운트된 암호화 USB). 없으면 이 컴퓨터에만 남으므로
-// OPS.md 3번 절차대로 사용자가 주기적으로 밖으로 복사해야 한다.
+// 복사하고 크기+SHA-256으로 검증한다(scripts/backup-offsite.mjs, 오래된
+// 복사본도 같은 개수만 남긴다). 없으면 이 컴퓨터에만 남으므로 OPS.md 3번
+// 절차대로 사용자가 주기적으로 밖으로 복사해야 한다.
 import { spawnSync } from 'node:child_process';
 import {
-  appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, statSync,
+  appendFileSync, existsSync, mkdirSync, readdirSync, statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sendAlert } from './alert.mjs';
+import { copyOffsite } from './backup-offsite.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dir = process.env.UNM_BACKUP_DIR ?? join(homedir(), 'morakmorak-backups');
@@ -69,8 +71,14 @@ log((dry.stdout || '').trim().replace(/\n/g, ' | '));
 const offsite = process.env.UNM_BACKUP_OFFSITE_DIR;
 if (offsite) {
   if (!existsSync(offsite)) await fail('offsite', `UNM_BACKUP_OFFSITE_DIR not found: ${offsite}`);
-  copyFileSync(file, join(offsite, newest.n));
-  log(`offsite copy: ${join(offsite, newest.n)}`);
+  try {
+    const r = copyOffsite(file, offsite, { keep: Number(keep) });
+    log(`offsite copy verified: ${r.dest} sha256 ${r.sha256.slice(0, 12)}…` +
+      (r.sameDevice ? ' (warning: same filesystem as source)' : '') +
+      (r.pruned.length ? ` pruned ${r.pruned.length}` : ''));
+  } catch (e) {
+    await fail('offsite', e?.message ?? e);
+  }
 } else {
   log('offsite copy: not configured (UNM_BACKUP_OFFSITE_DIR unset) - copy manually per OPS.md 3');
 }

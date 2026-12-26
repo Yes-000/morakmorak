@@ -76,6 +76,13 @@ export const CONFIG = Object.freeze({
   myCustomCharacterLimit: 50,     // 내 복사본 상한
   characterFavoriteLimit: 100,
   characterReportAutoHide: 5,     // 서로 다른 신고자 누적 시 자동 숨김
+  // 담합 방지(2026-12-22): 본인 좋아요는 랭킹에서 제외하고, 하루 좋아요/
+  // 신고 상한으로 다계정·품앗이 몰표를 늦춘다. 자동 숨김은 가입 후
+  // 일정 시간이 지난 신고자만 세어 갓 만든 계정 5개로 숨기는 것을 막는다
+  // (신규 계정 신고 자체는 기록되어 관리자 큐에 보인다).
+  characterLikesPerDayMax: 100,
+  characterReportsPerDayMax: 20,
+  characterReportAutoHideMinAccountAgeMs: 24 * 3600 * 1000,
   characterListMaxLimit: 50,
   // 파일 첨부 상한 (D1 무료 티어 보호). D1 행/BLOB 상한이 2,000,000바이트라
   // 메타데이터 행 오버헤드를 빼고 1,990,000바이트까지만 받는다(약 2MB).
@@ -151,6 +158,10 @@ export const SHARED_CHARACTER_TOTAL_LIMIT = CONFIG.sharedCharacterTotalLimit;
 export const MY_CUSTOM_CHARACTER_LIMIT = CONFIG.myCustomCharacterLimit;
 export const CHARACTER_FAVORITE_LIMIT = CONFIG.characterFavoriteLimit;
 export const CHARACTER_REPORT_AUTO_HIDE = CONFIG.characterReportAutoHide;
+export const CHARACTER_LIKES_PER_DAY_MAX = CONFIG.characterLikesPerDayMax;
+export const CHARACTER_REPORTS_PER_DAY_MAX = CONFIG.characterReportsPerDayMax;
+export const CHARACTER_REPORT_AUTO_HIDE_MIN_ACCOUNT_AGE_MS =
+  CONFIG.characterReportAutoHideMinAccountAgeMs;
 export const CHARACTER_LIST_MAX_LIMIT = CONFIG.characterListMaxLimit;
 export const ATTACHMENT_MAX_BYTES = CONFIG.attachmentMaxBytes;
 export const ATTACHMENT_USER_MAX_BYTES = CONFIG.attachmentUserMaxBytes;
@@ -194,7 +205,7 @@ export function allowedRedirects(env) {
 // AccountLogic.kt) 상수도 함께 올려야 한다. 서버는 가입 시 이 버전과
 // 정확히 같은 동의를 보낸 경우에만 계정을 만들고 user_consents에 기록한다.
 export const TERMS_VERSION = '2026-12-21';
-export const PRIVACY_VERSION = '2026-12-21';
+export const PRIVACY_VERSION = '2026-12-22';
 
 // 세부 활동 고지 문구: 기본값은 사용자 지시로 켜짐을 유지하되, 상위 활동
 // 공유를 켜기 전에 클라이언트가 이 문구를 그대로 보여줄 수 있게 응답에 싣는다.

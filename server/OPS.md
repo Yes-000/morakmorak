@@ -14,8 +14,8 @@
 그래서 **서버에 먼저 등록하고, 그 다음 콘솔에서 켜야** 로그인이 안 끊긴다.
 반대 순서면 KOE010(Bad client credentials)으로 소셜 로그인이 막힌다.
 
-1. **[사용자/브라우저]** 카카오 개발자 콘솔 > 모락모락 앱(콘솔에 등록된
-   표시명이 아직 "모락모락"이다. UnM(유엔엠)으로 추후 변경 필요) > 플랫폼 키 >
+1. **[사용자/브라우저]** 카카오 개발자 콘솔 > UnM 앱(콘솔 표시명은
+   2026-12-22에 UnM으로 변경 완료, 실제 로그인 확인 완료) > 플랫폼 키 >
    REST API 키 > Client Secret 값을 확인한다(아직 켜지 않는다).
 2. 값을 서버 시크릿으로 등록한다(값은 채팅/문서에 남기지 않는다):
    `KAKAO_CLIENT_SECRET=<값> node server/deploy.mjs`
@@ -47,11 +47,11 @@ node server/admin.mjs set <내 사용자ID> --deploy
   **전 테이블**을 동적으로 포함한다(shared_character_shares, group_bans,
   schema_migrations, 세션/토큰 해시 포함). 복원 순서는 FK 안전 순서이고,
   모르는 새 테이블은 뒤에 붙이며 경고를 출력한다.
-  - 패스프레이즈(12자 이상)는 env `BACKUP_PASSPHRASE` 또는
-    `~/.morakmorak-backup-passphrase`(600)에서 읽는다. 없으면 평문으로
+  - 패스프레이즈(12자 이상)는 환경변수 또는 로컬 보관 파일에서 읽는다.
+    **값도, 보관 위치도 문서·로그·채팅에 적지 않는다.** 없으면 평문으로
     떨어지지 않고 중단한다. 평문은 `--plain` 명시 시에만 만든다(권장 안 함).
-  - **[사용자]** 패스프레이즈 파일을 비밀번호 관리자에도 보관한다. 잃으면
-    암호화 백업을 열 수 없다.
+  - **[사용자]** 패스프레이즈를 비밀번호 관리자에도 보관한다(백업 파일과
+    같은 곳에 두지 않는다). 잃으면 암호화 백업을 열 수 없다.
   - `--keep <개수>`(기본 14): 같은 디렉터리의 오래된 백업을 정리한다.
     `--dir <디렉터리>`, `--out <파일>`로 위치를 바꿀 수 있다.
   - 첨부 BLOB 인코딩은 복구 리허설에서 1건 내려받아 확인할 것.
@@ -69,13 +69,24 @@ node server/admin.mjs set <내 사용자ID> --deploy
     읽으면 SQLITE_AUTH로 막혀 덤프에서 제외한다.
   - 큰 변경(스키마/배포) 직전에는 수동으로 한 번 더 뜬다:
     `node scripts/backup-daily.mjs`
-- **[사용자]** 컴퓨터 밖 사본: 아직 자동화되지 않았다. 암호화 덤프와
-  패스프레이즈 파일이 둘 다 이 컴퓨터에만 있어, 컴퓨터가 죽으면 같이
-  죽는다. 주 1회 정도 최신 `.json.enc`를 암호화 USB/비밀번호 관리자
-  첨부로 복사하고, 패스프레이즈도 비밀번호 관리자에 보관한다.
-  동기화 폴더/마운트 경로가 생기면 cron 실행 환경에
-  `UNM_BACKUP_OFFSITE_DIR=<경로>`를 넣어 자동 복사할 수 있다
-  (scripts/backup-daily.mjs가 암호화 파일만 복사한다).
+- 컴퓨터 밖 사본(offsite): 암호화 덤프가 이 컴퓨터에만 있으면 컴퓨터가
+  죽을 때 같이 죽는다. 복사 자동화는 준비됐고, 목적지 지정만 남았다.
+  - 자동(권장): 동기화 폴더(OneDrive 등)나 마운트된 암호화 USB 경로를
+    cron 실행 환경에 `UNM_BACKUP_OFFSITE_DIR=<경로>`로 넣으면 매일 백업
+    직후 `scripts/backup-offsite.mjs`가 암호화 파일만 복사한다. 임시
+    파일로 복사→크기+SHA-256 대조→확정(rename)하고, 오래된 복사본은
+    로컬과 같은 개수(기본 14)만 남긴다. 평문(.json)은 복사 거부,
+    목적지가 백업 디렉터리 안이면 거부, 같은 파일시스템이면 경고한다.
+  - 수동(목적지 정하기 전 임시): 주 1회 최신 `.json.enc`를 암호화
+    USB/비밀번호 관리자 첨부로 복사한다. 명령으로는
+    `node scripts/backup-offsite.mjs --to <경로>`가 최신본 복사+검증을
+    대신 한다(패스프레이즈는 복사 대상이 아니다 — 따로 보관).
+  - 상태 확인: `node scripts/backup-offsite.mjs --check`
+    (로컬/offsite 최신본 나이, 기본 48시간 기준, 문제면 종료 코드 1).
+    2026-12-22 확인: 로컬 최신본 정상, offsite는 미설정이라 수동 복사
+    단계에 있다. **[사용자]** 목적지 경로를 정해 알려주면 cron 환경에
+    넣어 자동화한다. 동기화 폴더를 쓰면 그 계정 보안(2단계 인증)이
+    곧 백업 보안이다.
 - 복원: `node server/restore.mjs <백업파일> --dry-run`으로 먼저 확인하고,
   실제 복원은 `--yes`(새 D1이면 `--apply-schema` 추가, 기존 행 교체는
   `--replace`). 대상은 env `D1_ID`이며 기본값이 운영 DB이므로, 리허설은
@@ -90,6 +101,7 @@ node server/admin.mjs set <내 사용자ID> --deploy
 |---|---|---|
 | PEPPER | 이 컴퓨터 `~/.morakmorak-pepper` (600) | 전 계정 비밀번호·그룹코드 해시 무효 = 로그인 불가 |
 | APK 서명 키 | `android/build-manual/debug.keystore` | 기존 사용자에게 인앱 업데이트 배포 불가(재설치 필요) |
+| Play 업로드 키 | 사용자 PC 보관(`~/unm-upload.keystore`, 저장소 밖). v0.14.30 서명 AAB 제출 완료(2026-12-22) | Play 업로드 불가. 단 Play 앱 서명이라 재설정 가능(`STORE_PREP.md` 4장 재설정 절차). 최종 배포 서명 키는 Google 관리라 기존 설치본 업데이트는 끊기지 않음 |
 | 카카오/구글 시크릿 | Cloudflare Workers Secret | 콘솔에서 재발급 가능(로그인 잠시 중단) |
 
 **[사용자]** 할 일:
@@ -118,8 +130,10 @@ node server/admin.mjs set <내 사용자ID> --deploy
   ```
   토큰은 대시보드 > My Profile > API Tokens에서 읽기 전용으로 만든다.
   **[사용자]** 토큰 발급과 보관(비밀번호 관리자)은 본인만 할 수 있다.
-  원하면 이 컴퓨터 cron에 걸어 종료 코드로 경보를 만들 수 있지만,
-  자동 알림 발송 자체는 아직 없다.
+  자동 알림 발송 코드는 있다: `scripts/usage-alert.mjs`(주의/위험 시
+  `scripts/alert.mjs` 웹훅·메일), `scripts/health-check.mjs --alert`
+  (/health 실패 시). 다만 토큰·웹훅이 아직 설정되지 않았고 정기 실행
+  cron도 없어, 지금은 수동 점검만 가능한 상태다(12번 체크리스트).
 - 어드민 화면/API `GET /admin/usage`는 DB 규모 프록시(사용자 수, 24시간
   이벤트, 첨부 용량 등)만 준다. 실측 한도 사용량은 위 스크립트/대시보드가 원본이다.
 - 확인: Cloudflare 대시보드 > Workers & Pages > morakmorak-api > Metrics,
@@ -177,6 +191,16 @@ node server/admin.mjs set <내 사용자ID> --deploy
      또는 Cloudflare 대시보드 Workers > morakmorak-api > Settings >
      Variables and secrets에 같은 이름으로 등록 후 재배포.
   5. 테스트 계정으로 가입→인증 메일→재설정 메일 흐름을 실제로 확인한다.
+  6. **[사용자, 2026-12-22 조사]** Brevo 보관·추적 설정(아직 미확인):
+     Settings > Transactional emails > Retention rules에서 발송 로그 보관
+     기간을 1개월(최단)로 설정하고 메일 미리보기(본문 사본) 저장을 끈다.
+     기본값은 무기한 보관이라, 설정 전에는 개인정보처리방침에 무기한
+     보관 가능성을 명시해 뒀다. 설정 후 방침 표의 기간을 1개월로 고칠 것.
+     같은 화면에서 익명 추적(anonymous tracking)도 켜는 것을 권장한다:
+     현재 실발송 메일(2026-12-22 확인)에는 Brevo 열람 추적 픽셀이 들어가
+     열람 일시·IP가 Brevo에 기록될 수 있다. 개인 우편 주소나 Brevo 로고
+     푸터는 본문에 없었다(텍스트 메일이라 회사 정보 푸터가 붙지 않음).
+     발신자는 brevosend.com 주소, Reply-To는 공개 문의 이메일이다.
 - Resend 경로는 코드에 대안으로 남아 있다. 소유 도메인을 확보하면
   `RESEND_API_KEY`+인증 도메인 `MAIL_FROM`으로 전환할 수 있다(Brevo 키가
   있으면 Brevo가 우선).
@@ -224,12 +248,16 @@ node server/admin.mjs set <내 사용자ID> --deploy
    폴링 간격부터 줄인다.
 5. 발열: 충전 중이 아닌 상태에서 30분 사용 후 기기 뒷면 체감으로 기록.
 
-## 7. 구글 로그인 공개 전환 (남은 일)
+## 7. 구글 로그인 공개 전환 (콘솔명·실제 로그인 확인 완료, 게시 상태는 별도 확인)
 
-- **[사용자/브라우저]** Google Cloud 콘솔 > OAuth 동의 화면이 아직
-  "테스트" 상태라 테스트 사용자로 등록된 계정만 로그인된다.
-  공개 전에 동의 화면을 게시(publish)하거나, 베타 기간에는
-  테스터 이메일을 테스트 사용자로 추가한다.
+- Google 콘솔 표시명은 UnM으로 변경 완료했고 실제 로그인도 확인했다
+  (2026-12-22). 다만 OAuth 동의 화면 게시 상태(테스트/프로덕션)는
+  이 문서에 확정 기록이 없으므로, 일반 사용자가 로그인하기 전에
+  **[사용자/브라우저]** Google Cloud 콘솔 > Google Auth Platform >
+  대상(Audience)에서 게시 상태를 확인한다. "테스트" 상태면 테스트
+  사용자로 등록된 계정만 로그인되므로, 공개 전에 게시(publish)하거나
+  베타 기간에는 테스터 이메일을 테스트 사용자로 추가한다.
+  확인 결과(날짜·상태)를 이 절에 기록할 것.
 
 ## 8. 서버 감사 정책 (2026-12-21)
 
@@ -426,3 +454,122 @@ node server/admin.mjs set <내 사용자ID> --deploy
   (프로덕션 react/react-dom은 0건). 단 Electron 39.8.10은 dev 표시지만
   배포 런타임이라 업데이트 대상이다. vitest/tar/glob/minimatch 등
   빌드 도구 체인과 함께 별도 업데이트+테스트로 처리한다.
+
+## 12. 남은 사용자 액션 — 모니터링·CAPTCHA·App Link·CI (2026-12-22 점검)
+
+코드/문서 준비 상태와, 본인 계정·키가 필요해 대신 할 수 없는 일을
+모았다. 값(토큰/키/웹훅 URL)은 이 문서에 적지 않는다.
+
+### 12-1. 모니터링 알림 토큰/웹훅
+
+준비된 것:
+- `scripts/health-check.mjs [--alert]`: `/health` 점검, 실패 시 알림.
+- `scripts/usage-alert.mjs`: Cloudflare 사용량 70%/90% 주의·위험 알림.
+  `CLOUDFLARE_API_TOKEN`(읽기 전용)+`CLOUDFLARE_ACCOUNT_ID` 필요.
+- `scripts/alert.mjs`: `UNM_ALERT_WEBHOOK_URL`(Slack 등 `{text}`,
+  Discord 웹훅은 `{content}` 자동 판별) 또는 Brevo 메일
+  (`BREVO_API_KEY`+`UNM_ALERT_EMAIL_TO`+`UNM_ALERT_EMAIL_FROM`).
+  매일 백업 실패 알림도 같은 채널을 쓴다.
+- 아직 없음: 정기 실행 cron(health/usage), Cloudflare 대시보드
+  Notifications 설정. 토큰·웹훅 미설정 상태라 알림은 나가지 않는다.
+
+**[사용자]** 할 일 (순서대로):
+1. Cloudflare 대시보드 > My Profile > API Tokens에서 읽기 전용 토큰
+   발급(Account Analytics 읽기 권한만), 비밀번호 관리자에 보관.
+2. 알림 받을 곳 정하기: Discord/Slack 웹훅 URL 만들기 **또는** 메일
+   수신 주소 정하기(Brevo 발신은 이미 연동돼 있음).
+3. 토큰·웹훅을 Muse에 알려주면(채팅에 값 자체는 남기지 않는 방식
+   협의) cron 등록(예: health 10분 간격, usage 하루 2회)과 테스트
+   알림 1회 발송까지 마무리한다.
+4. (선택) 대시보드 > Notifications에서 Workers/D1 사용량 알림 켜기.
+
+### 12-2. CAPTCHA 키 (Cloudflare Turnstile 기준)
+
+준비 상태: **코드 미구현, 설계만 확정.** 지금은 속도 제한(로그인 시도
+기록·IP 제한·메일 상한)이 방어선이다. Turnstile을 켜려면 키 발급 뒤
+아래를 한 번에 구현·배포해야 하며, 웹만 붙이면 API 직접 호출로
+우회되므로 서버 검증이 본선이다.
+- 서버: `POST /auth/register`·`POST /auth/login`(server/worker.js)에
+  토큰 검증 추가. 시크릿 키는 Workers Secret으로만 등록하고, 키가
+  없으면 기존 동작(미적용)으로 두는 점진 적용이 가능하다.
+- 웹: 가입/로그인 폼(app/src/ui/Account.tsx 등)에 위젯 삽입, 사이트
+  키는 `GET /app-config`로 내려준다. CSP(app/public/_headers)에
+  `challenges.cloudflare.com` script/frame/connect 허용 추가 필요.
+- Android/데스크톱: 자체 로그인 폼이라 웹뷰 위젯 또는 서버 챌린지
+  흐름이 따로 필요하다. 그래서 적용 범위를 "웹 가입만"으로 줄일지,
+  전 플랫폼으로 갈지 먼저 정해야 한다.
+
+**[사용자]** 할 일:
+1. 적용 범위 결정(웹 가입만 / 전 플랫폼 / 보류). 스팸 가입이 실제로
+   보이기 전에는 보류해도 되는 항목이다.
+2. 진행 시 Cloudflare 대시보드 > Turnstile에서 위젯 생성
+   (도메인 morakmorak.pages.dev), 사이트 키·시크릿 키 발급.
+   시크릿은 채팅/문서에 남기지 않고 등록 방식만 협의한다.
+
+### 12-3. App Link 지문 (Android)
+
+준비 상태: **미적용.** 지금 소셜 로그인 복귀는 커스텀 스킴
+(`morakmorak://auth`)만 쓴다. App Link(https 링크가 앱으로 바로
+열림)에는 서명 인증서 SHA-256 지문이 필요하고, 배포 경로마다 다르다.
+- 생성 도구 준비됨: `node scripts/make-assetlinks.mjs --fingerprint
+  <지문> [--write]` → `app/public/.well-known/assetlinks.json` 생성
+  (패키지 `com.morakmorak.overlay`, 지문 형식 검증·정규화 포함).
+  자리표시자 지문은 게시하지 않는다(검증 깨짐).
+- 남은 코드: AndroidManifest에 `android:autoVerify="true"` https
+  인텐트 필터 추가(열 경로 확정 후), 웹 배포, 실기기 검증
+  (`adb shell pm get-app-links`).
+
+**[사용자]** 할 일:
+1. Play 배포본 지문: Play Console > 앱 무결성 > 앱 서명 인증서의
+   SHA-256 지문 확인(업로드 키 지문과 다름). 직접 설치 APK까지
+   지원하려면 그 서명 지문도 함께 필요하다.
+2. 지문을 알려주면 assetlinks 생성·배포와 매니페스트 수정을 진행한다.
+   지문 자체는 공개 정보라 알려줘도 안전하다.
+
+### 12-4. GitHub CI 파일
+
+- 로컬 `.github/workflows/ci.yml` 준비·검증 완료(2026-12-22: 버전
+  검사, 스크립트 테스트, 웹/데스크톱 타입·테스트·커버리지·빌드,
+  e2e 스모크, 서버 테스트를 로컬에서 같은 명령으로 전부 통과).
+  `audit.yml`(주간 취약점)과 `dependabot.yml`도 함께 준비돼 있다.
+- 업로드가 403으로 막힌 이력이 있어 GitHub에는 아직 없다. CI가
+  실제로 도는지는 GitHub에 파일이 올라간 뒤에만 확인할 수 있다.
+- **[사용자]** GitHub 웹에서 직접 만드는 절차와 복사본은
+  `~/workspace/your_files/UnM-GitHub-CI-설정안내.md` 참고.
+
+## 13. 신고 72시간·리뷰 답변 운영 루틴
+
+원본 양식·템플릿은 `store/feedback-plan.md`(§2 신고/문의, §3 리뷰,
+§5 운영 주기)다. 이 절은 운영자가 놓치지 않기 위한 실행 루틴만 고정한다.
+개인정보 유출 사고의 72시간 신고·통지는 §9가 따로 정한다(혼동 금지:
+아래 72시간은 사용자 신고 확인 목표, §9의 72시간은 법정 신고·통지 기한).
+
+### 신고 (접수 후 72시간 이내 확인 목표, 약관 명시)
+
+1. **확인 주기**: 비공개 테스트·출시 직후 2주는 매일, 이후 최소
+   주 2회 관리자 화면 신고 목록과 문의 이메일(minminy1346@gmail.com)을
+   확인한다. 아동 안전 신고와 개인정보 노출 신고는 주기와 무관하게
+   최우선으로 본다.
+2. **접수 기록**: 접수 일시, 분류(안전·정책/계정/버그/사용성/제안),
+   대상 종류(사용자/캐릭터)만 기록한다. 신고자 신원과 채팅·개수
+   원문은 기록·공유하지 않는다(개인정보 최소).
+3. **처리**: 캐릭터 신고 5명 누적 자동 숨김 유지/해제 결정, 사용자
+   신고는 차단 안내·정지·삭제 중 조치 결정. CSAM 등 위법 자료는
+   즉시 삭제·영구 정지 후 법령 절차에 따라 수사기관 신고
+   (`app/public/child-safety.html`). 모든 관리자 행동은 감사 로그에 남는다.
+4. **마감**: 72시간 안에 확인했는지, 조치와 완료 일시를 기록한다.
+   처리 결과는 신고자에게 개별 통지하지 않는 것이 기본이며, 본인
+   계정·캐릭터 조치 문의에는 이메일로 답한다. 기한을 넘길 것 같으면
+   넘기기 전에 중간 확인 기록을 남기고 우선순위를 올린다.
+
+### 스토어 리뷰 답변
+
+1. **확인 주기**: 출시 직후 2주는 매일, 이후 주 1회 Play Console
+   리뷰와 정책 알림을 확인한다. 정책 알림(정책 위반·심사 거절 등)은
+   주기와 무관하게 즉시 확인한다.
+2. **답변 원칙**: 짧게, 변명 없이, 다음 조치와 문의 이메일 안내.
+   감연·건강 효능을 약속하지 않고, 개수·채팅 등 개인 내용을 적지
+   않는다. 템플릿은 `store/feedback-plan.md` §3.
+3. **연결**: 낮은 별점·버그 리뷰는 피드백 로그(`store/feedback-plan.md`
+   §4-2) 분류로 옮겨 기록하고, 수정 배포 후 리뷰 답변을 갱신한다.
+   리뷰 답변에서 별점 변경·리뷰 삭제를 요구하지 않는다.

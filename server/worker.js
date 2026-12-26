@@ -39,7 +39,7 @@
 //   생성은 clientRequestId 멱등 키(없으면 10초 안 동명)로 중복 클릭을 막는다.
 // - 닉네임은 users.display_name 단일 원본. 그룹 멤버/친구/이벤트 from_name은
 //   전부 조회 시점 조인이라 PUT /me/profile 한 번으로 모든 표면에 반영된다.
-// - 활동은 2단계다. 상위(activity_share 기본 꺼짐, activity_text 예:
+// - 활동은 2단계다. 상위(activity_share 기본 켜짐, activity_text 예:
 //   "Chrome 하는 중")는 설정 탭 토글로 켜면 그룹 멤버/친구에게 보이고,
 //   끄면 텍스트를 삭제한다. 세부(activity_detail_share 눈 토글, 기본
 //   켜짐, activity_detail_text 예: 곡명·영상 제목)는 눈이 뜬 경우에만
@@ -511,7 +511,7 @@ async function authUser(db, request, origin) {
   const row = await db.prepare(
     `SELECT u.id, u.email, u.email_verified_at, u.display_name, u.friend_code, u.status, u.last_active_at,
        u.character_variant, u.character_color, u.activity_share, u.activity_text, u.activity_detail_share, u.activity_detail_text, u.activity_detail_url,
-       u.activity_detail_default_v2, u.stats_consent, u.mode,
+       u.activity_share_default_v2, u.activity_detail_default_v2, u.stats_consent, u.mode,
        u.custom_character_source, u.custom_character_id,
        (u.pw_hash IS NOT NULL) AS has_pw, s.provider AS auth_provider,
        (SELECT i.provider FROM identities i WHERE i.user_id = u.id ORDER BY i.provider LIMIT 1) AS identity_provider,
@@ -1385,7 +1385,7 @@ async function oauthCallback(request, env, provider, origin) {
     userId = crypto.randomUUID();
     const now = Date.now();
     await db.prepare(
-      'INSERT INTO users (id, email, pw_hash, display_name, friend_code, activity_detail_default_v2, created_at) VALUES (?, NULL, NULL, ?, ?, 1, ?)')
+      'INSERT INTO users (id, email, pw_hash, display_name, friend_code, activity_share, activity_share_default_v2, activity_detail_default_v2, created_at) VALUES (?, NULL, NULL, ?, ?, 1, 1, 1, ?)')
       .bind(userId, nickname, await newFriendCode(db), now).run();
     await db.prepare(
       'INSERT INTO identities (provider, provider_user_id, user_id) VALUES (?, ?, ?)')
@@ -1634,7 +1634,7 @@ export async function handle(request, env) {
       const consumed = await db.prepare('DELETE FROM exchange_codes WHERE code_hash = ?')
         .bind(codeHash).run();
       if (!consumed.meta || consumed.meta.changes === 0) return fail(401, 'invalid_code', origin);
-      const user = await db.prepare(`SELECT id, email, email_verified_at, display_name, friend_code, character_variant, character_color, activity_share, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id,
+      const user = await db.prepare(`SELECT id, email, email_verified_at, display_name, friend_code, character_variant, character_color, activity_share, activity_share_default_v2, activity_text, activity_detail_share, activity_detail_text, activity_detail_url, custom_character_source, custom_character_id,
           (pw_hash IS NOT NULL) AS has_pw,
           (SELECT i.provider FROM identities i WHERE i.user_id = users.id ORDER BY i.provider LIMIT 1) AS identity_provider
         FROM users WHERE id = ?`)
@@ -1666,7 +1666,7 @@ export async function handle(request, env) {
       const recoveryCode = newRecoveryCode();
       const now = Date.now();
       await db.prepare(
-        'INSERT INTO users (id, email, pw_hash, display_name, friend_code, recovery_hash, activity_detail_default_v2, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+        'INSERT INTO users (id, email, pw_hash, display_name, friend_code, recovery_hash, activity_share, activity_share_default_v2, activity_detail_default_v2, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, ?)')
         .bind(id, email, await hashPassword(body.password, env.PEPPER),
           cleanName(body.name), await newFriendCode(db),
           await recoveryHash(recoveryCode, env.PEPPER), now).run();
@@ -1966,10 +1966,11 @@ export async function handle(request, env) {
         (me.activity_detail_share === 1) === detailShare &&
         (me.activity_detail_text ?? null) === detailText &&
         (me.activity_detail_url ?? null) === detailUrl &&
-        me.activity_detail_default_v2 === 1;
+        me.activity_detail_default_v2 === 1 &&
+        me.activity_share_default_v2 === 1;
       if (!unchanged) {
         await db.prepare(
-          'UPDATE users SET activity_share = ?, activity_text = ?, activity_detail_share = ?, activity_detail_text = ?, activity_detail_url = ?, activity_detail_default_v2 = 1 WHERE id = ?')
+          'UPDATE users SET activity_share = ?, activity_text = ?, activity_detail_share = ?, activity_detail_text = ?, activity_detail_url = ?, activity_share_default_v2 = 1, activity_detail_default_v2 = 1 WHERE id = ?')
           .bind(body.share ? 1 : 0, text, detailShare ? 1 : 0, detailText, detailUrl, me.id).run();
       }
       const user = publicUser({

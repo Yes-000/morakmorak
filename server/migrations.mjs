@@ -93,6 +93,10 @@ const DEFS = [
   ['0039_oauth_states_consent_terms_version', 'ALTER TABLE oauth_states ADD COLUMN consent_terms_version TEXT'],
   ['0040_oauth_states_consent_privacy_version', 'ALTER TABLE oauth_states ADD COLUMN consent_privacy_version TEXT'],
   ['0041_oauth_states_signup_platform', 'ALTER TABLE oauth_states ADD COLUMN signup_platform TEXT'],
+  // 상위 활동 공유 기본 켜짐(사용자 지시 2026-12-25). 기존 행은 표시 0으로
+  // 들어오고 0043이 한 번만 켜짐으로 옮긴다. 이후 직접 끈 선택은 존중.
+  ['0042_users_activity_share_default_v2', 'ALTER TABLE users ADD COLUMN activity_share_default_v2 INTEGER NOT NULL DEFAULT 0'],
+  ['0043_activity_share_default_on', 'UPDATE users SET activity_share = 1, activity_share_default_v2 = 1 WHERE activity_share_default_v2 = 0'],
 ];
 
 export function migrationChecksum(sql) {
