@@ -365,6 +365,7 @@ export function App() {
     originY: number;
   } | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const [clickedActivityId, setClickedActivityId] = useState<string | null>(null);
   const [pacemakerHovered, setPacemakerHovered] = useState(false);
   const [pacemakerBubbleUntil, setPacemakerBubbleUntil] = useState(0);
   // 캐릭터 위치 버튼을 누를 때마다 증가: 고정 해제 + 가장자리로 모이기 신호
@@ -1677,6 +1678,11 @@ export function App() {
       if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = window.setTimeout(() => {
         clickTimerRef.current = null;
+        // 내 캐릭터도 친구처럼 클릭하면 활동 알약이 잠깐 뜬다.
+        if (id === 'me') {
+          setClickedActivityId('me');
+          window.setTimeout(() => setClickedActivityId(null), 3400);
+        }
         if (characterClickAction(id) === 'throw-ball') {
           const friend = stageFriends.find((f) => f.id === id);
           if (friend) throwBall(friend);
@@ -1725,6 +1731,7 @@ export function App() {
       const parts: string[] = [];
       if (ui.statusMessage) parts.push(`${ui.statusEmoji} ${ui.statusMessage}`);
       if (activity.label) parts.push(activity.label);
+      else if (!activity.settings.sharing) parts.push('활동 비공개');
       // 곡명은 세부 활동이라 눈을 뜬 경우에만 미리보기에도 붙는다.
       if (activity.settings.detailSharing && ui.musicSharing && ui.musicTitle) {
         parts.push(`🎵 ${ui.musicTitle}`);
@@ -1752,7 +1759,7 @@ export function App() {
 
   /** 활동 알약: 호버 중에만 이름표 위에 뜬다(항상 표시 금지). */
   const activityPillFor = (id: string): string | null =>
-    hovered === id && !ui.quiet ? hoverTextFor(id) : null;
+    (hovered === id || clickedActivityId === id) && !ui.quiet ? hoverTextFor(id) : null;
 
   const finishOnboarding = () => {
     // 신규 사용자는 캠페인 OFF(캐릭터 메신저)로 시작하고, 다시 보기를

@@ -50,6 +50,11 @@ import {
   type ServerGroup,
 } from './serverApi';
 import pkg from '../../package.json';
+import {
+  CONTACT_EMAIL,
+  contactMailto,
+  desktopPlatformLabel,
+} from '../shared/contact';
 
 const MANUAL_PRESETS = ['음악 듣는 중', '문서 작업 중', '쉬는 중', '커피 마시는 중', '산책 중'];
 
@@ -561,7 +566,7 @@ export function SettingsPanel(props: Props) {
               )}
               <span
                 className="bubble bubble-preview-inline"
-                style={{ fontSize: `${12 * s.bubbleSize}px`, opacity: s.bubbleOpacity }}
+                style={{ fontSize: `${0.75 * s.bubbleSize}rem`, opacity: s.bubbleOpacity }}
               >
                 옆에 앉아 있어요
               </span>
@@ -619,7 +624,7 @@ export function SettingsPanel(props: Props) {
             <CardRow
               icon="monitor"
               title="현재 활동 공유"
-              description="기본 꺼짐. 켜면 지금 쓰는 앱 이름 같은 상위 활동이 ‘카카오톡 하는 중’처럼 호버할 때만 보여요. 세부 활동(곡명·영상 제목)도 기본으로 켜져 있어 함께 보이니, 세부만 숨기려면 아래 눈을 감아 주세요. 로그인한 경우 서버와 동기화되고, 끄면 서버 문구도 삭제돼요. 창 제목은 읽지 않고 활동 기록은 저장하지 않아요."
+              description="기본 켜짐. 켜져 있으면 지금 쓰는 앱 이름 같은 상위 활동이 ‘카카오톡 하는 중’처럼 호버할 때만 보여요. 세부 활동(곡명·영상 제목)도 기본으로 켜져 있어 함께 보이니, 세부만 숨기려면 아래 눈을 감아 주세요. 로그인한 경우 서버와 동기화되고, 끄면 서버 문구도 삭제돼요. 창 제목은 읽지 않고 활동 기록은 저장하지 않아요."
             >
               <ToggleControl
                 label="현재 활동 공유"
@@ -1185,7 +1190,7 @@ export function SettingsPanel(props: Props) {
               />
               <span
                 className="bubble bubble-preview-inline"
-                style={{ fontSize: `${12 * s.bubbleSize}px`, opacity: s.bubbleOpacity }}
+                style={{ fontSize: `${0.75 * s.bubbleSize}rem`, opacity: s.bubbleOpacity }}
               >
                 옆에 앉아 있어요
               </span>
@@ -1425,6 +1430,23 @@ export function SettingsPanel(props: Props) {
               description={`${loggedIn ? '로그인됨' : '로그인 안 됨'} · 그룹·로그인 서버 상태예요. 기록은 이 기기에도 남아요.`}
             >
               <button type="button" onClick={checkHealth}>다시 확인</button>
+            </CardRow>
+            <h3 className="settings-subhead">문의하기</h3>
+            <CardRow
+              icon="mail"
+              title="메일로 문의하기"
+              description={`메일 앱으로 ${CONTACT_EMAIL}에 보내요. 앱 버전과 플랫폼이 제목에 자동으로 들어가고, 보내기 전에 지울 수 있어요.`}
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  openExternal(
+                    contactMailto(pkg.version, desktopPlatformLabel(navigator)),
+                  )
+                }
+              >
+                문의하기 <LineIcon name="external" size={13} />
+              </button>
             </CardRow>
             <h3 className="settings-subhead">약관</h3>
             <CardRow icon="file" title="개인정보처리방침" description="어떤 정보를 어떻게 다루는지 적어 뒀어요.">

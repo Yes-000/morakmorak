@@ -325,9 +325,10 @@ export function ServerGroups({
     if (!group.inviteCode) return;
     const code = formatGroupCode(group.inviteCode);
     const text =
-      `UnM '${group.name}' 그룹코드: ${code}\n` +
-      'UnM에서 로그인한 뒤 그룹 화면의 "그룹코드로 가입하기"에 이 코드를 입력해 주세요. ' +
-      '가입하면 옆자리 무대에서 함께 앉을 수 있어요.';
+      `UnM에서 함께 앉아요! '${group.name}' 그룹코드: ${code}\n` +
+      '앱 받기: https://morakmorak.pages.dev/download (Android·Windows·Mac·웹)\n' +
+      '로그인한 뒤 그룹 화면의 "그룹코드로 가입하기"에 이 코드를 입력해 주세요. ' +
+      '가입하면 화면 가장자리에서 캐릭터로 채팅하고 응원할 수 있어요.';
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({ title: 'UnM 그룹코드', text });
@@ -626,7 +627,7 @@ export function ServerGroups({
                       aria-haspopup="menu"
                       aria-expanded={menuOpen}
                       disabled={isTemp}
-                      style={{ fontSize: 18, lineHeight: 1, padding: '4px 12px' }}
+                      style={{ fontSize: '1.125rem', lineHeight: 1, padding: '4px 12px' }}
                       onClick={() => setOpenMenuId(menuOpen ? null : group.id)}
                     >
                       ⋯

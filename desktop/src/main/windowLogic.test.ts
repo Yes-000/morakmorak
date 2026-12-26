@@ -229,6 +229,16 @@ describe('외부 브라우저 허용 목록', () => {
     // 세부 링크: 상대가 보던 영상 주소도 사용자가 누르면 열린다.
     expect(isAllowedExternalUrl('https://www.youtube.com/watch?v=abc')).toBe(true);
     expect(isAllowedExternalUrl('http://example.com/song')).toBe(true);
+    // 문의하기 mailto는 개발자 주소 + 제목·본문만 허용한다.
+    expect(
+      isAllowedExternalUrl(
+        'mailto:minminy1346@gmail.com?subject=%5BUnM%20%EB%AC%B8%EC%9D%98%5D&body=hi',
+      ),
+    ).toBe(true);
+    expect(isAllowedExternalUrl('mailto:someone@example.com?subject=hi')).toBe(false);
+    expect(
+      isAllowedExternalUrl('mailto:minminy1346@gmail.com?cc=someone@example.com'),
+    ).toBe(false);
     expect(isAllowedExternalUrl('javascript:alert(1)')).toBe(false);
     expect(isAllowedExternalUrl('https://user:pw@example.com/')).toBe(false);
     expect(isAllowedExternalUrl('file:///etc/passwd')).toBe(false);

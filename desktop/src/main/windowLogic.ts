@@ -1,5 +1,6 @@
 // 창 위치 복원·다중 모니터 보정·전체 화면 감지 판정 (MASTER_PLAN §6.5).
 // Electron에 의존하지 않는 순수 로직만 둬서 단위 테스트한다.
+import { CONTACT_EMAIL } from '../shared/contact';
 
 export interface Rect {
   x: number;
@@ -293,10 +294,21 @@ export function isAllowedSocialLoginNavigation(url: string): boolean {
  * - 세부 활동 링크(상대가 보던 영상·듣던 곡)는 사용자가 직접 눌렀을
  *   때만 열리며, http/https이면서 자격증명이 없는 주소만 허용한다.
  *   javascript: 같은 위험한 스킴은 열지 않는다.
+ * - mailto는 설정 문의하기가 쓰는 개발자 주소 하나로만 허용한다.
+ *   임의 수신자·cc/bcc를 붙인 mailto는 열지 않는다.
  */
 export function isAllowedExternalUrl(url: string): boolean {
   try {
     const target = new URL(url);
+    if (target.protocol === 'mailto:') {
+      if (decodeURIComponent(target.pathname).toLowerCase() !== CONTACT_EMAIL) {
+        return false;
+      }
+      for (const key of target.searchParams.keys()) {
+        if (key !== 'subject' && key !== 'body') return false;
+      }
+      return true;
+    }
     if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
     if (target.username || target.password) return false;
     if (!target.hostname.includes('.')) return false;

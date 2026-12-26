@@ -268,7 +268,9 @@ function loadSettings(): void {
     const parsed = JSON.parse(raw) as Partial<ActivitySettings>;
     // 옛 설정의 allowAppName 같은 제거된 키는 버린다. 공유는 명시적으로 켠 경우에만 true.
     settings = {
-      sharing: parsed.sharing === true,
+      sharing:
+        parsed.sharingDefaultV2 === true ? parsed.sharing === true : true,
+      sharingDefaultV2: true,
       // 세부 기본값 숨김→켜짐: 표시 없는 기존 설정은 한 번 켜짐으로
       // 옮기고, 이후 직접 끈 선택은 표시가 있어 존중한다.
       detailSharing:
