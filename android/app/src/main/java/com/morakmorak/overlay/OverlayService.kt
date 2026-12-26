@@ -203,6 +203,8 @@ class OverlayService : Service() {
     private var settingsParams: WindowManager.LayoutParams? = null
 
     private var settingsTab: SettingsTab = SettingsTab.HOME
+    // 프로필에서 연 설명서. 탭을 바꾸거나 패널을 닫으면 꺼진다.
+    private var guideOpen = false
     private var settingsContent: LinearLayout? = null
     private var settingsScroll: ScrollView? = null
     private var settingsTabRow: LinearLayout? = null
@@ -5000,8 +5002,9 @@ class OverlayService : Service() {
                     )
                 })
                 setOnClickListener {
-                    if (settingsTab != t) {
+                    if (settingsTab != t || guideOpen) {
                         settingsTab = t
+                        guideOpen = false
                         rebuildSettingsContent()
                     }
                 }
@@ -5026,7 +5029,7 @@ class OverlayService : Service() {
         if (settingsTab != SettingsTab.GROUP) groupPanelBody = null
         content.removeAllViews()
         content.addView(
-            when (settingsTab) {
+            if (guideOpen) buildGuideTab() else when (settingsTab) {
                 SettingsTab.HOME -> buildHomeTab()
                 SettingsTab.GROUP -> buildGroupTab()
                 SettingsTab.CHARACTER -> buildCharacterTab()
@@ -5057,6 +5060,7 @@ class OverlayService : Service() {
         recordAvgText = null
         recordFootprintViews.clear()
         lastCampaignOn = null
+        guideOpen = false
         settingsPanel?.let { runCatching { wm.removeView(it) } }
         settingsPanel = null
         settingsParams = null
@@ -6701,6 +6705,34 @@ class OverlayService : Service() {
         }.start()
     }
 
+    /** 프로필에서 여는 설명서. 앱 설명서와 같은 단계(GuideContent)를 쓴다. */
+    private fun buildGuideTab(): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(Button(this).apply {
+            text = "← 프로필로 돌아가기"
+            isAllCaps = false
+            setOnClickListener {
+                guideOpen = false
+                rebuildSettingsContent()
+            }
+        })
+        box.addView(tabHeading("UnM 처음이세요?"))
+        box.addView(label("혼자가 아니라, 옆자리에서 함께. 1분만 보면 바로 쓸 수 있어요."))
+        GuideContent.steps.forEach { (title, desc) ->
+            box.addView(label(title, size = 16f, bold = true))
+            box.addView(label(desc))
+        }
+        box.addView(Button(this).apply {
+            text = "프로필로 돌아가기"
+            isAllCaps = false
+            setOnClickListener {
+                guideOpen = false
+                rebuildSettingsContent()
+            }
+        })
+        return box
+    }
+
     // ---------- 탭: 프로필 (앱 프로필 탭과 같은 구성·순서) ----------
 
     private fun buildProfileTab(): LinearLayout {
@@ -6749,6 +6781,16 @@ class OverlayService : Service() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         box.addView(headerCard)
+        // 설명서 다시 보기: 앱 프로필과 같은 자리(헤더 바로 아래).
+        // 패널 안에서 열고, 뒤로 가면 프로필로 돌아온다.
+        box.addView(Button(this).apply {
+            text = "설명서 보기"
+            isAllCaps = false
+            setOnClickListener {
+                guideOpen = true
+                rebuildSettingsContent()
+            }
+        })
         fun profileRefresh() {
             val applied = Prefs.appliedCustom(this@OverlayService)
             headerChar.variant = Prefs.myVariant(this@OverlayService)
