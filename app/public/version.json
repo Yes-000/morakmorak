@@ -1,9 +1,9 @@
 {
   "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
-  "notes": "설정 버튼을 입력 패널 맨 위 오른쪽으로 옮겼어요. 이모티콘 줄을 가리지 않아요.",
-  "versionCode": 66,
-  "versionName": "0.14.38",
-  "sha256": "fc140c2063329784a9f04be7e41dcdef9d95e6e4ecc4f6b951d2b4ee4b02daee",
+  "notes": "설정 버튼을 '오늘' 줄 오른쪽 끝, 패널 안으로 넣었어요.",
+  "versionCode": 67,
+  "versionName": "0.14.39",
+  "sha256": "c3cd33d08bd5bb4cb7f89b6cf44a5ea78d3bdd7a9a0eb22d479f7491c1f8d0bd",
   "storeVersionCode": 65,
   "storeVersionName": "0.14.37",
   "storeNotes": "내 캐릭터를 누르면 설정 버튼이 떠요. 항상 떠 있던 설정 아이콘은 없앴어요."

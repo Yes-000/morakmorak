@@ -60,9 +60,9 @@ internal fun Service.startForegroundWithNotification() {
         .setContentTitle("UnM이 옆자리를 지키는 중")
         .setContentText(
             if (Prefs.quitMode(this) == QuitMode.MESSENGER) {
-                "내 캐릭터를 누르면 한마디 패널이 열리고, 맨 위 오른쪽에 설정 버튼이 있어요"
+                "내 캐릭터를 누르면 한마디 패널이 열리고, 패널 안 오른쪽에 설정 버튼이 있어요"
             } else {
-                "내 캐릭터를 누르면 오늘 기록·+1/-1 패널이 열리고, 맨 위 오른쪽에 설정 버튼이 있어요"
+                "내 캐릭터를 누르면 오늘 기록·+1/-1 패널이 열리고, '오늘' 줄 오른쪽 끝에 설정 버튼이 있어요"
             },
         )
         .setSmallIcon(android.R.drawable.ic_dialog_info)

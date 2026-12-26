@@ -198,7 +198,7 @@ class OverlayService : Service() {
     private var inputShown = false
 
     // 설정 패널. 항상 떠 있는 설정 아이콘은 없고, 내 캐릭터를 눌렀을 때
-    // 열리는 입력 패널 맨 위 설정 버튼으로만 설정을 연다.
+    // 열리는 입력 패널 안 설정 버튼으로만 설정을 연다.
     private var settingsPanel: OutsideLayout? = null
     private var settingsParams: WindowManager.LayoutParams? = null
 
@@ -254,6 +254,11 @@ class OverlayService : Service() {
     private var quitIntroText: TextView? = null
     private var quitPlusBtn: Button? = null
     private var quitMinusBtn: Button? = null
+    /** 입력 패널 설정 버튼. 감연이면 '오늘 N개비' 줄 오른쪽 끝,
+     *  메신저 전용이면 패널 안 오른쪽 줄로 옮겨 붙인다. */
+    private var inputSettingsButton: LineIconView? = null
+    private var quitTitleRow: LinearLayout? = null
+    private var messengerSettingsRow: LinearLayout? = null
 
     // 기록 탭 제자리 갱신용 참조
     private var recordTodayText: TextView? = null
@@ -3444,9 +3449,9 @@ class OverlayService : Service() {
             onOutside = { hideInput() }
             onAnyTouchDown = { markInteraction() }
         }
-        // 패널 맨 위 줄: 가운데 이동 손잡이, 오른쪽 설정 버튼.
-        // 설정 버튼을 캐릭터 옆 별도 창으로 띄우면 패널과 겹쳐
-        // 이모티콘 줄을 가리므로, 패널 안에 고정해 함께 움직인다.
+        // 패널 맨 위 가운데 이동 손잡이만 둔다. 설정 버튼은 패널
+        // 박스 밖이나 별도 줄에 띄우지 않고, 감연이면 '오늘 N개비'
+        // 줄 오른쪽 끝(아래 qTitleRow)에 넣는다.
         val panelHandle = LineIconView(this, LineIcon.GRIP, UiTheme.MUTED).apply {
             contentDescription = "패널 위치 옮기기"
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -3468,30 +3473,29 @@ class OverlayService : Service() {
                 openSettings()
             }
         }
-        val headerRow = LinearLayout(this).apply {
+        inputSettingsButton = settingsButton
+        container.addView(
+            panelHandle,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(22),
+            ),
+        )
+        // 메신저 전용(감연 꺼짐)일 때만 보이는 설정 버튼 줄.
+        // 감연일 때는 버튼이 '오늘 N개비' 줄로 옮겨가 이 줄은 숨는다.
+        val messengerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            // 왼쪽 빈칸은 설정 버튼과 같은 너비라 손잡이가 가운데에 온다.
-            addView(
-                View(this@OverlayService),
-                LinearLayout.LayoutParams(dp(48), dp(48)),
-            )
-            addView(
-                panelHandle,
-                LinearLayout.LayoutParams(0, dp(22), 1f),
-            )
-            addView(
-                settingsButton,
-                LinearLayout.LayoutParams(dp(48), dp(48)),
-            )
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(dp(10), 0, dp(10), 0)
+            visibility = View.GONE
         }
         container.addView(
-            headerRow,
+            messengerRow,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
+        messengerSettingsRow = messengerRow
 
         // 감연 미니 패널 행: 페이스 한 줄 · 간격 발자국 · [-1][+1]
         // 메신저 전용/가림 모드에서는 통째로 숨겨 기존 채팅 입력과 같아진다.
@@ -3504,7 +3508,21 @@ class OverlayService : Service() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setTextColor(UiTheme.TEXT)
         }
-        qBox.addView(qPace)
+        // '오늘 N개비' 줄: 왼쪽 제목, 오른쪽 끝 설정 버튼(패널 안).
+        val qTitleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                qPace,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            addView(
+                settingsButton,
+                LinearLayout.LayoutParams(dp(48), dp(48)),
+            )
+        }
+        qBox.addView(qTitleRow)
+        quitTitleRow = qTitleRow
         val qIntro = TextView(this).apply {
             textSize = 13f
             setTextColor(UiTheme.MUTED)
@@ -7281,13 +7299,27 @@ class OverlayService : Service() {
     // 리마인드는 만들지 않는다. 평소 무대 숫자는 공유 칩을 켰을 때만 보인다.
 
     /** 미니 패널 감연 행을 현재 기록으로 다시 그린다. */
+    /** 설정 버튼을 대상 줄 오른쪽 끝에 옮겨 붙인다(패널 박스 안 유지). */
+    private fun moveSettingsButton(target: LinearLayout?) {
+        val button = inputSettingsButton ?: return
+        val parent = target ?: return
+        if (button.parent === parent) return
+        (button.parent as? android.view.ViewGroup)?.removeView(button)
+        parent.addView(button, LinearLayout.LayoutParams(dp(48), dp(48)))
+    }
+
     private fun refreshQuitPanel() {
         applyChatCollapse()
         val box = quitBox ?: return
         if (!quitPanelVisible()) {
             box.visibility = View.GONE
+            // 감연 꺼짐: '오늘 N개비' 줄이 없으니 패널 안 오른쪽 줄로.
+            moveSettingsButton(messengerSettingsRow)
+            messengerSettingsRow?.visibility = View.VISIBLE
             return
         }
+        messengerSettingsRow?.visibility = View.GONE
+        moveSettingsButton(quitTitleRow)
         box.visibility = View.VISIBLE
         val now = System.currentTimeMillis()
         val records = Prefs.quitRecords(this)
