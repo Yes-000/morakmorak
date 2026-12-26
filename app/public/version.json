@@ -1,9 +1,9 @@
 {
   "apkUrl": "https://morakmorak.pages.dev/morakmorak.apk",
-  "notes": "새 업데이트가 있으면 앱에서 알려줘요. 평소에는 안 떠요.",
-  "versionCode": 62,
-  "versionName": "0.14.34",
-  "sha256": "62742288a4cb5229577fe2889940f52da87442342c6ca76f8ab6e087e77f3d3a",
+  "notes": "업데이트 있으면 앱에서 알려줘요. 오버레이 패널에서도 설명서를 볼 수 있어요.",
+  "versionCode": 63,
+  "versionName": "0.14.35",
+  "sha256": "4a42cf5b9ff45752cc669a63e5ef1cbb469ea97423ff887483b606ff927f151e",
   "storeVersionCode": 59,
   "storeVersionName": "0.14.31",
   "storeNotes": "처음에는 내 캐릭터만 떠요. 사용법 설명서, 활동 공유 기본 켜짐·앱 이름 표시, 기본 크기 아주 작게."

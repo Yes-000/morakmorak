@@ -5,7 +5,7 @@
 
 - 웹/다운로드: https://morakmorak.pages.dev/download (Android APK·Windows·Mac·웹). iPhone 앱은 아직 없어요.
 - Google Play: 비공개 테스트 심사 제출 상태(대한민국만 개방, 승인·출시 아님)
-- 현재 버전: v0.14.34 (versionCode 62, release.json 기준)
+- 현재 버전: v0.14.35 (versionCode 63, release.json 기준)
 - 구성: `app/`(웹/PWA) · `android/`(오버레이 앱) · `desktop/`(Electron) · `server/`(Cloudflare Workers + D1)
 - 옛 이름 모락모락은 내부 식별자·도메인·패키지에만 남아 있어요.
 
