@@ -63,7 +63,8 @@ import kotlin.random.Random
  * 아래 앱으로 통과한다. 배경은 완전 투명.
  *
  * 채팅 입력창은 평소 숨어 있다가 내 캐릭터를 누르면 뜨고, 전송하거나
- * 바깥을 누르면 숨는다. 입력창과 설정 아이콘은 드래그로 옮길 수 있다.
+ * 바깥을 누르면 숨는다. 입력창은 드래그로 옮길 수 있고, 설정은
+ * 내 캐릭터를 눌렀을 때 옆에 뜨는 버튼으로 연다.
  *
  * 레이어 한계: 안드로이드 오버레이 창은 항상 다른 앱 창보다 위에 뜬다.
  * 특정 앱 창 아래로 끼워 넣는 것은 OS가 허용하지 않는다. 대신 캐릭터끼리
@@ -196,11 +197,8 @@ class OverlayService : Service() {
     private var activityDetailSwitch: Switch? = null
     private var inputShown = false
 
-    // 설정 아이콘 + 패널
-    private var gearView: LineIconView? = null
-    private var gearParams: WindowManager.LayoutParams? = null
-    // 내 캐릭터를 눌렀을 때 그 옆에 잠깐 뜨는 설정 진입 버튼.
-    // 멀리 있는 설정 아이콘까지 가지 않아도 그 자리에서 설정을 연다.
+    // 설정 패널. 항상 떠 있는 설정 아이콘은 없고, 내 캐릭터를 눌렀을 때
+    // 그 옆에 잠깐 뜨는 버튼으로만 설정을 연다.
     private var settingsShortcutView: LineIconView? = null
     private var settingsShortcutParams: WindowManager.LayoutParams? = null
     private var settingsPanel: OutsideLayout? = null
@@ -413,7 +411,6 @@ class OverlayService : Service() {
             running = true
             isRunning = true
             createActors()
-            createGear()
             scheduleTick(0L)
             if (intent?.action == ACTION_SEND_FILE) handlePickedFile(intent)
         } else if (intent?.action == ACTION_SEND_FILE) {
@@ -483,8 +480,6 @@ class OverlayService : Service() {
         ballView = null
         ballParams = null
         ballFlying = false
-        gearView?.let { runCatching { wm.removeView(it) } }
-        gearView = null
         pacemakerTapView?.let { runCatching { wm.removeView(it) } }
         pacemakerTapView = null
         pacemakerTapParams = null
@@ -1764,8 +1759,7 @@ class OverlayService : Service() {
                 pacemakerTapParams?.let { p -> runCatching { wm.addView(v, p) } }
             }
         }
-        // 설정 아이콘·입력창·패널은 항상 캐릭터보다 위에
-        gearView?.let { v -> gearParams?.let { p -> runCatching { wm.removeView(v); wm.addView(v, p) } } }
+        // 설정 버튼·입력창·패널은 항상 캐릭터보다 위에
         settingsShortcutView?.let { v ->
             settingsShortcutParams?.let { p ->
                 runCatching { wm.removeView(v); wm.addView(v, p) }
@@ -1794,8 +1788,6 @@ class OverlayService : Service() {
             actor.view.visibility = vis
             actor.touchView?.visibility = vis
         }
-        gearView?.visibility =
-            if (hiddenByApp || mainActivityVisible) View.GONE else View.VISIBLE
         syncPacemaker()
     }
 
@@ -3490,35 +3482,6 @@ class OverlayService : Service() {
         }
     }
 
-    // ---------- 설정 아이콘 ----------
-
-    private fun createGear() {
-        val size = dp(48)
-        val gear = LineIconView(this, LineIcon.SETTINGS, UiTheme.TEXT).apply {
-            contentDescription = "설정"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(UiTheme.PANEL)
-            }
-            alpha = 0.9f
-        }
-        val params = baseParams(size, size, focusable = false).apply {
-            val gx = Prefs.gearX(this@OverlayService)
-            val gy = Prefs.gearY(this@OverlayService)
-            x = if (gx >= 0) gx else screenW - size - dp(12)
-            y = if (gy >= 0) gy else screenH - size - dp(140)
-        }
-        gearView = gear
-        gearParams = params
-        makeDraggable(gear, params, onTap = {
-            if (settingsPanel != null) closeSettings() else openSettings()
-        }) { x, y -> Prefs.setGearPos(this, x, y) }
-        wm.addView(gear, params)
-        refreshVisibility()
-    }
-
     // ---------- 채팅 입력 (평소 숨김) ----------
 
     private fun buildInput() {
@@ -4838,12 +4801,9 @@ class OverlayService : Service() {
      * 구성하고, 탭을 지정하지 않으면 홈으로 연다.
      * 명시 지정(기록 칩 등)은 그 탭을 그대로 연다.
      */
-    /** 테마가 바뀌었을 때 설정 아이콘·채팅 입력을 새 색으로 다시 만든다. */
+    /** 테마가 바뀌었을 때 채팅 입력을 새 색으로 다시 만든다. */
     private fun recreateChrome() {
         UiTheme.applyTheme(this)
-        gearView?.let { runCatching { wm.removeView(it) } }
-        gearView = null
-        if (running) createGear()
         val wasInput = inputShown
         hideInput()
         inputRow = null
@@ -7219,7 +7179,7 @@ class OverlayService : Service() {
         })
         section.addView(accessibilitySection(
             onAppearanceChanged = {
-                // 테마·글자 크기는 패널과 입력·설정 아이콘을 다시
+                // 테마·글자 크기는 패널과 입력을 다시
                 // 만들어 반영한다.
                 recreateChrome()
                 rebuildSettingsContent()
