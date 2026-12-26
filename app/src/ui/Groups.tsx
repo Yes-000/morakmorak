@@ -38,6 +38,7 @@ import {
   visibleGroupCount,
 } from './groupLogic';
 import { copyText } from './links';
+import { inviteShareText } from './inviteShare';
 import { PRESENCE_LABEL } from './prefs';
 
 function newClientRequestId(): string {
@@ -274,10 +275,7 @@ export function Groups(props: {
   }
 
   async function shareGroupCode(groupName: string, code: string) {
-    const text =
-    `UnM '${groupName}' 그룹코드: ${code}\n` +
-    'UnM에서 로그인한 뒤 그룹 화면의 "그룹코드로 가입하기"에 이 코드를 입력해 주세요. ' +
-    '가입하면 옆자리 무대에서 함께 앉을 수 있어요.';
+    const text = inviteShareText(groupName, code);
     if (navigator.share) {
       try {
         await navigator.share({ title: 'UnM 그룹코드', text });
@@ -286,9 +284,9 @@ export function Groups(props: {
         /* 공유를 취소했거나 실패하면 복사로 넘긴다 */
       }
     }
-    const ok = await copyText(code);
+    const ok = await copyText(text);
     props.showToast(
-      ok ? '그룹코드를 복사했어요.' : '복사가 안 됐어요. 코드를 길게 눌러 복사해 주세요.',
+      ok ? '초대 문구를 복사했어요. 친구에게 붙여넣어 보내 주세요.' : '복사가 안 됐어요. 코드를 길게 눌러 복사해 주세요.',
     );
   }
 

@@ -941,7 +941,7 @@ export function Stage(props: StageProps) {
     // 이름표(캐릭터 위, 위쪽 가장자리에서는 아래) 탭은 활동 보기다.
     // 모바일에서 hover 대신 쓴다. 공 던지기/패널 열기와 겹치지 않게
     // 이름표 요소 자체를 눌렀을 때만 따로 판정한다.
-    if (i !== 0 && e && prefs.showNameplate) {
+    if (e && prefs.showNameplate) {
       const target = e.target as HTMLElement | null | undefined;
       if (target?.closest?.('.actor-plates')) {
         cancelPendingTap();
@@ -978,7 +978,7 @@ export function Stage(props: StageProps) {
       // 단일 탭이면 판정 창 뒤에 기록/채팅 패널을 토글한다.
       pendingTapRef.current = {
         index: 0,
-        timer: armPendingTap(0, () => setPanelOpen((v) => !v)),
+        timer: armPendingTap(0, () => { showActivity(0); setPanelOpen((v) => !v); }),
       };
       return;
     }
@@ -2607,6 +2607,7 @@ export function Stage(props: StageProps) {
                         <span aria-hidden="true">{def.statusEmoji}</span>
                       )}
                       {def.name}
+                      {prefs.showGroupName && def.groupName && <span>· {def.groupName}</span>}
                       {i === 0 && <span>· 나</span>}
                     </span>
                   )}

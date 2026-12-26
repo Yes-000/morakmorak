@@ -46,6 +46,8 @@ export interface Prefs {
   soundVolume: number; // 0..1
   characterScale: number; // 0.6..1.6
   showNameplate: boolean;
+  /** 이름표에 그룹명 표시. 기본 꺼짐(닉네임만). */
+  showGroupName: boolean;
   bubbleDurationScale: number; // 0.5..2
   bubbleScale: number; // 0.85..1.25
   bubbleOpacity: number; // 0.55..1
@@ -83,6 +85,7 @@ export const DEFAULT_PREFS: Prefs = {
   soundVolume: 0.6,
   characterScale: 0.6,
   showNameplate: true,
+  showGroupName: false,
   bubbleDurationScale: 1,
   bubbleScale: 1,
   bubbleOpacity: 1,

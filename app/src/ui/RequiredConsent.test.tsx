@@ -27,11 +27,11 @@ describe('가입 필수 동의', () => {
       termsAgreed: true,
       privacyAgreed: true,
       termsVersion: '2026-12-21',
-      privacyVersion: '2026-12-21',
+      privacyVersion: '2026-12-22',
     });
     const url = socialStartUrl('kakao', true);
     expect(url).toContain('consent_terms_version=2026-12-21');
-    expect(url).toContain('consent_privacy_version=2026-12-21');
+    expect(url).toContain('consent_privacy_version=2026-12-22');
     expect(url).toContain('platform=web');
     expect(socialStartUrl('kakao')).not.toContain('consent_terms_version');
   });

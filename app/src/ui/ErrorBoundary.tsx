@@ -67,13 +67,13 @@ export function ErrorFallback(props: {
   return (
     <div style={wrapStyle} role="alert">
       <div style={cardStyle}>
-        <p style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 800 }}>
+        <p style={{ margin: '0 0 8px', fontSize: '1.25rem', fontWeight: 800 }}>
           문제가 생겼어요
         </p>
         <p
           style={{
             margin: '0 0 20px',
-            fontSize: 14,
+            fontSize: '0.875rem',
             lineHeight: 1.6,
             color: 'var(--muted, #6f675e)',
             wordBreak: 'keep-all',

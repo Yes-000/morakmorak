@@ -875,6 +875,11 @@ export function Settings(props: SettingsProps) {
 
           {tab === 'profile' && (
             <>
+              <Block icon="sparkles" label="설명서" desc="사용법을 다시 봐요.">
+                <button type="button" className="sub-btn wide" onClick={props.onReviewOnboarding}>
+                  설명서 보기
+                </button>
+              </Block>
               {preview}
               <Block
                 icon="tag"
@@ -974,7 +979,7 @@ export function Settings(props: SettingsProps) {
                       props.serverActivity !== buildActivityText(prefs)
                       ? `켜짐 · 지금은 “${composeActivityText(props.serverActivity, props.activityDetailShare ? props.serverActivityDetail : null)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
                       : `켜짐 · “${composeActivityText(buildActivityText(prefs), props.activityDetailShare ? buildActivityDetail(prefs) : null)}”가 그룹 멤버가 내 캐릭터를 눌렀을 때만 보여요.`
-                    : '꺼짐(기본) · 누구에게도 안 보여요. 켜면 앱 이름 같은 상위 활동이 보이고, 세부 활동(곡명·영상 제목)도 기본으로 켜져 있어 함께 보여요. 세부만 숨기려면 아래 눈을 감아 주세요.'
+                    : '꺼짐 · 누구에게도 안 보여요. 기본은 켜짐이에요. 켜면 앱 이름 같은 상위 활동이 보이고, 세부 활동(곡명·영상 제목)도 기본으로 켜져 있어 함께 보여요. 세부만 숨기려면 아래 눈을 감아 주세요.'
                 }
                 checked={props.activityShare}
                 onChange={props.onToggleActivityShare}
@@ -1195,6 +1200,13 @@ export function Settings(props: SettingsProps) {
                 desc="캐릭터 아래 알약 이름표를 보여줘요."
                 checked={prefs.showNameplate}
                 onChange={() => onPrefs({ showNameplate: !prefs.showNameplate })}
+              />
+              <Toggle
+                icon="users"
+                label="이름표에 그룹명 표시"
+                desc="기본은 닉네임만 보여요. 켜면 그룹명도 함께 보여요."
+                checked={prefs.showGroupName}
+                onChange={() => onPrefs({ showGroupName: !prefs.showGroupName })}
               />
               <Toggle
                 icon="steam"
