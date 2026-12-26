@@ -1,11 +1,11 @@
 {
   "_comment": "버전 단일 원본. 버전 올릴 때 여기만 고치고 node scripts/version.mjs sync 실행. storeVersion*는 Play 심사 승인·게시된 버전만 적는다(심사 중 버전 금지). downloads는 실제 업로드된 조각 메타와 일치해야 하며, 새 설치 파일을 올릴 때 total/parts/filename을 함께 갱신한다.",
-  "versionName": "0.14.37",
-  "versionCode": 65,
-  "notes": "내 캐릭터를 누르면 설정 버튼이 떠요. 항상 떠 있던 설정 아이콘은 없앴어요.",
-  "storeVersionName": "0.14.31",
-  "storeVersionCode": 59,
-  "storeNotes": "처음에는 내 캐릭터만 떠요. 사용법 설명서, 활동 공유 기본 켜짐·앱 이름 표시, 기본 크기 아주 작게.",
+  "versionName": "0.14.38",
+  "versionCode": 66,
+  "notes": "설정 버튼을 입력 패널 맨 위 오른쪽으로 옮겼어요. 이모티콘 줄을 가리지 않아요.",
+  "storeVersionName": "0.14.37",
+  "storeVersionCode": 65,
+  "storeNotes": "내 캐릭터를 누르면 설정 버튼이 떠요. 항상 떠 있던 설정 아이콘은 없앴어요.",
   "downloads": {
     "/morakmorak-windows.zip": {
       "prefix": "/win/win-part-",

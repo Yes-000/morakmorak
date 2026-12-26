@@ -198,9 +198,7 @@ class OverlayService : Service() {
     private var inputShown = false
 
     // 설정 패널. 항상 떠 있는 설정 아이콘은 없고, 내 캐릭터를 눌렀을 때
-    // 그 옆에 잠깐 뜨는 버튼으로만 설정을 연다.
-    private var settingsShortcutView: LineIconView? = null
-    private var settingsShortcutParams: WindowManager.LayoutParams? = null
+    // 열리는 입력 패널 맨 위 설정 버튼으로만 설정을 연다.
     private var settingsPanel: OutsideLayout? = null
     private var settingsParams: WindowManager.LayoutParams? = null
 
@@ -1759,12 +1757,7 @@ class OverlayService : Service() {
                 pacemakerTapParams?.let { p -> runCatching { wm.addView(v, p) } }
             }
         }
-        // 설정 버튼·입력창·패널은 항상 캐릭터보다 위에
-        settingsShortcutView?.let { v ->
-            settingsShortcutParams?.let { p ->
-                runCatching { wm.removeView(v); wm.addView(v, p) }
-            }
-        }
+        // 입력창·패널은 항상 캐릭터보다 위에
         if (inputShown) inputRow?.let { v ->
             inputParams?.let { p -> runCatching { wm.removeView(v); wm.addView(v, p) } }
         }
@@ -1888,54 +1881,7 @@ class OverlayService : Service() {
             hideInput()
         } else {
             showInput()
-            showSettingsShortcut(actor)
         }
-    }
-
-    /** 내 캐릭터 옆에 설정 진입 버튼을 띄운다(입력 패널을 닫으면 함께 사라진다). */
-    private fun showSettingsShortcut(actor: Actor) {
-        hideSettingsShortcut()
-        val size = dp(48)
-        val button = LineIconView(this, LineIcon.SETTINGS, UiTheme.TEXT).apply {
-            contentDescription = "설정 열기"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            isClickable = true
-            isFocusable = true
-            setPadding(dp(11), dp(11), dp(11), dp(11))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(UiTheme.PANEL)
-                setStroke(dp(1), UiTheme.CARD_BORDER)
-            }
-            elevation = dp(8).toFloat()
-            setOnClickListener {
-                hideInput()
-                openSettings()
-            }
-        }
-        val bounds = actor.view.bodyBounds()
-        val bodyLeft = actor.fx + bounds.left
-        val bodyRight = actor.fx + bounds.right
-        val bodyCenterY = actor.fy + bounds.centerY()
-        // 몸통 왼쪽에 먼저 두고, 화면 밖이면 오른쪽에 둔다.
-        var x = (bodyLeft - size - dp(8)).roundToInt()
-        if (x < dp(4)) x = (bodyRight + dp(8)).roundToInt()
-        x = x.coerceIn(0, maxOf(0, screenW - size))
-        val y = (bodyCenterY - size / 2f).roundToInt()
-            .coerceIn(0, maxOf(0, screenH - size))
-        val params = baseParams(size, size, focusable = false).apply {
-            this.x = x
-            this.y = y
-        }
-        settingsShortcutView = button
-        settingsShortcutParams = params
-        runCatching { wm.addView(button, params) }
-    }
-
-    private fun hideSettingsShortcut() {
-        settingsShortcutView?.let { runCatching { wm.removeView(it) } }
-        settingsShortcutView = null
-        settingsShortcutParams = null
     }
 
     /**
@@ -3498,18 +3444,52 @@ class OverlayService : Service() {
             onOutside = { hideInput() }
             onAnyTouchDown = { markInteraction() }
         }
-        // 패널 이동 손잡이: 채팅 접힘 여부와 관계없이 항상 보이고,
-        // 끌면 패널 전체가 따라오며 위치가 저장된다.
+        // 패널 맨 위 줄: 가운데 이동 손잡이, 오른쪽 설정 버튼.
+        // 설정 버튼을 캐릭터 옆 별도 창으로 띄우면 패널과 겹쳐
+        // 이모티콘 줄을 가리므로, 패널 안에 고정해 함께 움직인다.
         val panelHandle = LineIconView(this, LineIcon.GRIP, UiTheme.MUTED).apply {
             contentDescription = "패널 위치 옮기기"
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             setPadding(0, dp(2), 0, dp(2))
         }
+        val settingsButton = LineIconView(this, LineIcon.SETTINGS, UiTheme.TEXT).apply {
+            contentDescription = "설정 열기"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(UiTheme.UNSELECTED)
+                setStroke(dp(1), UiTheme.UNSELECTED_BORDER)
+            }
+            setOnClickListener {
+                hideInput()
+                openSettings()
+            }
+        }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            // 왼쪽 빈칸은 설정 버튼과 같은 너비라 손잡이가 가운데에 온다.
+            addView(
+                View(this@OverlayService),
+                LinearLayout.LayoutParams(dp(48), dp(48)),
+            )
+            addView(
+                panelHandle,
+                LinearLayout.LayoutParams(0, dp(22), 1f),
+            )
+            addView(
+                settingsButton,
+                LinearLayout.LayoutParams(dp(48), dp(48)),
+            )
+        }
         container.addView(
-            panelHandle,
+            headerRow,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(22),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
 
@@ -4023,7 +4003,6 @@ class OverlayService : Service() {
     }
 
     private fun hideInput() {
-        hideSettingsShortcut()
         hideAttachMenu()
         val row = inputRow ?: return
         editText?.let { edit ->
