@@ -34,7 +34,31 @@ object Updater {
         val apkUrl: String,
         val notes: String,
         val sha256: String = "",
+        val storeBuild: Boolean = false,
     )
+
+    private const val PREFS = "unm_update_notice"
+    private const val KEY_DIALOG_VERSION = "dialog_version_code"
+    private const val KEY_DIALOG_AT = "dialog_shown_at"
+
+    /** 자동 다이얼로그를 지금 띄워도 되는지 보고, 띄우면 기록한다. */
+    fun claimUpdateDialog(context: Context, versionCode: Int): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val show = UpdatePolicy.shouldShowUpdateDialog(
+            versionCode,
+            prefs.getInt(KEY_DIALOG_VERSION, 0),
+            prefs.getLong(KEY_DIALOG_AT, 0L),
+            now,
+        )
+        if (show) {
+            prefs.edit()
+                .putInt(KEY_DIALOG_VERSION, versionCode)
+                .putLong(KEY_DIALOG_AT, now)
+                .apply()
+        }
+        return show
+    }
 
     fun currentVersionCode(context: Context): Int = runCatching {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -47,8 +71,8 @@ object Updater {
     }.getOrDefault("")
 
     /**
-     * 스토어(Play) 빌드인지. 스토어 빌드는 자체 APK 업데이트를 하지 않고
-     * 업데이트 버튼이 Play 스토어로 안내한다([UpdatePolicy.isStoreBuild]).
+     * 스토어(Play) 빌드인지. 스토어 빌드는 자체 APK 업데이트를 하지 않지만
+     * 실행 시 새 버전은 확인해 알리고, 버튼은 Play 스토어로 안내한다.
      * 직접배포 빌드(권한 선언 있음, Play 설치 아님)는 기존 동작 그대로다.
      */
     fun isStoreBuild(context: Context): Boolean = runCatching {
@@ -80,9 +104,14 @@ object Updater {
         return runCatching { context.startActivity(web) }.isSuccess
     }
 
-    /** 새 버전이 있으면 Info, 없거나 실패하면 null을 메인 스레드로 돌려준다. */
+    /**
+     * 지금 설치 경로에서 받을 수 있는 새 버전이 있으면 Info를 돌려준다.
+     * Play 빌드도 실행 시 확인하되, 심사 승인·게시된 storeVersionCode만
+     * 알리고 버튼은 Play로 보낸다. 직접배포만 APK URL을 검증한다.
+     */
     fun check(context: Context, callback: (Info?) -> Unit) {
         val appContext = context.applicationContext
+        val storeBuild = isStoreBuild(appContext)
         Thread {
             val info = runCatching {
                 // 캐시 때문에 옛 version.json을 보지 않게 쿼리를 붙인다
@@ -94,18 +123,32 @@ object Updater {
                 }
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(text)
+                val availableCode = UpdatePolicy.availableVersionCode(
+                    directVersionCode = json.optInt("versionCode", 0),
+                    storeVersionCode = json.optInt("storeVersionCode", 0),
+                    storeBuild = storeBuild,
+                )
                 Info(
-                    versionCode = json.getInt("versionCode"),
-                    versionName = json.optString("versionName"),
-                    apkUrl = json.getString("apkUrl"),
-                    notes = json.optString("notes"),
+                    versionCode = availableCode,
+                    versionName = if (storeBuild) {
+                        json.optString("storeVersionName")
+                    } else {
+                        json.optString("versionName")
+                    },
+                    apkUrl = json.optString("apkUrl"),
+                    notes = if (storeBuild) {
+                        json.optString("storeNotes")
+                    } else {
+                        json.optString("notes")
+                    },
                     sha256 = json.optString("sha256").lowercase(),
+                    storeBuild = storeBuild,
                 )
             }.getOrNull()
-            // apkUrl이 허용목록을 벗어나면 업데이트 자체를 없는 것으로 본다.
             val newer = info?.takeIf {
-                it.versionCode > currentVersionCode(appContext) &&
-                    UpdatePolicy.isAllowedApkUrl(it.apkUrl)
+                UpdatePolicy.hasNewerVersion(
+                    currentVersionCode(appContext), it.versionCode,
+                ) && (it.storeBuild || UpdatePolicy.isAllowedApkUrl(it.apkUrl))
             }
             main.post { callback(newer) }
         }.start()

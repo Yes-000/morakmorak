@@ -108,12 +108,12 @@ fun main() {
     checkEq("겹친 멤버의 소속 그룹 이름", jieun.groupNames, listOf("회사", "동네"))
     checkEq(
         "이름표에 두 그룹명 표시",
-        GroupLogic.nameplateText(jieun),
+        GroupLogic.nameplateText(jieun, showGroupName = true),
         "지은 · 회사/동네",
     )
     checkEq(
         "한 그룹 멤버 이름표",
-        GroupLogic.nameplateText(display.first { it.member.id == "u2" }),
+        GroupLogic.nameplateText(display.first { it.member.id == "u2" }, showGroupName = true),
         "민수 · 회사",
     )
     checkEq(

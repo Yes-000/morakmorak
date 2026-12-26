@@ -53,6 +53,59 @@ object UpdatePolicy {
             INSTALL_PACKAGES_PERMISSION !in requestedPermissions
     }
 
+    enum class UpdateDecision { NONE, RECOMMENDED, FORCED }
+
+    /**
+     * 설치 경로별로 지금 받을 수 있는 최신 versionCode.
+     * 직접배포는 version.json의 versionCode, Play 빌드는 심사 승인·게시된
+     * storeVersionCode만 본다. 심사 중인 버전을 미리 알리면 Play에
+     * 업데이트가 없어 혼란만 주므로 store 값이 없으면 0(알림 없음)이다.
+     */
+    fun availableVersionCode(
+        directVersionCode: Int,
+        storeVersionCode: Int,
+        storeBuild: Boolean,
+    ): Int = if (storeBuild) storeVersionCode else directVersionCode
+
+    fun hasNewerVersion(currentVersionCode: Int, availableVersionCode: Int): Boolean =
+        currentVersionCode > 0 && availableVersionCode > currentVersionCode
+
+    /** 자동 안내 다이얼로그는 같은 버전을 하루에 한 번만 띄운다. 배너는 계속 보인다. */
+    fun shouldShowUpdateDialog(
+        versionCode: Int,
+        lastShownVersionCode: Int,
+        lastShownAtMs: Long,
+        nowMs: Long,
+    ): Boolean = versionCode > 0 && (
+        versionCode != lastShownVersionCode ||
+            nowMs - lastShownAtMs >= UPDATE_DIALOG_INTERVAL_MS
+        )
+
+    const val UPDATE_DIALOG_INTERVAL_MS: Long = 24L * 60 * 60 * 1000
+
+    /**
+     * /app-config 최소 버전 판정(OPERATIONS_D.md 2장).
+     * - current < minVersionCode(>0)면 FORCED: 닫을 수 없는 안내로
+     *   스토어/자체 업데이트로 보낸다. 로컬 기록은 지우지 않는다.
+     * - latest를 모르면(latestKnown=false) 권장 안내를 띄우지 않는다.
+     * - 버전을 못 읽으면(current<=0) 강제하지 않는다(오탐으로 잠그지 않음).
+     */
+    fun decideUpdate(
+        currentVersionCode: Int,
+        minVersionCode: Int,
+        latestVersionCode: Int,
+        latestKnown: Boolean,
+    ): UpdateDecision {
+        if (currentVersionCode <= 0) return UpdateDecision.NONE
+        if (minVersionCode > 0 && currentVersionCode < minVersionCode) {
+            return UpdateDecision.FORCED
+        }
+        if (latestKnown && latestVersionCode > currentVersionCode) {
+            return UpdateDecision.RECOMMENDED
+        }
+        return UpdateDecision.NONE
+    }
+
     fun isAllowedApkUrl(url: String): Boolean {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false

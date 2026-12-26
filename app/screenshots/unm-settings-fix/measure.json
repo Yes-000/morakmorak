@@ -1,0 +1,606 @@
+{
+ "360-profile": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".settings-preview": [
+    86
+   ],
+   ".setting-row-card": [
+    142,
+    158,
+    176,
+    68,
+    86,
+    250,
+    689
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "360-group": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".friend-action-card": [
+    78,
+    76,
+    76
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "360-record": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".record-today": [
+    163
+   ],
+   ".setting-row-card": [
+    132,
+    68,
+    68,
+    68,
+    68,
+    68,
+    304,
+    130
+   ],
+   ".chat-history-card": [
+    536
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "360-general": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".setting-row-card": [
+    132,
+    68,
+    132,
+    68,
+    130
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "360-display": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".settings-preview": [
+    86
+   ],
+   ".setting-row-card": [
+    68,
+    196,
+    134,
+    68,
+    259
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "360-layout": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".layout-preview": [
+    54
+   ],
+   ".setting-row-card": [
+    196
+   ]
+  },
+  "smallTargets": []
+ },
+ "360-sound": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".setting-row-card": [
+    68,
+    192
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "360-account": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {},
+  "smallTargets": []
+ },
+ "360-info": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".setting-row-card": [
+    188,
+    68,
+    130
+   ]
+  },
+  "smallTargets": []
+ },
+ "360-filemenu": {
+  "vw": 360,
+  "docScrollW": 360,
+  "bodyScrollW": 360,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".record-today": [
+    163
+   ],
+   ".setting-row-card": [
+    132,
+    68,
+    68,
+    68,
+    68,
+    68,
+    304,
+    130
+   ],
+   ".chat-history-card": [
+    536
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-profile": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".settings-preview": [
+    86
+   ],
+   ".setting-row-card": [
+    142,
+    158,
+    176,
+    68,
+    68,
+    250,
+    689
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-group": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".friend-action-card": [
+    78,
+    76,
+    76
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-record": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".record-today": [
+    163
+   ],
+   ".setting-row-card": [
+    132,
+    68,
+    68,
+    68,
+    68,
+    68,
+    304,
+    130
+   ],
+   ".chat-history-card": [
+    515
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-general": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".setting-row-card": [
+    132,
+    68,
+    132,
+    68,
+    130
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-display": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".settings-preview": [
+    86
+   ],
+   ".setting-row-card": [
+    68,
+    196,
+    134,
+    68,
+    259
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-layout": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".layout-preview": [
+    54
+   ],
+   ".setting-row-card": [
+    196
+   ]
+  },
+  "smallTargets": []
+ },
+ "390-sound": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".setting-row-card": [
+    68,
+    192
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   }
+  ]
+ },
+ "390-account": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {},
+  "smallTargets": []
+ },
+ "390-info": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".setting-row-card": [
+    188,
+    68,
+    130
+   ]
+  },
+  "smallTargets": []
+ },
+ "390-filemenu": {
+  "vw": 390,
+  "docScrollW": 390,
+  "bodyScrollW": 390,
+  "overflowEls": [],
+  "ellipsisEls": [],
+  "clippedEls": [],
+  "heights": {
+   ".record-today": [
+    163
+   ],
+   ".setting-row-card": [
+    132,
+    68,
+    68,
+    68,
+    68,
+    68,
+    304,
+    130
+   ],
+   ".chat-history-card": [
+    515
+   ]
+  },
+  "smallTargets": [
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch on",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   },
+   {
+    "el": "switch",
+    "text": "",
+    "h": 34
+   }
+  ]
+ }
+}

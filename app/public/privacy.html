@@ -6,15 +6,15 @@
 <title>UnM 개인정보처리방침</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; line-height: 1.7; background: #f7f3ee; color: #33302b; }
-  h1 { font-size: 24px; } h2 { font-size: 18px; margin-top: 32px; }
-  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  h1 { font-size:1.5rem; } h2 { font-size:1.125rem; margin-top: 32px; }
+  table { border-collapse: collapse; width: 100%; font-size:0.875rem; }
   th, td { border: 1px solid #e4dad0; padding: 8px; text-align: left; vertical-align: top; }
   @media (prefers-color-scheme: dark) { body { background: #26232b; color: #f2ede6; } th, td { border-color: #453f52; } }
 </style>
 </head>
 <body>
 <h1>UnM 개인정보처리방침</h1>
-<p>시행일: 2026-12-21</p>
+<p>시행일: 2026-12-22</p>
 <p>UnM은 로그인 없이도 쓸 수 있습니다. 로그인하지 않으면 어떤 정보도
 서버로 전송되지 않고, 기록은 사용자의 기기에만 저장됩니다.</p>
 
@@ -110,15 +110,21 @@
 개인정보가 국외로 이전(처리위탁·보관)될 수 있습니다.</p>
 <table>
 <tr><th>수탁자(이전받는 자)</th><th>위탁 업무와 이전 목적</th><th>이전되는 항목</th><th>이전 국가</th><th>이전 시기와 방법</th><th>보유·이용 기간</th></tr>
-<tr><td>Cloudflare</td><td>웹 호스팅(Pages), 서버(Workers), 데이터베이스(D1) 운영</td><td>로그인 상태로 서비스 이용 시 서버로 전송되는 위 수집 항목</td><td>Cloudflare가 운영하는 해외 데이터센터 소재 국가(구체 국가는 아래 확인 사항 참조)</td><td>서비스 이용 시 수시로, HTTPS 정보통신망을 통해 전송·보관</td><td>위 "보관 기간과 삭제" 표의 기간을 따르며, 기간 만료·계정 삭제·위탁 종료 시 파기</td></tr>
-<tr><td>Brevo</td><td>이메일 인증·비밀번호 재설정 메일 발송</td><td>수신 이메일 주소, 인증/재설정 링크(1회용 토큰 포함)</td><td>Brevo가 운영하는 해외 데이터센터 소재 국가(구체 국가는 아래 확인 사항 참조)</td><td>인증·재설정 메일 발송이 필요할 때, HTTPS API를 통해 전송</td><td>메일 발송 목적 달성 시까지. 발송 기록의 구체 보관 기간은 Brevo 정책 확인 후 이 방침에 반영</td></tr>
+<tr><td>Cloudflare</td><td>웹 호스팅(Pages), 서버(Workers), 데이터베이스(D1) 운영</td><td>로그인 상태로 서비스 이용 시 서버로 전송되는 위 수집 항목</td><td>특정 국가로 한정되지 않으며, Cloudflare 데이터센터가 있는 국가에서 처리·보관될 수 있습니다. 현재 D1에는 저장 국가를 제한하는 관할(jurisdiction) 설정이 없어 실제 저장 국가를 확정할 수 없습니다(아래 확인 사항 참조)</td><td>서비스 이용 시 수시로, HTTPS 정보통신망을 통해 전송·보관</td><td>위 "보관 기간과 삭제" 표의 기간을 따르며, 기간 만료·계정 삭제·위탁 종료 시 파기</td></tr>
+<tr><td>Brevo</td><td>이메일 인증·비밀번호 재설정 메일 발송</td><td>수신 이메일 주소, 메일 제목·본문(인증/재설정 링크와 1회용 토큰 포함), 발송·전달 기록. 메일 열람·링크 클릭 시 Brevo 추적 픽셀·링크를 통해 열람·클릭 일시와 IP 주소가 Brevo에 기록될 수 있습니다</td><td>저장: 프랑스·독일·벨기에(유럽연합 내 호스팅). 유지보수·고객 지원 과정에서 독일·인도·미국 소재 Brevo 그룹사가 접근할 수 있습니다</td><td>인증·재설정 메일 발송이 필요할 때, HTTPS API를 통해 전송</td><td>발송 기록과 메일 미리보기(본문 사본)는 Brevo 기본 설정에서는 자동 삭제 기한 없이 보관됩니다. 운영자가 Brevo 계정에서 보관 기간(1~24개월)을 설정하기 전까지는 무기한 보관될 수 있으며, 위탁 계약 종료 시 Brevo가 계약 종료 후 40일 이내에 삭제·익명화합니다</td></tr>
 </table>
-<p><strong>이전 국가 확인 사항:</strong> 현재 설정만으로는 실제 처리·보관
-국가를 특정할 수 없어, 특정 국가명을 단정해 적지 않았습니다. 운영자는
-Cloudflare D1의 저장 위치·관할(jurisdiction) 설정과 Workers/Pages 처리 지역,
-Brevo 계정의 데이터 처리 지역을 확인한 뒤, 확인된 국가명을 이 표에
-기재해야 합니다. 확인 전까지는 위 해외 데이터센터 소재 국가로 이전될 수
-있음을 전제로 이용해 주세요.</p>
+<p><strong>이전 국가 확인 사항:</strong> Brevo의 저장 국가는 위와 같이
+확인했습니다. 반면 Cloudflare는 Pages·Workers가 전 세계 데이터센터에서
+처리되고, 현재 D1 데이터베이스에는 관할(jurisdiction) 제한이 설정되어
+있지 않아 실제 저장 국가를 특정할 수 없습니다. 따라서 Cloudflare에 대해서는
+특정 국가명을 단정해 적지 않았으며, 이 점은 아직 확정되지 않은 사항입니다.
+저장 국가를 확정하려면 관할을 지정한 데이터베이스로 이전하는 등의 조치가
+필요합니다.</p>
+<p><strong>Brevo 보관 기간 확인 사항:</strong> Brevo 발송 기록의 보관 기간은
+계정 설정으로 정해지며, 설정하지 않으면 무기한 보관됩니다. 운영자는 Brevo
+계정의 거래 메일 보관 규칙에서 보관 기간을 최단(1개월)으로 설정하고 메일
+미리보기 저장을 끈 뒤, 그 기간을 이 표에 반영해야 합니다. 그 전까지 위
+무기한 보관 가능성을 전제로 이용해 주세요.</p>
 <p><strong>이전을 거부하는 방법과 거부 시 불이익:</strong> 아래 문의 이메일로
 국외 이전 거부를 요청할 수 있습니다. 다만 Cloudflare 이전을 거부하면
 로그인·그룹·채팅 등 서버 기능은 이용할 수 없고, 로그인 없이 기기에만
@@ -128,10 +134,16 @@ Brevo 계정의 데이터 처리 지역을 확인한 뒤, 확인된 국가명을
 <p>카카오/구글 로그인을 쓰면 해당 서비스의 인증 절차를 거치며, UnM은
 식별자와 닉네임만 받습니다.</p>
 
-<h2>개발자와 문의</h2>
-<p>개발자: UnM(유엔엠) 개발자<br>
-문의 이메일: <a href="mailto:minminy1346@gmail.com">minminy1346@gmail.com</a>
-(공개 연락처이며, 변경되면 이 방침을 갱신해 알립니다.)</p>
-<p>개인정보 관련 문의, 열람·삭제 요청은 위 이메일로 보내 주세요.</p>
+<h2>개인정보 보호책임자</h2>
+<p>UnM(유엔엠)은 개인 개발자가 개발·운영하는 서비스이며, 개인정보
+보호책임자는 아래와 같습니다.</p>
+<ul>
+<li>개인정보 보호책임자: UnM(유엔엠) 개인 개발자(개발·운영 담당)</li>
+<li>문의 이메일: <a href="mailto:minminy1346@gmail.com">minminy1346@gmail.com</a>
+(공개 연락처이며, 변경되면 이 방침을 갱신해 알립니다.)</li>
+</ul>
+<p>개인정보 처리에 관한 문의, 열람·정정·삭제·처리정지 요청, 개인정보
+유출 등 사고 신고는 위 이메일로 보내 주세요. 본인 확인이 필요한 요청은
+확인 절차를 거친 뒤 처리하고 결과를 회신합니다.</p>
 </body>
 </html>

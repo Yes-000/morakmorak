@@ -64,7 +64,7 @@ fun main() {
         AccountLogic.canSignup(termsAgreed = false, privacyAgreed = false), false,
     )
     checkEq("약관 버전", AccountLogic.TERMS_VERSION, "2026-12-21")
-    checkEq("처리방침 버전", AccountLogic.PRIVACY_VERSION, "2026-12-21")
+    checkEq("처리방침 버전", AccountLogic.PRIVACY_VERSION, "2026-12-22")
     checkEq(
         "약관 링크",
         AccountLogic.TERMS_URL, "https://morakmorak.pages.dev/terms.html",

@@ -47,6 +47,44 @@ fun main() {
     check("disallowed host",
         !UpdatePolicy.isAllowedApkUrl("https://example.com/morakmorak.apk"))
 
+    // 최소 버전 강제 판정
+    check("forced below min",
+        UpdatePolicy.decideUpdate(57, 58, 58, true) ==
+            UpdatePolicy.UpdateDecision.FORCED)
+    check("not forced at min",
+        UpdatePolicy.decideUpdate(58, 58, 58, true) ==
+            UpdatePolicy.UpdateDecision.NONE)
+    check("recommended below latest",
+        UpdatePolicy.decideUpdate(58, 50, 60, true) ==
+            UpdatePolicy.UpdateDecision.RECOMMENDED)
+    check("no recommendation when latest unknown",
+        UpdatePolicy.decideUpdate(58, 0, 0, false) ==
+            UpdatePolicy.UpdateDecision.NONE)
+    check("unknown current never forced",
+        UpdatePolicy.decideUpdate(0, 999, 999, true) ==
+            UpdatePolicy.UpdateDecision.NONE)
+
+    // 설치 경로별 알림 대상: Play는 게시된 store 버전만 본다
+    check("direct available version",
+        UpdatePolicy.availableVersionCode(62, 59, false) == 62)
+    check("store available version ignores review build",
+        UpdatePolicy.availableVersionCode(62, 59, true) == 59)
+    check("store newer notifies",
+        UpdatePolicy.hasNewerVersion(58, 59))
+    check("store same version silent",
+        !UpdatePolicy.hasNewerVersion(59, 59))
+    check("unknown current silent",
+        !UpdatePolicy.hasNewerVersion(0, 59))
+    check("dialog first time",
+        UpdatePolicy.shouldShowUpdateDialog(59, 0, 0L, 1000L))
+    check("dialog snoozed same version",
+        !UpdatePolicy.shouldShowUpdateDialog(59, 59, 1000L, 2000L))
+    check("dialog next day",
+        UpdatePolicy.shouldShowUpdateDialog(
+            59, 59, 1000L, 1000L + UpdatePolicy.UPDATE_DIALOG_INTERVAL_MS))
+    check("dialog new version immediately",
+        UpdatePolicy.shouldShowUpdateDialog(60, 59, 1000L, 2000L))
+
     println("checks=$checks failures=$failures")
     if (failures > 0) kotlin.system.exitProcess(1)
 }

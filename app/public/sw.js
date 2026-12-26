@@ -4,8 +4,8 @@
 // - version.json/APK/다운로드 파일은 항상 네트워크에서 받는다(업데이트
 //   확인이 낡은 캐시를 보면 안 된다).
 // - 성공(200) 응답만 캐시하고, 활성화 때 옛 캐시를 지운다.
-const CACHE = 'unm-v7';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'unm-v8';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-192.png', '/icon-maskable-512.png'];
 const NEVER_CACHE = ['/version.json', '/desktop-version.json', '/UnM-app.asar', '/morakmorak.apk', '/morakmorak-windows.zip', '/sw.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

@@ -1,30 +1,48 @@
 {
-  "name": "UnM",
-  "short_name": "UnM",
-  "description": "혼자가 아니라 옆자리에서 함께. 친구·회사 동료·연인·가족 캐릭터가 화면 가장자리에서 채팅하고 응원하는 캐릭터 메신저예요.",
-  "lang": "ko",
-  "start_url": "/",
-  "display": "standalone",
   "background_color": "#fde8d8",
-  "theme_color": "#fde8d8",
+  "categories": [
+    "social",
+    "entertainment"
+  ],
+  "description": "혼자가 아니라 옆자리에서 함께. 친구·회사 동료·연인·가족 캐릭터가 화면 가장자리에서 채팅하고 응원하는 캐릭터 메신저예요.",
+  "display": "standalone",
   "icons": [
     {
-      "src": "/icon.svg",
+      "purpose": "any",
       "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/icon.svg",
+      "type": "image/svg+xml"
     },
     {
-      "src": "/icon-192.png",
+      "purpose": "any",
       "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
+      "src": "/icon-192.png",
+      "type": "image/png"
     },
     {
-      "src": "/icon-512.png",
+      "purpose": "any",
       "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
+      "src": "/icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "192x192",
+      "src": "/icon-maskable-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "/icon-maskable-512.png",
+      "type": "image/png"
     }
-  ]
+  ],
+  "id": "/",
+  "lang": "ko",
+  "name": "UnM",
+  "scope": "/",
+  "short_name": "UnM",
+  "start_url": "/",
+  "theme_color": "#f7f3ee"
 }

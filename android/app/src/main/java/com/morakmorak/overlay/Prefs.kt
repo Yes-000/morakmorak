@@ -44,6 +44,9 @@ object Prefs {
 
     fun nameplate(ctx: Context): Boolean = sp(ctx).getBoolean("nameplate", true)
     fun setNameplate(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("nameplate", v).apply()
+    /** 이름표에 그룹명 표시. 기본 꺼짐(닉네임만). */
+    fun showGroupName(ctx: Context): Boolean = sp(ctx).getBoolean("showGroupName", false)
+    fun setShowGroupName(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("showGroupName", v).apply()
 
     /** 조용히 모드: 자동 말풍선·답장을 끈다. */
     fun quiet(ctx: Context): Boolean = sp(ctx).getBoolean("quiet", false)
