@@ -11,7 +11,7 @@ object AccountLogic {
      * 서버 lib/config.js와 같아야 하며, 선택 동의(통계/공유)와 분리한다.
      */
     const val TERMS_VERSION = "2026-12-21"
-    const val PRIVACY_VERSION = "2026-12-21"
+    const val PRIVACY_VERSION = "2026-12-22"
     const val TERMS_URL = "https://morakmorak.pages.dev/terms.html"
     const val PRIVACY_URL = "https://morakmorak.pages.dev/privacy.html"
 
