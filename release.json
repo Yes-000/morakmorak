@@ -3,9 +3,9 @@
   "versionName": "0.14.39",
   "versionCode": 67,
   "notes": "설정 버튼을 '오늘' 줄 오른쪽 끝, 패널 안으로 넣었어요.",
-  "storeVersionName": "0.14.37",
-  "storeVersionCode": 65,
-  "storeNotes": "내 캐릭터를 누르면 설정 버튼이 떠요. 항상 떠 있던 설정 아이콘은 없앴어요.",
+  "storeVersionName": "0.14.39",
+  "storeVersionCode": 67,
+  "storeNotes": "설정 버튼을 '오늘' 줄 오른쪽 끝, 패널 안으로 넣었어요.",
   "downloads": {
     "/morakmorak-windows.zip": {
       "prefix": "/win/win-part-",
