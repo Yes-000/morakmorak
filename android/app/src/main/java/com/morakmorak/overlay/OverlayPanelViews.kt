@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -141,6 +142,19 @@ internal fun Context.wrapSettingsText(view: View) {
                 sidePad,
                 minOf(view.paddingBottom, dp(3)),
             )
+        }
+        is CheckBox -> {
+            // 터치 영역 48dp: 라벨 포함 행 높이를 최소 48dp로 맞춘다.
+            view.minHeight = dp(48)
+            view.minimumHeight = dp(48)
+            view.setSingleLine(false)
+            view.ellipsize = null
+            view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        }
+        is SeekBar -> {
+            // 터치 영역 48dp: 슬라이더 잡는 높이를 최소 48dp로 맞춘다.
+            view.minHeight = dp(48)
+            view.minimumHeight = dp(48)
         }
         is TextView -> {
             view.setSingleLine(false)

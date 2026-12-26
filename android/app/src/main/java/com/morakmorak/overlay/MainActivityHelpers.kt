@@ -214,7 +214,9 @@ internal fun Context.showInviteCode(groupName: String, code: String) {
                 putExtra(
                     Intent.EXTRA_TEXT,
                     "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
-                        "앱에서 로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
+                        "앱 받기: https://morakmorak.pages.dev/download " +
+                        "(Android·Windows·Mac·웹)\n" +
+                        "로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
                         "이 코드를 입력해 주세요.",
                 )
             }
@@ -224,7 +226,9 @@ internal fun Context.showInviteCode(groupName: String, code: String) {
             val clip = android.content.ClipData.newPlainText(
                 "UnM 그룹코드",
                 "UnM에서 함께 앉아요! \"$groupName\" 그룹코드: $code\n" +
-                    "앱에서 로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
+                    "앱 받기: https://morakmorak.pages.dev/download " +
+                    "(Android·Windows·Mac·웹)\n" +
+                    "로그인한 뒤 그룹 화면의 \"그룹코드로 가입하기\"에 " +
                     "이 코드를 입력해 주세요.",
             )
             getSystemService(android.content.ClipboardManager::class.java)

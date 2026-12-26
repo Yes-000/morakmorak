@@ -7,6 +7,7 @@ import android.text.Layout
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -172,6 +173,13 @@ internal fun Context.softenTree(view: View) {
                 intArrayOf(UiTheme.SWITCH_TRACK_ON, UiTheme.SWITCH_TRACK_OFF),
             )
         }
+        is CheckBox -> {
+            // 터치 영역 48dp: 라벨 포함 행 높이를 최소 48dp로 맞춘다.
+            if (view.minHeight < dp(48)) view.minHeight = dp(48)
+            view.setSingleLine(false)
+            view.ellipsize = null
+            view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        }
         // 제목·설명·이름 등 표시 텍스트는 … 없이 전부 줄바꿈으로 보인다.
         // (긴 닉네임·그룹명·상태 메시지도 요소 밖으로 나가지 않는다.)
         is TextView -> {
@@ -180,6 +188,8 @@ internal fun Context.softenTree(view: View) {
             view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         }
         is SeekBar -> {
+            // 터치 영역 48dp: 슬라이더 잡는 높이를 최소 48dp로 맞춘다.
+            if (view.minHeight < dp(48)) view.minHeight = dp(48)
             view.progressTintList =
                 ColorStateList.valueOf(UiTheme.ACCENT)
             view.thumbTintList =

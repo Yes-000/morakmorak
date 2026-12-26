@@ -86,8 +86,9 @@ object GroupLogic {
         return byId.values.toList()
     }
 
-    /** 이름표 문구: "이름 · 그룹명" (두 그룹이면 "이름 · 그룹1/그룹2"). */
-    fun nameplateText(display: DisplayGroupMember): String {
+    /** 이름표 문구: 기본 닉네임만. showGroupName이면 "이름 · 그룹명". */
+    fun nameplateText(display: DisplayGroupMember, showGroupName: Boolean = false): String {
+        if (!showGroupName) return display.member.name
         val groups = display.groupNames.filter { it.isNotBlank() }
         return if (groups.isEmpty()) display.member.name
         else "${display.member.name} · ${groups.joinToString("/")}"

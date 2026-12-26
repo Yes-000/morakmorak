@@ -510,7 +510,7 @@ class OverlayService : Service() {
     private fun displayNameFor(key: String): String = when {
         key == "나" -> Prefs.myName(this)
         GroupLogic.isGroupActorKey(key) ->
-            groupMembers[key]?.let { GroupLogic.nameplateText(it) } ?: "친구"
+            groupMembers[key]?.let { GroupLogic.nameplateText(it, Prefs.showGroupName(this@OverlayService)) } ?: "친구"
         else -> key
     }
 
@@ -704,7 +704,7 @@ class OverlayService : Service() {
                 existing.view.variant = display.member.characterVariant
                 existing.view.bodyColor = display.member.characterColor
                 existing.view.customArt = display.member.customCharacter?.art
-                existing.view.displayName = GroupLogic.nameplateText(display)
+                existing.view.displayName = GroupLogic.nameplateText(display, Prefs.showGroupName(this@OverlayService))
                 existing.activity = AutoActivityLogic.memberActivityText(
                     display.member.activityShare, display.member.activity,
                     display.member.activityDetailShare,
@@ -717,7 +717,7 @@ class OverlayService : Service() {
             val edge = cachedEdge()
             val view = CharacterView(this).apply {
                 variant = display.member.characterVariant
-                displayName = GroupLogic.nameplateText(display)
+                displayName = GroupLogic.nameplateText(display, Prefs.showGroupName(this@OverlayService))
                 pose = Pose.IDLE
                 pixel = pixelFor(key)
                 showNameplate = Prefs.nameplate(this@OverlayService)
@@ -1871,8 +1871,16 @@ class OverlayService : Service() {
         applyPacemakerAppearance()
     }
 
-    /** 내 캐릭터 단일 탭: 기록/채팅 패널 토글. */
+    /** 내 캐릭터 단일 탭: 내 활동 말풍선 + 기록/채팅 패널 토글. */
     private fun onActorTap(actor: Actor) {
+        val text = if (!Prefs.shareActivity(this)) {
+            "활동 비공개"
+        } else {
+            AutoActivityLogic.composeActivity(
+                desiredActivityText(), desiredActivityDetail(),
+            ) ?: desiredActivityText() ?: "지금 쓰는 앱을 확인하고 있어요"
+        }
+        showBubble(actor, text, 3500)
         if (inputShown) hideInput() else showInput()
     }
 
@@ -5396,7 +5404,7 @@ class OverlayService : Service() {
     }
 
     /**
-     * 상위 활동 공유 토글(설정 탭): 기본 꺼짐. 켜면 지금 쓰는 앱을
+     * 상위 활동 공유 토글(설정 탭): 기본 켜짐. 켜면 지금 쓰는 앱을
      * 자동으로 감지해 "○○ 하는 중"으로 서버에 동기화하고, 끄면
      * 감지를 멈추고 서버 문구(상위·세부)도 즉시 지운다.
      * 눈 토글(세부)은 이 토글과 별개다.
@@ -5486,7 +5494,7 @@ class OverlayService : Service() {
      */
     private fun addActivityShareControls(box: LinearLayout, showManual: Boolean) {
         val shareSwitch = Switch(this).apply {
-            text = "활동 공유 (기본 꺼짐)"
+            text = "활동 공유 (기본 켜짐)"
             isChecked = Prefs.shareActivity(this@OverlayService)
             setOnCheckedChangeListener { _, v -> setActivityShare(v) }
         }
@@ -5736,6 +5744,14 @@ class OverlayService : Service() {
             setOnCheckedChangeListener { _, v ->
                 Prefs.setNameplate(this@OverlayService, v)
                 applyAppearance()
+            }
+        })
+        box.addView(Switch(this).apply {
+            text = "이름표에 그룹명 표시 (기본 숨김)"
+            isChecked = Prefs.showGroupName(this@OverlayService)
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setShowGroupName(this@OverlayService, v)
+                syncGroupActorsFromCache()
             }
         })
 
@@ -6300,7 +6316,7 @@ class OverlayService : Service() {
     }
 
     /**
-     * 활동·음악 공유 설정(내 캐릭터 탭). 상위 활동은 기본 꺼짐이고
+     * 활동·음악 공유 설정(내 캐릭터 탭). 상위 활동은 기본 켜짐이고
      * 켜면 기본으로 보이며, 세부(곡명)는 눈 토글 기본 켜짐이다.
      * 그룹 멤버가 내 캐릭터를 눌렀을 때만 말풍선으로 보인다.
      */
@@ -6469,23 +6485,22 @@ class OverlayService : Service() {
                 } else {
                     updateText.text = "새 버전 ${info.versionName}이 있어요" +
                         if (info.notes.isNotBlank()) "\n${info.notes}" else ""
-                    updateBtn.text = "지금 업데이트"
+                    updateBtn.text = if (info.storeBuild) {
+                        "Play에서 업데이트"
+                    } else {
+                        "지금 업데이트"
+                    }
                 }
             }
         }
-        val storeBuild = Updater.isStoreBuild(this)
-        if (storeBuild) {
-            // 스토어 빌드: 자체 APK 업데이트 없음. 버튼은 Play 스토어로 안내한다.
-            updateText.text =
-                "현재 버전 ${Updater.currentVersionName(this)} · 업데이트는 스토어에서 받아요"
-            updateBtn.text = "스토어에서 업데이트 확인"
-            updateBtn.setOnClickListener {
-                if (!Updater.openStoreListing(this)) toastLong("스토어를 열지 못했어요")
-            }
-        } else {
-            updateBtn.setOnClickListener {
-                val info = pendingUpdate
-                if (info != null) startUpdate(info) else checkUpdate(auto = false)
+        updateBtn.setOnClickListener {
+            val info = pendingUpdate
+            when {
+                info == null -> checkUpdate(auto = false)
+                info.storeBuild -> {
+                    if (!Updater.openStoreListing(this)) toastLong("스토어를 열지 못했어요")
+                }
+                else -> startUpdate(info)
             }
         }
         updateCard.addView(updateBtn)
@@ -6497,7 +6512,7 @@ class OverlayService : Service() {
             }
         })
         box.addView(updateCard)
-        if (!storeBuild) checkUpdate(auto = true)
+        checkUpdate(auto = true)
 
         val applied = Prefs.appliedCustom(this)
         val characterLabel = applied?.art?.name

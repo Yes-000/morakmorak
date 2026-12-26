@@ -430,12 +430,29 @@ object Auth {
         return json.optString("message").ifBlank { null }
     }
 
-    /** 공지·최소 버전 확인. (공지 제목, 최소 버전 코드) */
-    fun appConfig(context: Context): Pair<String?, Int> {
+    data class AppConfig(
+        val noticeId: Int,
+        val noticeTitle: String?,
+        val noticeBody: String?,
+        val minVersionCode: Int,
+        val latestVersionCode: Int,
+        val latestKnown: Boolean,
+        val maintenance: Boolean,
+    )
+
+    /** 공지·최소 버전·점검 모드 확인. 실패하면 호출 쪽이 조용히 무시한다. */
+    fun appConfig(context: Context): AppConfig {
         val json = call(context, "/app-config")
-        val notice = if (json.isNull("notice")) null
-            else json.getJSONObject("notice").optString("title")
-        return notice to json.optInt("minVersionCode", 0)
+        val notice = if (json.isNull("notice")) null else json.getJSONObject("notice")
+        return AppConfig(
+            noticeId = notice?.optInt("id", 0) ?: 0,
+            noticeTitle = notice?.optString("title")?.ifBlank { null },
+            noticeBody = notice?.optString("body")?.ifBlank { null },
+            minVersionCode = json.optInt("minVersionCode", 0),
+            latestVersionCode = json.optInt("latestVersionCode", 0),
+            latestKnown = json.optBoolean("latestVersionKnown", false),
+            maintenance = json.optBoolean("maintenance", false),
+        )
     }
 
     /**

@@ -28,6 +28,8 @@ import java.time.ZoneId
 class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private var destroyed = false
+    private var updateCheckOnResume: (() -> Unit)? = null
+    private var lastUpdateCheckAt = 0L
     private val stageViews = mutableListOf<CharacterView>()
     private var inAppStageNote: TextView? = null
     // 계정·그룹 영역 (로그인 상태가 바뀌면 다시 그린다)
@@ -496,7 +498,17 @@ class MainActivity : Activity() {
                 },
             )
         }
+        fun openPendingUpdate(info: Updater.Info) {
+            if (info.storeBuild) {
+                if (!Updater.openStoreListing(this@MainActivity)) {
+                    toast("스토어를 열지 못했어요")
+                }
+            } else {
+                startUpdate(info)
+            }
+        }
         fun checkUpdate(auto: Boolean) {
+            lastUpdateCheckAt = System.currentTimeMillis()
             updateBtn.isEnabled = false
             if (!auto) updateText.text = "새 버전이 있는지 확인 중"
             Updater.check(this@MainActivity) { info ->
@@ -511,20 +523,30 @@ class MainActivity : Activity() {
                 } else {
                     updateText.text = "새 버전 ${info.versionName}이 있어요" +
                         if (info.notes.isNotBlank()) "\n${info.notes}" else ""
-                    updateBtn.text = "지금 업데이트"
-                    if (auto) {
+                    updateBtn.text = if (info.storeBuild) {
+                        "Play에서 업데이트"
+                    } else {
+                        "지금 업데이트"
+                    }
+                    if (!auto || Updater.claimUpdateDialog(
+                            this@MainActivity, info.versionCode,
+                        )
+                    ) {
                         android.app.AlertDialog.Builder(this@MainActivity, UiTheme.dialogThemeRes())
                             .setTitle("새 버전 ${info.versionName}이 있어요")
                             .setMessage(
                                 info.notes.ifBlank { "업데이트하면 새 기능을 바로 쓸 수 있어요." },
                             )
-                            .setPositiveButton("지금 업데이트") { _, _ -> startUpdate(info) }
+                            .setPositiveButton(updateBtn.text) { _, _ ->
+                                openPendingUpdate(info)
+                            }
                             .setNegativeButton("나중에", null)
                             .show().also { wrapDialogTitle(it) }
                     }
                 }
             }
         }
+        updateCheckOnResume = { checkUpdate(auto = true) }
         // 공지·점검·최소 버전(/app-config). 기존에는 Auth.appConfig가
         // 정의만 있고 호출이 없어 강제 업데이트가 동작하지 않았다.
         Thread {
@@ -573,21 +595,13 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
-        if (Updater.isStoreBuild(this)) {
-            // 스토어 빌드: 자체 APK 업데이트 없음. 버튼은 Play 스토어로 안내한다.
-            updateText.text =
-                "현재 버전 ${Updater.currentVersionName(this)} · 업데이트는 스토어에서 받아요"
-            updateBtn.text = "스토어에서 업데이트 확인"
-            updateBtn.setOnClickListener {
-                if (!Updater.openStoreListing(this)) toast("스토어를 열지 못했어요")
-            }
-        } else {
-            updateBtn.setOnClickListener {
-                val info = pendingUpdate
-                if (info != null) startUpdate(info) else checkUpdate(auto = false)
-            }
-            checkUpdate(auto = true)
+        // Play 빌드도 실행할 때마다 확인한다. 새 버전이 있으면 홈 배너와
+        // 안내창으로 알리고, 버튼만 Play 스토어로 보낸다.
+        updateBtn.setOnClickListener {
+            val info = pendingUpdate
+            if (info != null) openPendingUpdate(info) else checkUpdate(auto = false)
         }
+        checkUpdate(auto = true)
 
         // 홈 요약: 내 프로필 · 그룹 멤버 현황 (오늘 기록은 캠페인 ON일 때만).
         buildHomeCards(root)
@@ -753,6 +767,10 @@ class MainActivity : Activity() {
         // 프로필 탭: 헤더(캐릭터·닉네임·상태·오늘 기록·설정 진입)부터 쌓는다.
         root = profilePage
         buildProfileHeader(root)
+        root.addView(Button(this).apply {
+            text = "설명서 보기"
+            setOnClickListener { showGuide() }
+        }.also { styleSoft(it) })
 
         // 계정: 로그인 없이도 쓸 수 있고, 실제 친구 동기화만 로그인이 필요하다.
         root.addView(TextView(this).apply {
@@ -915,10 +933,10 @@ class MainActivity : Activity() {
         paintEmojiButtonsMain()
         root.addView(emojiRow)
         root.addView(sectionTitle("활동 · 음악 공유"))
-        // 활동 공유 토글(기본 꺼짐). 켜면 지금 쓰는 앱이 자동으로
+        // 활동 공유 토글(기본 켜짐). 켜면 지금 쓰는 앱이 자동으로
         // "카카오톡 하는 중"처럼 뜨고, 끄면 서버 문구도 지워진다.
         val shareSwitch = Switch(this).apply {
-            text = "활동 공유 (기본 꺼짐)"
+            text = "활동 공유 (기본 켜짐)"
             isChecked = Prefs.shareActivity(this@MainActivity)
             setOnCheckedChangeListener { _, v -> onActivityShareToggled(v) }
         }
@@ -1246,6 +1264,14 @@ class MainActivity : Activity() {
             isChecked = Prefs.nameplate(this@MainActivity)
             setOnCheckedChangeListener { _, v ->
                 Prefs.setNameplate(this@MainActivity, v)
+                refreshOverlay()
+            }
+        })
+        root.addView(Switch(this).apply {
+            text = "이름표에 그룹명 표시 (기본 숨김)"
+            isChecked = Prefs.showGroupName(this@MainActivity)
+            setOnCheckedChangeListener { _, v ->
+                Prefs.setShowGroupName(this@MainActivity, v)
                 refreshOverlay()
             }
         })
@@ -3316,6 +3342,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 앱을 오래 켜 둔 채 돌아와도 새 버전을 놓치지 않게 6시간마다 다시 본다.
+        if (System.currentTimeMillis() - lastUpdateCheckAt >= 6L * 60 * 60 * 1000) {
+            updateCheckOnResume?.invoke()
+        }
         // 하단 탭바가 있는 화면이라 오버레이 캐릭터 띠를 탭바 위로 올린다.
         OverlayService.mainActivityVisible = true
         OverlayService.mainActivityVisibilityListener?.invoke()

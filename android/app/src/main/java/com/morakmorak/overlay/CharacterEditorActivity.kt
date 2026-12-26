@@ -508,6 +508,8 @@ class CharacterEditorActivity : Activity() {
                 SeekBar(this).apply {
                     max = 255
                     progress = value
+                    // 터치 영역 48dp
+                    minHeight = dp(48)
                     setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                         override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                             if (fromUser) {
