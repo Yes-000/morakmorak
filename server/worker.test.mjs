@@ -1098,13 +1098,13 @@ test('활동 공유: 기본 꺼짐, 켜면 그룹/친구에게 보이고 끄면 
   const friendOf = async () =>
     (await (await handle(req('/friends', { token: b.token }), env)).json())
       .friends.find((f) => f.id === a.user.id);
-  // 기본 꺼짐
+  // 기본 켜짐(문구는 아직 없음)
   assert.deepEqual(
     { s: (await memberOf()).activityShare, t: (await memberOf()).activity },
-    { s: false, t: null });
+    { s: true, t: null });
   assert.equal((await friendOf()).activity, null);
   const me0 = await (await handle(req('/me', { token: a.token }), env)).json();
-  assert.equal(me0.user.activityShare, false);
+  assert.equal(me0.user.activityShare, true);
   // 검증: 41자/꺾쇠/줄바꿈/share 타입 오류 거부
   for (const bad of [{ share: true, activity: '가'.repeat(41) },
     { share: true, activity: '<b>코딩</b>' }, { share: true, activity: '줄\n바꿈' },

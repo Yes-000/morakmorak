@@ -93,7 +93,9 @@ UnM(유엔엠) 첫 출시입니다.
 | 이메일(공개) | minminy1346@gmail.com (공개 연락처. 변경 시 이 문서·privacy.html·terms.html·account-deletion.html 함께 교체) |
 | 웹사이트 | https://morakmorak.pages.dev/ |
 | 개인정보처리방침 URL | https://morakmorak.pages.dev/privacy.html |
-| 계정 삭제 URL | https://morakmorak.pages.dev/account-deletion.html (파일 준비 완료, 배포 후 유효) |
+| 계정 삭제 URL | https://morakmorak.pages.dev/account-deletion.html (배포·제출 완료) |
+| 아동 안전 표준 URL | https://morakmorak.pages.dev/child-safety.html (제출 완료) |
+| 콘텐츠 등급 / 대상 연령 | 한국 만 12세 이상 산출(IARC 설문) / 대상 연령 만 18세 이상, 약관 만 19세 이상 — 근거·재확인 `STORE_PREP.md` §3-1 |
 | 광고 포함 여부 | 아니요 |
 | 인앱 구매 | 없음 |
 | 대상 연령 | Play에서는 만 18세 이상 선택(스토어 최고 구간). 단 이용약관 기준은 만 19세 이상이며 18+ 표기가 이를 낮추지 않음 (감연·담배 언급 + 채팅·공유 캐릭터 UGC) |
@@ -115,8 +117,9 @@ Overlay permission ("Display over other apps") is the core feature: pixel charac
 
 상세 절차는 `STORE_PREP.md` 5-1. 요점만 옮기면:
 
-- [ ] 계정은 아직 발급하지 않았다. 제출 승인(사용자 최종 승인) 후, 제출
-  직전에 심사 전용으로 새로 발급한다. 개발용 계정 재사용 금지.
+- 비공개 테스트 제출(2026-12-22)에 쓴 심사 계정 상태는 콘솔 입력값이
+  원본이다. 다음 심사 때는 심사 전용으로 새로 발급한다. 개발용 계정
+  재사용 금지.
 - [ ] 비밀번호는 Play Console 앱 액세스 입력란에만 입력한다. 이 문서의
   `[제출 직전 발급]` 자리표시자를 실제 값으로 바꾸지 않으며, 저장소·채팅·
   스크린샷에도 남기지 않는다.
