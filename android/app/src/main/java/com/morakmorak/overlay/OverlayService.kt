@@ -199,6 +199,10 @@ class OverlayService : Service() {
     // 설정 아이콘 + 패널
     private var gearView: LineIconView? = null
     private var gearParams: WindowManager.LayoutParams? = null
+    // 내 캐릭터를 눌렀을 때 그 옆에 잠깐 뜨는 설정 진입 버튼.
+    // 멀리 있는 설정 아이콘까지 가지 않아도 그 자리에서 설정을 연다.
+    private var settingsShortcutView: LineIconView? = null
+    private var settingsShortcutParams: WindowManager.LayoutParams? = null
     private var settingsPanel: OutsideLayout? = null
     private var settingsParams: WindowManager.LayoutParams? = null
 
@@ -1762,6 +1766,11 @@ class OverlayService : Service() {
         }
         // 설정 아이콘·입력창·패널은 항상 캐릭터보다 위에
         gearView?.let { v -> gearParams?.let { p -> runCatching { wm.removeView(v); wm.addView(v, p) } } }
+        settingsShortcutView?.let { v ->
+            settingsShortcutParams?.let { p ->
+                runCatching { wm.removeView(v); wm.addView(v, p) }
+            }
+        }
         if (inputShown) inputRow?.let { v ->
             inputParams?.let { p -> runCatching { wm.removeView(v); wm.addView(v, p) } }
         }
@@ -1883,7 +1892,58 @@ class OverlayService : Service() {
             ) ?: desiredActivityText() ?: "지금 쓰는 앱을 확인하고 있어요"
         }
         showBubble(actor, text, 3500)
-        if (inputShown) hideInput() else showInput()
+        if (inputShown) {
+            hideInput()
+        } else {
+            showInput()
+            showSettingsShortcut(actor)
+        }
+    }
+
+    /** 내 캐릭터 옆에 설정 진입 버튼을 띄운다(입력 패널을 닫으면 함께 사라진다). */
+    private fun showSettingsShortcut(actor: Actor) {
+        hideSettingsShortcut()
+        val size = dp(48)
+        val button = LineIconView(this, LineIcon.SETTINGS, UiTheme.TEXT).apply {
+            contentDescription = "설정 열기"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(11), dp(11), dp(11), dp(11))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(UiTheme.PANEL)
+                setStroke(dp(1), UiTheme.CARD_BORDER)
+            }
+            elevation = dp(8).toFloat()
+            setOnClickListener {
+                hideInput()
+                openSettings()
+            }
+        }
+        val bounds = actor.view.bodyBounds()
+        val bodyLeft = actor.fx + bounds.left
+        val bodyRight = actor.fx + bounds.right
+        val bodyCenterY = actor.fy + bounds.centerY()
+        // 몸통 왼쪽에 먼저 두고, 화면 밖이면 오른쪽에 둔다.
+        var x = (bodyLeft - size - dp(8)).roundToInt()
+        if (x < dp(4)) x = (bodyRight + dp(8)).roundToInt()
+        x = x.coerceIn(0, maxOf(0, screenW - size))
+        val y = (bodyCenterY - size / 2f).roundToInt()
+            .coerceIn(0, maxOf(0, screenH - size))
+        val params = baseParams(size, size, focusable = false).apply {
+            this.x = x
+            this.y = y
+        }
+        settingsShortcutView = button
+        settingsShortcutParams = params
+        runCatching { wm.addView(button, params) }
+    }
+
+    private fun hideSettingsShortcut() {
+        settingsShortcutView?.let { runCatching { wm.removeView(it) } }
+        settingsShortcutView = null
+        settingsShortcutParams = null
     }
 
     /**
@@ -4000,6 +4060,7 @@ class OverlayService : Service() {
     }
 
     private fun hideInput() {
+        hideSettingsShortcut()
         hideAttachMenu()
         val row = inputRow ?: return
         editText?.let { edit ->

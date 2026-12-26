@@ -17,8 +17,8 @@ android {
         minSdk 26
         targetSdk 36
         // AndroidManifest.xml과 항상 일치시킬 것 (직접배포 인앱 업데이트 기준).
-        versionCode 63
-        versionName "0.14.35"
+        versionCode 64
+        versionName "0.14.36"
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
